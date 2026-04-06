@@ -1,0 +1,65 @@
+{
+  "name": "dmterm",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Portable SSH tabs + SFTP panel for Astra Linux (MobaXterm-like).",
+  "author": "makeden",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && electron .\"",
+    "build": "vite build",
+    "release": "npm run build && npm run pack:linux",
+    "start": "electron .",
+    "pack:linux": "electron-builder --linux AppImage --publish never",
+    "pack:win": "electron-builder --win portable --publish never"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "node-pty": "^1.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "ssh2-sftp-client": "^11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^41.1.1",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "wait-on": "^8.0.2"
+  },
+  "build": {
+    "appId": "local.makeden.dmterm",
+    "productName": "DMTerm",
+    "files": [
+      "dist/**",
+      "electron/**",
+      "assets/**"
+    ],
+    "directories": {
+      "buildResources": "assets",
+      "output": "release"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Network",
+      "icon": "assets/icon.png",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    }
+  }
+}

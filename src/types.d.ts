@@ -1,0 +1,62 @@
+export {};
+
+declare global {
+  interface Window {
+    api: {
+      configLoad: () => Promise<{
+        ok: boolean;
+        groups: string[];
+        sessions: any[];
+        vault: { exists: boolean; unlocked: boolean; legacyImportAvailable?: boolean };
+      }>;
+      configSave: (req: { groups: string[]; sessions: any[] }) => Promise<{
+        ok: boolean;
+        vault?: { exists: boolean; unlocked: boolean };
+        error?: string;
+      }>;
+      vaultStatus: () => Promise<{ ok: boolean; exists: boolean; unlocked: boolean }>;
+      vaultSetup: (req: { password: string }) => Promise<{ ok: boolean; exists?: boolean; unlocked?: boolean; error?: string }>;
+      vaultUnlock: (req: { password: string }) => Promise<{ ok: boolean; exists?: boolean; unlocked?: boolean; error?: string }>;
+      vaultLock: () => Promise<{ ok: boolean; exists?: boolean; unlocked?: boolean; error?: string }>;
+      vaultChangePassword: (req: { oldPassword: string; newPassword: string }) => Promise<{ ok: boolean; error?: string }>;
+      vaultGetSessionSecrets: (req: { sessionId: string; targetUserHost?: string; jumpUserHost?: string }) => Promise<{
+        ok: boolean;
+        secrets?: { password: string; jumpPassword: string; privateKey: string };
+        error?: string;
+      }>;
+      vaultSetSessionSecrets: (req: {
+        sessionId: string;
+        password?: string;
+        jumpPassword?: string;
+        privateKey?: string;
+        targetUserHost?: string;
+        jumpUserHost?: string;
+      }) => Promise<{ ok: boolean; error?: string }>;
+      vaultClearCredPassword: (req: { userHost: string }) => Promise<{ ok: boolean; error?: string }>;
+      windowExitFullscreen: () => Promise<{ ok: boolean }>;
+      screenLockIdleSec: () => Promise<{ ok: boolean; sec?: number; error?: string }>;
+      transferExport: (req: { data: any; defaultName?: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
+      transferImport: () => Promise<{ ok: boolean; path?: string; data?: any; error?: string }>;
+      ptyStart: (req: {
+        cols: number;
+        rows: number;
+        session?: any;
+      }) => Promise<{ id: string }>;
+      ptyWrite: (req: { id: string; data: string }) => Promise<void>;
+      ptyResize: (req: { id: string; cols: number; rows: number }) => Promise<void>;
+      ptyKill: (req: { id: string }) => Promise<void>;
+      onPtyData: (cb: (payload: { id: string; data: string }) => void) => () => void;
+      onPtyExit: (cb: (payload: { id: string }) => void) => () => void;
+      onSshAutoPassword: (cb: (payload: { ptyId: string; userHost?: string }) => void) => () => void;
+      onAppWarn: (cb: (payload: { kind?: string; message?: string }) => void) => () => void;
+      menuPopup: (req: { menuId: "file" | "edit" | "view" | "window" | "help"; x: number; y: number }) => Promise<{ ok: boolean }>;
+      menuCommand: (req: { cmd: string }) => Promise<{ ok: boolean }>;
+      sshListIdentityFiles: () => Promise<{ ok: boolean; files?: { path: string; name: string }[]; dir?: string; error?: string }>;
+      sshPickIdentityFile: () => Promise<{ ok: boolean; path?: string; error?: string }>;
+      sftpList: (req: { session: any; remotePath: string }) => Promise<any>;
+      sftpDownload: (req: { session: any; remotePath: string; filename?: string }) => Promise<any>;
+      sftpUpload: (req: { session: any; remoteDir: string }) => Promise<any>;
+    };
+  }
+}
+
