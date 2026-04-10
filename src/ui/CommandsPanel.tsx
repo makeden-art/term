@@ -52,7 +52,7 @@ export function CommandsPanel({
   }, [commands]);
 
   return (
-    <div className={`commandsDrawer ${open ? "open" : ""}`} aria-hidden={!open}>
+    <div className={`rightDrawer ${open ? "open" : ""}`} aria-hidden={!open}>
       <div className="commandsDrawerHeader">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
           <span className="muted" style={{ fontSize: 12 }}>

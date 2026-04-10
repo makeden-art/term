@@ -14,7 +14,7 @@ function joinPath(dir: string, name: string) {
   return `${dir}/${name}`;
 }
 
-export function SftpPanel({ session, onClose }: { session: Session | null; onClose?: () => void }) {
+export function SftpPanel({ session, open, onClose }: { session: Session | null; open: boolean; onClose?: () => void }) {
   const [remotePath, setRemotePath] = useState<string>(".");
   const [items, setItems] = useState<Item[]>([]);
   const [status, setStatus] = useState<string>("—");
@@ -107,8 +107,8 @@ export function SftpPanel({ session, onClose }: { session: Session | null; onClo
   };
 
   return (
-    <div className="sftp">
-      <div className="sftpHeader">
+    <div className={`rightDrawer sftp ${open ? "open" : ""}`} aria-hidden={!open}>
+      <div className="commandsDrawerHeader">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
           <div className="muted" style={{ fontSize: 12 }}>
             SFTP
@@ -185,4 +185,3 @@ export function SftpPanel({ session, onClose }: { session: Session | null; onClo
     </div>
   );
 }
-

@@ -36,14 +36,14 @@ select {
 .app {
   height: 100vh;
   display: grid;
-  grid-template-columns: 350px 1fr;
+  /* max-content: колонка реально расширяется под широкое дерево (меньше гориз. скролла внутри сайдбара) */
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
   overflow: hidden;
   padding-top: 32px;
 }
 
 .app.sidebarCollapsed {
-  /* Keep collapsed sidebar wide enough for mini buttons */
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
 }
 
 .topMenuBar {
@@ -93,7 +93,6 @@ select {
   background: rgba(12, 16, 22, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(10px);
 }
 
 .topMenuItem {
@@ -119,19 +118,26 @@ select {
 }
 
 .sidebar {
-  background: linear-gradient(180deg, var(--panel), var(--panel2));
-  border-right: 1px solid var(--border);
   display: grid;
   grid-template-rows: auto auto 1fr auto;
   gap: 12px;
-  padding: 12px;
+  padding: 12px 0px 12px 12px;
   min-height: 0;
-  overflow: hidden;
+  min-width: 280px;
+  /* Развернутый сайдбар — узкая колонка (~как раньше 350px), без растягивания на весь экран */
+  max-width: min(380px, 92vw);
+  width: max-content;
+  overflow-x: hidden;
+  overflow-y: hidden;
+  justify-items: stretch;
 }
 
 .sidebar.compact {
-  padding: 10px 6px;
+  padding: 10px 0px 10px 8px;
   gap: 10px;
+  min-width: max-content;
+  max-width: min(96vw, 1400px);
+  justify-items: stretch;
 }
 
 .sidebar.compact .brand h1,
@@ -145,18 +151,39 @@ select {
   display: none;
 }
 
+/* В развёрнутом режиме колонка узкая — карточки управления подстраиваются */
+.sidebar:not(.compact) > .card {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
 .compactSessions {
   display: flex;
   flex-direction: column;
+  /* Растягиваем группы и сессии на ширину панели; Local узкий за счёт .compactLocalBtn */
+  align-items: stretch;
   gap: 4px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding-right: 2px;
   min-height: 0;
+  width: 100%;
+  min-width: max-content;
+  max-width: none;
+  align-self: stretch;
+  box-sizing: border-box;
   /* Hide scrollbar but keep scrolling (compact sidebar UX). */
   scrollbar-width: none; /* Firefox */
 }
 
+/* Local — по ширине своего текста, не на всю панель (не задаёт лишнюю толщину сайдбара) */
 .compactLocalBtn {
+  align-self: flex-start;
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
   border-color: rgba(78, 161, 255, 0.35);
   box-shadow: inset 0 0 0 1px rgba(78, 161, 255, 0.12);
 }
@@ -235,13 +262,54 @@ select {
 .compactGroup {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 4px;
+  width: 100%;
+  min-width: max-content;
+  box-sizing: border-box;
+}
+
+.compactTreeRoot {
+  gap: 5px;
+}
+
+.compactSessionTreeNested {
+  margin: 3px 0 6px 0;
+  padding: 4px 0 3px 11px;
+  border-left: 2px solid rgba(78, 161, 255, 0.3);
+  border-radius: 0 0 0 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  /* Плоский фон вместо градиента: на глубоком дереве групп градиент на каждом узле даёт лишние перерисовки */
+  background: rgba(78, 161, 255, 0.05);
+}
+
+.compactSessionTreeNested--root {
+  border-left-color: rgba(130, 180, 235, 0.38);
+  padding-left: 12px;
+  margin-top: 4px;
+  background: rgba(78, 161, 255, 0.065);
+}
+
+.compactGroupRow--root {
+  border-color: rgba(78, 161, 255, 0.24);
+  background: rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 
 .compactSubgroup {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 3px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .compactSubgroupRow {
@@ -249,9 +317,9 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 5px;
-  width: calc(100% - 10px);
+  width: 100%;
   padding: 2px 4px;
-  margin-left: 10px;
+  margin-left: 0;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(0, 0, 0, 0.08);
@@ -261,6 +329,25 @@ select {
 
 .compactSubgroupRow:hover {
   background: rgba(255, 255, 255, 0.04);
+}
+
+.compactSubgroupRow--nested {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.12);
+  transition: none;
+}
+
+.compactSubgroupRow--nested:hover {
+  background: rgba(78, 161, 255, 0.08);
+  border-color: rgba(78, 161, 255, 0.24);
+}
+
+.compactSubgroupRow--nested .compactGroupLabel {
+  text-transform: none;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  color: rgba(200, 210, 225, 0.95);
 }
 
 .compactGroupRow {
@@ -279,6 +366,13 @@ select {
 
 .compactGroupRow:hover {
   background: rgba(255, 255, 255, 0.04);
+}
+
+.compactGroupRow--dragOver,
+.compactSubgroupRow--dragOver {
+  background: rgba(78, 161, 255, 0.16) !important;
+  border-color: rgba(78, 161, 255, 0.45) !important;
+  box-shadow: 0 0 0 2px rgba(78, 161, 255, 0.2);
 }
 
 .compactGroupLeft {
@@ -326,9 +420,8 @@ select {
   min-width: 0;
 }
 
+/* Отступ вложенности в компактном режиме задаётся padding на .compactSubgroup, не margin у кнопки */
 .miniSessionBtnIndented {
-  margin-left: 12px;
-  width: calc(100% - 12px);
   padding-top: 7px;
   padding-bottom: 21px;
 }
@@ -344,6 +437,25 @@ select {
 .miniSessionBtn.active {
   border-color: rgba(78, 161, 255, 0.55);
   box-shadow: 0 0 0 3px rgba(78, 161, 255, 0.12);
+}
+
+.miniSessionBtn--draggable {
+  cursor: grab;
+}
+
+.miniSessionBtn--draggable:active {
+  cursor: grabbing;
+}
+
+.miniSessionDndWrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.miniSessionBtn--folderDropTarget {
+  border-color: rgba(78, 161, 255, 0.55);
+  box-shadow: 0 0 0 2px rgba(78, 161, 255, 0.18);
+  background: rgba(78, 161, 255, 0.07);
 }
 
 .miniSessionIcon {
@@ -365,11 +477,18 @@ select {
 .miniSessionName {
   font-size: 10px;
   color: rgba(154, 164, 178, 0.9);
-  max-width: 78px;
+  max-width: min(400px, 70vw);
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   text-align: left;
+  word-break: break-word;
 }
 
 .miniBadge {
@@ -543,7 +662,6 @@ select {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
   z-index: 9999;
@@ -762,11 +880,17 @@ select {
 .sessions {
   display: grid;
   gap: 6px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding-right: 4px;
   align-content: start;
   grid-auto-rows: max-content;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  align-self: stretch;
 }
 
 .sessions > div {
@@ -775,15 +899,51 @@ select {
   align-self: start;
 }
 
+.sessionTreeRoot {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Вложенность: компактные отступы под узкую панель (~380px) */
+.sessionTreeNested {
+  margin: 3px 0 8px 0;
+  padding: 4px 0 3px 8px;
+  border-left: 2px solid rgba(78, 161, 255, 0.32);
+  border-radius: 0 0 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: rgba(78, 161, 255, 0.04);
+}
+
+.sessionTreeNested--root {
+  border-left-color: rgba(120, 175, 235, 0.38);
+  padding-left: 10px;
+  margin-top: 4px;
+  background: rgba(78, 161, 255, 0.06);
+}
+
 .sessionItem {
   display: grid;
   gap: 6px;
-  padding: 10px;
+  padding: 8px 9px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: rgba(0, 0, 0, 0.14);
   cursor: pointer;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .sessionItem.active {
@@ -791,15 +951,78 @@ select {
   box-shadow: 0 0 0 3px rgba(78, 161, 255, 0.12);
 }
 
+.sessionItem--draggable {
+  cursor: grab;
+}
+
+.sessionItem--draggable:active {
+  cursor: grabbing;
+}
+
+.sessionItemInnerSplit {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.sessionItemDragSurface {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sessionItemTools {
+  align-self: flex-start;
+  margin-top: 1px;
+}
+
+.sessionItem--folderDropTarget {
+  border-color: rgba(78, 161, 255, 0.6);
+  box-shadow: 0 0 0 2px rgba(78, 161, 255, 0.2);
+  background: rgba(78, 161, 255, 0.06);
+}
+
+.sessionItem .muted {
+  word-break: break-word;
+  line-height: 1.3;
+  min-width: 0;
+}
+
 .sessionTitle {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sessionTitle .pill {
+  flex-shrink: 0;
 }
 
 .sessionTitle b {
   font-size: 13px;
+}
+
+.sessionItemTitleText {
+  min-width: 0;
+  flex: 1 1 60px;
+}
+
+.sessionItemName,
+.sessionItemTitleLabel span {
+  word-break: break-word;
+  line-height: 1.35;
+  hyphens: auto;
+}
+
+.sessionItemTitleLabel {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
 }
 
 .sessionGroup {
@@ -815,17 +1038,71 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   padding: 5px 6px;
   border-radius: 10px;
   cursor: pointer;
   user-select: none;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(0, 0, 0, 0.06);
+  transition: background 0.12s ease, border-color 0.12s ease;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .sessionGroupRow:hover {
   background: rgba(255, 255, 255, 0.04);
+}
+
+.sessionGroupRow--root {
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.24);
+  border-color: rgba(78, 161, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.sessionGroupRow--root:hover {
+  background: rgba(78, 161, 255, 0.08);
+  border-color: rgba(78, 161, 255, 0.32);
+}
+
+.sessionGroupRow--nested {
+  margin-top: 2px;
+  padding: 5px 7px;
+  background: rgba(0, 0, 0, 0.1);
+  border-color: rgba(255, 255, 255, 0.08);
+  border-style: dashed;
+  transition: none;
+}
+
+.sessionGroupRow--nested:hover {
+  background: rgba(78, 161, 255, 0.07);
+  border-color: rgba(78, 161, 255, 0.22);
+}
+
+.sessionGroupRow--dragOver {
+  background: rgba(78, 161, 255, 0.18) !important;
+  border-color: rgba(78, 161, 255, 0.55) !important;
+  box-shadow: 0 0 0 2px rgba(78, 161, 255, 0.22);
+}
+
+.sessionGroupRow--nested .sessionGroup {
+  margin-top: 0;
+  margin-bottom: 0;
+  text-transform: none;
+}
+
+.sessionGroupRow--nested .sessionGroupName {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(210, 218, 232, 0.95);
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.25;
 }
 
 .sessionGroupLeft {
@@ -847,6 +1124,7 @@ select {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: rgba(154, 164, 178, 0.9);
+  flex-shrink: 0;
 }
 
 .miniIcon {
@@ -865,6 +1143,7 @@ select {
 .main {
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-column: 2;
   min-width: 0;
   min-height: 0;
 }
@@ -893,6 +1172,26 @@ select {
   cursor: default;
   user-select: none;
   white-space: nowrap;
+}
+
+.tabTitleCompound {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0;
+  min-width: 0;
+}
+
+.tabTitleSep {
+  display: inline-block;
+  margin: 0 0.4em;
+  flex: 0 0 auto;
+  color: rgba(230, 234, 242, 0.5);
+  font-weight: 300;
+  font-size: 1.05em;
+  line-height: 1;
+  transform: scaleX(1.2);
+  transform-origin: center;
 }
 
 .tab[draggable="true"] {
@@ -941,7 +1240,7 @@ select {
 .workspace {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 360px;
+  grid-template-columns: 1fr 340px;
   min-height: 0;
 }
 
@@ -1025,6 +1324,7 @@ select {
   border-right: 1px solid var(--border);
   background: rgba(0, 0, 0, 0.2);
   position: relative;
+  padding-left: 8px;
 }
 
 .terminalSlot {
@@ -1032,9 +1332,32 @@ select {
   top: 0;
   overflow: hidden;
   isolation: isolate;
+  padding: 4px;
+  box-sizing: border-box;
+}
+
+.terminalPaneWrapper {
+  background: rgba(10, 10, 15, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.5);
 }
 
 /* Real DOM node so the line draws above xterm canvas (pseudo-elements can stay underneath). */
+/* Вертикаль между двумя панелями в split: пунктир «как тире», поверх стыка 50% / 50%. */
+.splitPaneDividerV {
+  position: absolute;
+  left: calc(50% - 1px);
+  top: 0;
+  bottom: 0;
+  width: 0;
+  z-index: 2147483645;
+  pointer-events: none;
+  border-left: 2px dashed rgba(110, 184, 255, 0.42);
+  box-shadow: 1px 0 0 0 rgba(0, 0, 0, 0.25);
+}
+
 .muxPaneDividerLine {
   position: absolute;
   left: 0;
@@ -1143,3 +1466,142 @@ select {
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
 }
 
+
+/* ====== RIGHT DOCK & RIGHTSIDE DRAWERS ====== */
+.rightDockHandles {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 40px;
+  height: 100%;
+  background: linear-gradient(180deg, var(--panel), var(--panel2));
+  border-left: 1px solid var(--border);
+  border-radius: 8px 0 0 8px;
+  overflow: hidden;
+  z-index: 10;
+  grid-column: 3;
+}
+
+.rightDockHandle {
+  writing-mode: vertical-rl;
+  transform: rotate(0deg);
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 16px 8px;
+  cursor: pointer;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+  user-select: none;
+  font-weight: normal;
+  transition: all 0.2s ease;
+}
+
+.rightDockHandle:hover, .rightDockHandle.open {
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
+}
+
+.rightDrawer {
+  position: absolute;
+  top: 32px;
+  right: 40px;
+  bottom: 0;
+  width: min(340px, 92vw);
+  z-index: 11; /* перекрывает контент */
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  background: linear-gradient(180deg, var(--panel), var(--panel2));
+  border-left: 1px solid var(--border);
+  box-shadow: -10px 0 36px rgba(0, 0, 0, 0.4);
+  transform: translateX(calc(100% + 40px));
+  transition: transform 0.22s ease;
+  pointer-events: none;
+}
+
+.rightDrawer.open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.sidebarWrapper {
+  display: flex;
+  flex-direction: row;
+  height: 100%;
+  background: linear-gradient(180deg, var(--panel), var(--panel2));
+  border-right: 1px solid var(--border);
+  border-radius: 0 8px 8px 0;
+  overflow: hidden;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.sidebarWrapper.hidden .sidebar {
+  display: none;
+}
+
+.sidebarToggleStrip {
+  width: 28px;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s ease;
+}
+
+.sidebarToggleStrip:hover, .sidebarToggleStrip.hidden {
+  background: rgba(255, 255, 255, 0.05); /* very subtle highlight */
+}
+
+.sidebarToggleStripLabel {
+  writing-mode: vertical-rl;
+  transform: rotate(0deg);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+  user-select: none;
+  font-weight: normal;
+  transition: color 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sidebarToggleStrip:hover .sidebarToggleStripLabel, .sidebarToggleStrip.hidden .sidebarToggleStripLabel {
+  color: #fff;
+}
+
+/* === Global Custom Scrollbar === */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.sessionItem.ctrlSelected {
+  background: rgba(78, 161, 255, 0.15);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.miniSessionBtn.ctrlSelected {
+  background: rgba(78, 161, 255, 0.15);
+  box-shadow: inset 2px 0 0 var(--accent);
+}

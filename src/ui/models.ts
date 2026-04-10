@@ -1,5 +1,21 @@
+export type JumpProxyConfig = {
+  host: string;
+  port?: number;
+  user?: string;
+  identityFile?: string;
+  password?: string;
+  linkedSessionId?: string;
+};
+
+export type LocalForwardConfig = {
+  localPort: string;
+  remoteHost: string;
+  remotePort: string;
+};
+
 export type Session = {
   id: string;
+  kind?: string;
   name: string;
   group?: string;
   subgroup?: string;
@@ -13,6 +29,8 @@ export type Session = {
   forwardX11Trusted?: boolean;
   jumpProxy?: string; // ssh -J user@host[:port]
   localForwards?: string; // ssh -L, comma/newline separated
+  jumpProxies?: JumpProxyConfig[];
+  localForwardsList?: LocalForwardConfig[];
   authType?: "password" | "privateKey";
   useTmux?: boolean;
   tmuxSession?: string;
@@ -21,13 +39,25 @@ export type Session = {
   jumpPassword?: string;
   privateKey?: string;
   sftpIdentityFile?: string;
+  isTemplate?: boolean;
 };
+
+export type SplitNode = {
+  type: "split";
+  direction: "horizontal" | "vertical";
+  ratio: number; // 0.0 to 1.0 (e.g. 0.5)
+  a: SplitNode | { type: "pane"; ptyId: string };
+  b: SplitNode | { type: "pane"; ptyId: string };
+};
+
+export type TabPane = { ptyId: string; title: string; sessionId?: string; ignoreBroadcast?: boolean };
 
 export type Tab = {
   id: string;
   title: string;
   layout?: "mux" | "split";
-  panes: { ptyId: string; title: string; sessionId?: string }[];
+  layoutTree?: SplitNode | { type: "pane"; ptyId: string };
+  panes: TabPane[];
 };
 
 /** Сохранённые команды для вставки в терминал (локально). */

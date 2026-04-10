@@ -2,26 +2,32 @@
   "name": "dmterm",
   "private": true,
   "version": "0.1.0",
-  "description": "Portable SSH tabs + SFTP panel for Astra Linux (MobaXterm-like).",
+  "description": "Portable SSH tabs + SFTP panel (Electron + xterm).",
   "author": "makeden",
   "license": "MIT",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && electron .\"",
-    "build": "vite build",
+    "dev": "concurrently -k \"node ./node_modules/vite/bin/vite.js\" \"wait-on http://127.0.0.1:5173 && node ./node_modules/electron/cli.js .\"",
+    "build": "node ./node_modules/vite/bin/vite.js build",
     "release": "npm run build && npm run pack:linux",
     "start": "electron .",
-    "pack:linux": "electron-builder --linux AppImage --publish never",
-    "pack:win": "electron-builder --win portable --publish never"
+    "pack:linux": "node ./node_modules/electron-builder/cli.js --linux AppImage --publish never",
+    "pack:win": "node ./node_modules/electron-builder/cli.js --win portable --publish never",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "smoke:electron": "node scripts/smoke-electron.mjs",
+    "verify": "npm run build && npm run test && npm run smoke:electron"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "node-pty": "^1.0.0",
+    "playwright": "^1.59.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "ssh2-sftp-client": "^11.0.0"
+    "ssh2-sftp-client": "^11.0.0",
+    "xvfb-maybe": "^0.2.1"
   },
   "devDependencies": {
     "@types/node": "^22.13.5",
@@ -29,10 +35,11 @@
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
-    "electron": "^41.1.1",
+    "electron": "^34.2.0",
     "electron-builder": "^26.0.12",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
+    "vitest": "^3.0.5",
     "wait-on": "^8.0.2"
   },
   "build": {
