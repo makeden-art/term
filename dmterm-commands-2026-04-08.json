@@ -1,0 +1,17 @@
+{
+  "kind": "dmterm-commands",
+  "version": 1,
+  "exportedAt": "2026-04-08T16:17:13.236Z",
+  "commands": [
+    {
+      "title": "disk проверка места",
+      "body": "df -h",
+      "group": "disk"
+    },
+    {
+      "title": "обновление пакетной базы",
+      "body": "sudo apt update",
+      "group": "os"
+    }
+  ]
+}

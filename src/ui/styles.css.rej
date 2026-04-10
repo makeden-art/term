@@ -1,0 +1,10 @@
+--- src/ui/styles.css
++++ src/ui/styles.css
+@@ -1510,6 +1511,7 @@
+   border-radius: 8px 0 0 8px;
+   overflow: hidden;
+   z-index: 10;
++  grid-column: 3;
+ }
+ 
+ .rightDockHandle {

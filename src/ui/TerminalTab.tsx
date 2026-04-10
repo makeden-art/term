@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -10,10 +10,33 @@ type Props = {
   writeTargets?: string[];
   /** Increment after a command paste so the active pane grabs focus from the sidebar. */
   focusRequestNonce?: number;
+  /** Split layout: parent tracks which pane is active for commands / focus. */
+  onActivated?: () => void;
+  ignoreBroadcast?: boolean;
+  onToggleIgnoreBroadcast?: () => void;
+  onClosePane?: () => void;
+  onCloseGroup?: () => void;
 };
 
-export function TerminalTab({ ptyId, active, visible, writeTargets, focusRequestNonce }: Props) {
+function ptyResizeSafe(id: string, cols: number, rows: number) {
+  void window.api.ptyResize({ id, cols, rows }).catch(() => {});
+}
+
+export const TerminalTab = memo(function TerminalTab({
+  ptyId,
+  active,
+  visible,
+  writeTargets,
+  focusRequestNonce,
+  onActivated,
+  ignoreBroadcast,
+  onToggleIgnoreBroadcast,
+  onClosePane,
+  onCloseGroup
+}: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const onActivatedRef = useRef(onActivated);
+  onActivatedRef.current = onActivated;
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const inputBlockUntilRef = useRef<number>(0);
@@ -51,7 +74,8 @@ export function TerminalTab({ ptyId, active, visible, writeTargets, focusRequest
         "Cascadia Mono, JetBrains Mono, Menlo, Consolas, 'Liberation Mono', monospace",
       fontSize: 13,
       theme,
-      scrollback: 100000,
+      // 100k строк на каждую вкладку сильно тормозят создание xterm и главный поток UI.
+      scrollback: 25000,
       cursorBlink: true
     });
     const fit = new FitAddon();
@@ -86,32 +110,47 @@ export function TerminalTab({ ptyId, active, visible, writeTargets, focusRequest
       }
     };
     el.addEventListener("contextmenu", onContextMenu);
+    
+    // Prevent XTerm from taking middle-click, handle it as paste
+    const onMouseDown = async (e: MouseEvent) => {
+      if (e.button === 1) { // Middle click
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) sendPaste(text);
+        } catch {}
+      }
+    };
+    el.addEventListener("mousedown", onMouseDown, true);
 
-    const onResize = () => {
+    /** Свернутие сайдбара/SFTP даёт десятки ResizeObserver за кадр — дебаунс снимает лаг ввода в xterm. */
+    const RESIZE_DEBOUNCE_MS = 72;
+    let resizeTimer: number | null = null;
+    const applyFit = () => {
       try {
         fit.fit();
         const dims = fit.proposeDimensions();
         if (dims?.cols && dims?.rows) {
-          window.api.ptyResize({ id: ptyId, cols: dims.cols, rows: dims.rows });
+          ptyResizeSafe(ptyId, dims.cols, dims.rows);
         }
       } catch {}
     };
+    const scheduleResize = () => {
+      if (resizeTimer != null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        applyFit();
+      }, RESIZE_DEBOUNCE_MS);
+    };
+    const onResize = () => scheduleResize();
     window.addEventListener("resize", onResize);
 
     termRef.current = term;
     fitRef.current = fit;
 
-    const doFit = () => {
-      try {
-        fit.fit();
-        const dims = fit.proposeDimensions();
-        if (dims?.cols && dims?.rows) {
-          window.api.ptyResize({ id: ptyId, cols: dims.cols, rows: dims.rows });
-        }
-      } catch {}
-    };
-
     return () => {
+      if (resizeTimer != null) window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
       el.removeEventListener("contextmenu", onContextMenu);
       term.dispose();
@@ -161,19 +200,42 @@ export function TerminalTab({ ptyId, active, visible, writeTargets, focusRequest
     const fit = fitRef.current;
     if (!el || !fit) return;
 
-    // React layout changes (e.g. show/hide settings, SFTP) won't trigger window.resize.
-    // Observe actual container size to keep xterm fitted.
-    const ro = new ResizeObserver(() => {
+    const RESIZE_DEBOUNCE_MS = 72;
+    let t: number | null = null;
+    const apply = () => {
       try {
         fit.fit();
         const dims = fit.proposeDimensions();
         if (dims?.cols && dims?.rows) {
-          window.api.ptyResize({ id: ptyId, cols: dims.cols, rows: dims.rows });
+          ptyResizeSafe(ptyId, dims.cols, dims.rows);
         }
       } catch {}
+    };
+    const ro = new ResizeObserver(() => {
+      if (t != null) window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        t = null;
+        apply();
+      }, RESIZE_DEBOUNCE_MS);
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (t != null) window.clearTimeout(t);
+      ro.disconnect();
+    };
+  }, [ptyId]);
+
+  // xterm кладёт фокус во вложенное поле — focusin всплывает; без этого «Команды» видят старый split PTY.
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const onFocusIn = () => {
+      try {
+        onActivatedRef.current?.();
+      } catch {}
+    };
+    el.addEventListener("focusin", onFocusIn);
+    return () => el.removeEventListener("focusin", onFocusIn);
   }, [ptyId]);
 
   useEffect(() => {
@@ -185,21 +247,73 @@ export function TerminalTab({ ptyId, active, visible, writeTargets, focusRequest
   }, [ptyId]);
 
   return (
-    <div
-      className="terminalHost"
-      ref={hostRef}
-      style={{ display: visible ? "block" : "none" }}
+    <div className="terminalPaneWrapper" style={{ position: "relative", width: "100%", height: "100%", display: visible ? "block" : "none" }}>
+      <button 
+        type="button" 
+        className="btn icon"
+        style={{ 
+          position: "absolute", right: 28, top: 8, zIndex: 10, 
+          background: ignoreBroadcast ? "rgba(255,50,50,0.2)" : "rgba(255,255,255,0.05)",
+          color: ignoreBroadcast ? "#ff8888" : "rgba(255,255,255,0.5)",
+          backdropFilter: "blur(4px)",
+          padding: "2px 6px",
+          border: "1px solid",
+          borderColor: ignoreBroadcast ? "rgba(255,50,50,0.3)" : "rgba(255,255,255,0.1)",
+          borderRadius: 4
+        }}
+        onClick={(e) => { e.stopPropagation(); onToggleIgnoreBroadcast?.(); }}
+        title={ignoreBroadcast ? "Игнорирует синхронный ввод (Muted)" : "Синхронный ввод включен"}
+      >
+        {ignoreBroadcast ? "🔇" : "🔊"}
+      </button>
+      <button 
+        type="button" 
+        className="btn icon"
+        style={{ 
+          position: "absolute", right: 2, top: 8, zIndex: 10, 
+          background: "rgba(255,255,255,0.05)",
+          color: "rgba(255,255,255,0.5)",
+          backdropFilter: "blur(4px)",
+          padding: "2px 6px",
+          border: "1px solid rgba(255,255,255,0.1)",
+          borderRadius: 4
+        }}
+        onClick={(e) => { 
+          e.stopPropagation(); 
+          if (e.ctrlKey) {
+            onCloseGroup?.();
+          } else {
+            onClosePane?.();
+          }
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.stopPropagation();
+            onCloseGroup?.();
+          }
+        }}
+        title="Закрыть (Ctrl+Клик или Скроллинг = закрыть всю группу)"
+      >
+        ×
+      </button>
+      <div
+        className="terminalHost"
+        ref={hostRef}
+        style={{ width: "100%", height: "100%" }}
       onMouseDown={() => {
         try {
+          onActivatedRef.current?.();
           termRef.current?.focus();
         } catch {}
       }}
       onTouchStart={() => {
         try {
+          onActivatedRef.current?.();
           termRef.current?.focus();
         } catch {}
       }}
-    />
+      />
+    </div>
   );
-}
+});
 

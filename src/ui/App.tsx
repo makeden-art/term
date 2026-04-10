@@ -1,11 +1,55 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { SavedCommand, Session, Tab } from "./models";
+import { Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { SavedCommand, Session, Tab, SplitNode, TabPane } from "./models";
+import {
+  buildGroupForest,
+  collectIdsUnderNode,
+  findNodeInForest,
+  formatPathDisplay,
+  mergeLegacyGroup,
+  normalizeGroupPath,
+  pathKeyToStoredGroup,
+  sessionPathKey,
+  sessionsInSubtree
+} from "./groupTree";
+import { SessionGroupField, type SessionGroupFieldHandle } from "./SessionGroupField";
+import { CompactSessionSidebarBlock, FullSessionSidebarTree } from "./SessionSidebarTree";
 import { TerminalTab } from "./TerminalTab";
 import { SftpPanel } from "./SftpPanel";
 import { CommandsPanel } from "./CommandsPanel";
+import { useSessionContext } from "./SessionContext";
+import { SessionSettings } from "./SessionSettings";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+/** Заголовок объединённой вкладки (mux / split): длинное тире U+2014 (явный escape — не зависит от кодировки исходника). */
+const MUX_TAB_TITLE_SEP = " \u2014 ";
+
+function dmtermRendererPerf(enabled: boolean, label: string, t0: number, detail?: string) {
+  if (!enabled) return;
+  const ms = (performance.now() - t0).toFixed(1);
+  const d = detail ? ` ${detail}` : "";
+  console.log(`[DMTerm perf][renderer] ${label}: ${ms}ms${d}`);
+}
+
+function TabTitleLabel({ tab }: { tab: Tab }) {
+  const panes = tab.panes || [];
+  if (panes.length < 2) return <span>{tab.title}</span>;
+  return (
+    <span className="tabTitleCompound">
+      {panes.map((p, idx) => (
+        <Fragment key={p.ptyId}>
+          {idx > 0 ? (
+            <span className="tabTitleSep" aria-hidden="true">
+              {"\u2014"}
+            </span>
+          ) : null}
+          {p.title}
+        </Fragment>
+      ))}
+    </span>
+  );
 }
 
 function clampFixedMenuToViewport(el: HTMLElement, x: number, y: number) {
@@ -23,58 +67,49 @@ function clampFixedMenuToViewport(el: HTMLElement, x: number, y: number) {
   el.style.top = `${top}px`;
 }
 
-function defaultSessions(): Session[] {
-  return [
-    {
-      id: "demo-1",
-      name: "demo",
-      group: "",
-      authType: "password",
-      host: "127.0.0.1",
-      port: 22,
-      user: "",
-      forwardX11: false,
-      forwardX11Trusted: false,
-      jumpProxy: "",
-      localForwards: ""
-    }
-  ];
+/** Скан ~/.ssh + пути из сессии / «Обзор», иначе <select> не показывает файл без расширения, если его не было в списке. */
+function mergeIdentityFileOptions(
+  candidates: { path: string; name: string }[],
+  ...extraPaths: (string | undefined | null)[]
+): { path: string; name: string }[] {
+  const map = new Map<string, { path: string; name: string }>();
+  for (const c of candidates) map.set(c.path, c);
+  for (const raw of extraPaths) {
+    const p = String(raw ?? "").trim();
+    if (!p || map.has(p)) continue;
+    const name = p.replace(/\\/g, "/").split("/").filter(Boolean).pop() || p;
+    map.set(p, { path: p, name });
+  }
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
 
 export function App() {
+  const { groups, setGroups, sessions, setSessions, activeSessionId, setActiveSessionId, activeSession, draft, setDraft } = useSessionContext();
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     const raw = localStorage.getItem("dmterm:ui:sidebarCollapsed") ?? localStorage.getItem("astraterm:ui:sidebarCollapsed");
     return raw === "1";
   });
-  const [groups, setGroups] = useState<string[]>([]);
-  const [sessions, setSessions] = useState<Session[]>(() => defaultSessions());
-  const [activeSessionId, setActiveSessionId] = useState<string>(sessions[0]?.id || "");
-  const activeSession = useMemo(
-    () => sessions.find((s) => s.id === activeSessionId) || null,
-    [sessions, activeSessionId]
-  );
-
-  const [draft, setDraft] = useState<Session>(() => ({
-    id: newId(),
-    name: "new",
-    group: "",
-    subgroup: "",
-    authType: "password",
-    host: "",
-    port: 22,
-    user: "",
-    password: "",
-    jumpProxy: "",
-    localForwards: ""
-  }));
+  const [sidebarHidden, setSidebarHidden] = useState<boolean>(() => {
+    return localStorage.getItem("dmterm:ui:sidebarHidden") === "1";
+  });
 
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("");
   const activeTab = useMemo(() => tabs.find((t) => t.id === activeTabId) || null, [tabs, activeTabId]);
+  /** Во вкладке layout split — панель для ввода и вставки команд из панели «Команды». */
+  const [splitFocusedPtyId, setSplitFocusedPtyId] = useState<string | null>(null);
+  /** Синхронно с кликом/focusin — иначе вставка из «Команды» может уйти в первый PTY до commit state. */
+  const splitFocusedPtyIdRef = useRef<string | null>(null);
+  const activateSplitPane = useCallback((ptyId: string) => {
+    splitFocusedPtyIdRef.current = ptyId;
+    setSplitFocusedPtyId(ptyId);
+  }, []);
   const [selectedTabIds, setSelectedTabIds] = useState<Record<string, boolean>>({});
   const [dragTabId, setDragTabId] = useState<string>("");
   const [dragWantsMerge, setDragWantsMerge] = useState<boolean>(false);
   const [dragOver, setDragOver] = useState<null | { targetId: string; intent: "split" | "merge" | "before" | "after" }>(null);
+  const [paneDragOver, setPaneDragOver] = useState<null | { ptyId: string; side: "top" | "bottom" | "left" | "right" }>(null);
   const [toast, setToast] = useState<string>("");
   const [topMenuOpen, setTopMenuOpen] = useState<null | "file" | "edit" | "view" | "window" | "help">(null);
   const [topMenuPos, setTopMenuPos] = useState<null | { x: number; y: number }>(null);
@@ -111,21 +146,27 @@ export function App() {
     } catch {}
   }, []);
 
-  const chooseIdentity = async (kind: "target" | "jump") => {
+  const chooseIdentity = async (kind: "target" | string) => {
     const res = await window.api.sshPickIdentityFile();
     if (!res?.ok || !res.path) return;
-    if (kind === "jump") updateActive({ jumpIdentityFile: res.path });
-    else updateActive({ identityFile: res.path });
+    const p = res.path;
+    const base = p.replace(/\\/g, "/").split("/").filter(Boolean).pop() || p;
+    setIdentityCandidates((prev) =>
+      prev.some((x) => x.path === p) ? prev : [...prev, { path: p, name: base }].sort((a, b) => a.name.localeCompare(b.name, "ru"))
+    );
+    if (kind.startsWith("jump_")) {
+      const idx = parseInt(kind.replace("jump_", ""), 10);
+      if (activeSession?.jumpProxies?.[idx]) {
+        const arr = [...activeSession.jumpProxies];
+        arr[idx].identityFile = p;
+        updateActive({ jumpProxies: arr });
+      }
+    } else if (kind === "jump") {
+      updateActive({ jumpIdentityFile: p } as any);
+    } else {
+      updateActive({ identityFile: p });
+    }
   };
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await window.api.sshListIdentityFiles();
-        if (res?.ok && Array.isArray(res.files)) setIdentityCandidates(res.files);
-      } catch {}
-    })();
-  }, []);
 
   const [showSftp, setShowSftp] = useState<boolean>(() => {
     const raw = localStorage.getItem("dmterm:ui:showSftp") ?? localStorage.getItem("astraterm:ui:showSftp");
@@ -136,6 +177,16 @@ export function App() {
       localStorage.getItem("dmterm:ui:showSessionSettings") ?? localStorage.getItem("astraterm:ui:showSessionSettings");
     return raw === null ? true : raw === "1";
   });
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.api.sshListIdentityFiles();
+        if (res?.ok && Array.isArray(res.files)) setIdentityCandidates(res.files);
+      } catch {}
+    })();
+  }, [showSessionSettings]);
+
   const [showNewSession, setShowNewSession] = useState<boolean>(() => {
     const raw = localStorage.getItem("dmterm:ui:showNewSession") ?? localStorage.getItem("astraterm:ui:showNewSession");
     return raw === null ? true : raw === "1";
@@ -185,13 +236,25 @@ export function App() {
       return {};
     }
   });
-  const [collapsedSubgroups, setCollapsedSubgroups] = useState<Record<string, boolean>>(() => {
-    const raw = localStorage.getItem("dmterm:ui:collapsedSubgroups");
+  const [collapsedBranches, setCollapsedBranches] = useState<Record<string, boolean>>(() => {
+    const raw =
+      localStorage.getItem("dmterm:ui:collapsedBranches") ?? localStorage.getItem("dmterm:ui:collapsedSubgroups");
     if (!raw) return {};
     try {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") return parsed as Record<string, boolean>;
-      return {};
+      if (!parsed || typeof parsed !== "object") return {};
+      const out: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof k !== "string") continue;
+        if (k.includes("::")) {
+          const [g, s] = k.split("::");
+          const nk = s ? `${g}|${String(s).replace(/\//g, "|")}` : g;
+          out[nk] = !!v;
+        } else {
+          out[k] = !!v;
+        }
+      }
+      return out;
     } catch {
       return {};
     }
@@ -218,22 +281,38 @@ export function App() {
 
   const [transferMode, setTransferMode] = useState<boolean>(false);
   const [transferSelectedGroups, setTransferSelectedGroups] = useState<Record<string, boolean>>({});
+  const [transferSelectedBranches, setTransferSelectedBranches] = useState<Record<string, boolean>>({});
   const [transferSelectedSessions, setTransferSelectedSessions] = useState<Record<string, boolean>>({});
   const [multiMode, setMultiMode] = useState<boolean>(false);
   const [multiSelectedGroups, setMultiSelectedGroups] = useState<Record<string, boolean>>({});
+  const [multiSelectedBranches, setMultiSelectedBranches] = useState<Record<string, boolean>>({});
   const [multiSelectedSessions, setMultiSelectedSessions] = useState<Record<string, boolean>>({});
+  const [ctrlSelectedSessions, setCtrlSelectedSessions] = useState<Record<string, boolean>>({});
+  const multiSelectedSessionsRef = useRef(multiSelectedSessions);
+  const ctrlSelectedSessionsRef = useRef(ctrlSelectedSessions);
+  const multiSelectedGroupsRef = useRef(multiSelectedGroups);
+  const multiSelectedBranchesRef = useRef(multiSelectedBranches);
+  multiSelectedSessionsRef.current = multiSelectedSessions;
+  ctrlSelectedSessionsRef.current = ctrlSelectedSessions;
+  multiSelectedGroupsRef.current = multiSelectedGroups;
+  multiSelectedBranchesRef.current = multiSelectedBranches;
 
   const [vaultExists, setVaultExists] = useState<boolean>(false);
   const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(false);
   const [vaultModal, setVaultModal] = useState<null | { mode: "setup" | "unlock"; error?: string }>(null);
+  /** Пока идёт IPC config:load — сразу показываем оверлей, не «пустое» окно до профиля сессий. */
+  const [configBootPending, setConfigBootPending] = useState(true);
   const [vaultPw1, setVaultPw1] = useState<string>("");
   const [vaultPw2, setVaultPw2] = useState<string>("");
+  const [isVaultLoading, setIsVaultLoading] = useState(false);
   const vaultPw1Ref = useRef<HTMLInputElement | null>(null);
   const [idleLockOpen, setIdleLockOpen] = useState<boolean>(false);
   const [idleLockError, setIdleLockError] = useState<string | undefined>(undefined);
   const idleLockOpenRef = useRef(false);
   const vaultUnlockedRef = useRef(false);
   const postIdleUnlockCooldownUntilRef = useRef(0);
+  const configSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingConfigSaveRef = useRef<{ sessions: Session[]; groups: string[] } | null>(null);
   const [changeMasterOpen, setChangeMasterOpen] = useState(false);
   const [masterChangeOld, setMasterChangeOld] = useState("");
   const [masterChangeNew1, setMasterChangeNew1] = useState("");
@@ -243,9 +322,7 @@ export function App() {
   const [tmuxModal, setTmuxModal] = useState<null | { sessionId: string; base: string; suggested: string }>(null);
   const tmuxNameRef = useRef<HTMLInputElement | null>(null);
   const [sessionMenu, setSessionMenu] = useState<null | { x: number; y: number; sessionId: string }>(null);
-  const [groupMenu, setGroupMenu] = useState<null | { x: number; y: number; group: string; subgroup: string | null }>(
-    null
-  );
+  const [groupMenu, setGroupMenu] = useState<null | { x: number; y: number; pathKey: string }>(null);
   const [confirmModal, setConfirmModal] = useState<null | { title: string; body: string; onYes: () => void }>(null);
   vaultUnlockedRef.current = vaultUnlocked;
   idleLockOpenRef.current = idleLockOpen;
@@ -266,14 +343,20 @@ export function App() {
 
   useEffect(() => {
     if (!vaultModal) return;
-    // Focus the password input immediately when the modal opens.
-    window.setTimeout(() => {
-      try {
-        vaultPw1Ref.current?.focus();
-        vaultPw1Ref.current?.select();
-      } catch {}
-    }, 0);
-  }, [vaultModal?.mode]);
+    let alive = true;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (!alive) return;
+        try {
+          vaultPw1Ref.current?.focus();
+          vaultPw1Ref.current?.select();
+        } catch {}
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [vaultModal]);
 
   useEffect(() => {
     if (!tmuxModal) return;
@@ -366,8 +449,7 @@ export function App() {
     };
   }, []);
 
-  // NOTE: multiMode keyboard handler is declared later (after anyMultiSelected/openSelectedAsMux),
-  // to avoid TDZ errors from reading deps before initialization.
+  // NOTE: multiMode keyboard handler is declared later (after openSelectedAsMux), to avoid TDZ.
 
   const openTopMenu = (menuId: "file" | "edit" | "view" | "window" | "help", el: HTMLElement) => {
     const r = el.getBoundingClientRect();
@@ -384,6 +466,7 @@ export function App() {
   const sessionMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const sessionSettingsRef = useRef<HTMLDivElement | null>(null);
+  const sessionGroupFieldRef = useRef<SessionGroupFieldHandle | null>(null);
 
   useLayoutEffect(() => {
     if (!sessionMenu || !sessionMenuRef.current) return;
@@ -395,42 +478,130 @@ export function App() {
     clampFixedMenuToViewport(groupMenuRef.current, groupMenu.x, groupMenu.y);
   }, [groupMenu]);
 
-  const hydrateSessionSecrets = async (sessionId: string) => {
+  const hydrateSessionSecrets = async (
+    sessionId: string,
+    hint?: Pick<Session, "user" | "host" | "jumpProxy">
+  ) => {
     if (!sessionId) return;
     const st = await window.api.vaultStatus();
     if (!st?.ok || !st.unlocked) return;
     const s = sessions.find((x) => x.id === sessionId);
-    const targetUH = s?.user && s?.host ? `${s.user}@${s.host}`.trim() : "";
-    const jumpUH = s?.jumpProxy ? String(s.jumpProxy).trim().split(":")[0] || "" : "";
+    const base = hint
+      ? {
+          user: hint.user ?? s?.user,
+          host: hint.host ?? s?.host,
+          jumpProxy: hint.jumpProxy ?? s?.jumpProxy
+        }
+      : s;
+    const targetUH = base?.user && base?.host ? `${base.user}@${base.host}`.trim() : "";
+    const jumpUH = base?.jumpProxy ? String(base.jumpProxy).trim().split(":")[0] || "" : "";
     const res = await window.api.vaultGetSessionSecrets({
       sessionId,
       targetUserHost: targetUH || undefined,
       jumpUserHost: jumpUH || undefined
     });
     if (!res?.ok || !res.secrets) return;
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === sessionId
-          ? {
-              ...s,
-              password: res.secrets?.password || undefined,
-              jumpPassword: res.secrets?.jumpPassword || undefined,
-              privateKey: res.secrets?.privateKey || undefined
-            }
-          : s
-      )
-    );
+    startTransition(() => {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                password: res.secrets?.password || undefined,
+                jumpPassword: res.secrets?.jumpPassword || undefined,
+                privateKey: res.secrets?.privateKey || undefined
+              }
+            : s
+        )
+      );
+    });
   };
 
-  const persist = async (nextSessions: Session[], nextGroups = groups) => {
-    setSessions(nextSessions);
-    setGroups(nextGroups);
-    const res = await window.api.configSave({ groups: nextGroups, sessions: nextSessions });
-    if (res?.vault) {
-      setVaultExists(!!res.vault.exists);
-      setVaultUnlocked(!!res.vault.unlocked);
+  const sanitizeGroupList = (arr: string[]): string[] => [
+    ...new Set(arr.map((x) => normalizeGroupPath(String(x))).filter(Boolean))
+  ];
+
+  const persist = useCallback(
+    async (nextSessions: Session[], nextGroups = groups, opts?: { debounceMs?: number }) => {
+      const sanitized = nextSessions.map((s) => {
+        const merged = mergeLegacyGroup(s);
+        const { subgroup: _drop, ...rest } = s as Session & { subgroup?: string };
+        return { ...rest, group: merged } as Session;
+      });
+      const cleanedGroups = sanitizeGroupList(Array.isArray(nextGroups) ? nextGroups : []);
+      startTransition(() => {
+        setSessions(sanitized);
+        setGroups(cleanedGroups);
+      });
+
+      const debounceMs = opts?.debounceMs ?? 0;
+      if (debounceMs <= 0) {
+        if (configSaveTimerRef.current) {
+          clearTimeout(configSaveTimerRef.current);
+          configSaveTimerRef.current = null;
+        }
+        pendingConfigSaveRef.current = null;
+        const res = await window.api.configSave({ groups: cleanedGroups, sessions: sanitized });
+        if (res?.vault) {
+          setVaultExists(!!res.vault.exists);
+          setVaultUnlocked(!!res.vault.unlocked);
+        }
+        return;
+      }
+
+      pendingConfigSaveRef.current = { sessions: sanitized, groups: cleanedGroups };
+      if (configSaveTimerRef.current) clearTimeout(configSaveTimerRef.current);
+      configSaveTimerRef.current = setTimeout(() => {
+        configSaveTimerRef.current = null;
+        const p = pendingConfigSaveRef.current;
+        pendingConfigSaveRef.current = null;
+        if (!p) return;
+        void (async () => {
+          const res = await window.api.configSave({ groups: p.groups, sessions: p.sessions });
+          if (res?.vault) {
+            setVaultExists(!!res.vault.exists);
+            setVaultUnlocked(!!res.vault.unlocked);
+          }
+        })();
+      }, debounceMs);
+    },
+    [groups]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (configSaveTimerRef.current) {
+        clearTimeout(configSaveTimerRef.current);
+        configSaveTimerRef.current = null;
+      }
+      const p = pendingConfigSaveRef.current;
+      if (p) {
+        pendingConfigSaveRef.current = null;
+        void window.api.configSave({ groups: p.groups, sessions: p.sessions });
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (!tab || tab.layout !== "split") {
+      splitFocusedPtyIdRef.current = null;
+      setSplitFocusedPtyId(null);
+      return;
     }
-  };
+    const ids = (tab.panes || []).map((p) => p.ptyId).filter(Boolean);
+    setSplitFocusedPtyId((cur) => {
+      const fromRef = splitFocusedPtyIdRef.current;
+      // Ref обновляется синхронно в activateSplitPane; state и этот effect часто отстают —
+      // нельзя затирать ref «старым» cur, иначе команды снова уходят в левый PTY.
+      let next: string | null;
+      if (fromRef && ids.includes(fromRef)) next = fromRef;
+      else if (cur && ids.includes(cur)) next = cur;
+      else next = ids[0] ?? null;
+      splitFocusedPtyIdRef.current = next;
+      return next;
+    });
+  }, [activeTabId, tabs]);
 
   const insertCommandIntoActiveTerminal = async (body: string) => {
     const tab = tabs.find((t) => t.id === activeTabId);
@@ -441,7 +612,14 @@ export function App() {
     }
     const ids = tab.panes.map((p) => p.ptyId).filter(Boolean);
     if (!ids.length) return;
-    const targets = tab.layout === "split" ? [ids[0]] : ids;
+    const splitPick =
+      tab.layout === "split"
+        ? (() => {
+            const r = splitFocusedPtyIdRef.current;
+            return r && ids.includes(r) ? r : ids[0];
+          })()
+        : null;
+    const targets = tab.layout === "split" ? [splitPick!] : ids;
     const normalized = String(body ?? "")
       .replace(/\r\n/g, "\n")
       .replace(/\r/g, "\n")
@@ -459,54 +637,139 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const res = await window.api.configLoad();
-      if (!res?.ok) return;
+      const tBoot = performance.now();
+      let perf = false;
+      let mainPerfLogPath: string | undefined;
+      let res: Awaited<ReturnType<typeof window.api.configLoad>>;
+      try {
+        const [flags, loaded] = await Promise.all([window.api.perfFlags(), window.api.configLoad()]);
+        perf = !!flags?.perf;
+        mainPerfLogPath = typeof flags?.mainPerfLogPath === "string" ? flags.mainPerfLogPath : undefined;
+        res = loaded;
+      } catch {
+        try {
+          res = await window.api.configLoad();
+        } catch {
+          res = { ok: false, groups: [], sessions: [], vault: { exists: false, unlocked: false } };
+        }
+        try {
+          const f = await window.api.perfFlags();
+          perf = !!f?.perf;
+          mainPerfLogPath = typeof f?.mainPerfLogPath === "string" ? f.mainPerfLogPath : undefined;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (perf && mainPerfLogPath) {
+        console.info(`[DMTerm perf] main → ${mainPerfLogPath} (tail -f или редактор); не используйте DMTERM_PERF_STDERR=1 — на Linux это может портить локальный shell.`);
+      }
+      dmtermRendererPerf(perf, "IPC boot (perfFlags ∥ configLoad)", tBoot, `ok=${!!res?.ok} sessions=${res?.sessions?.length ?? "?"}`);
       if (cancelled) return;
-      setGroups(Array.isArray(res.groups) ? res.groups : []);
-      setVaultExists(!!res.vault?.exists);
-      setVaultUnlocked(!!res.vault?.unlocked);
-      // Show vault modal immediately on startup.
-      if (!res.vault?.exists) {
+      setConfigBootPending(false);
+      if (!res?.ok) return;
+
+      const vaultExistsFlag = !!res.vault?.exists;
+      const vaultUnlockedFlag = !!res.vault?.unlocked;
+      /** Пока ждём мастер-пароль — не тащим в первый кадр десятки групп/дерево (блокировало ввод в модалке). */
+      const needVaultModalFirst = !vaultExistsFlag || (vaultExistsFlag && !vaultUnlockedFlag);
+
+      setVaultExists(vaultExistsFlag);
+      setVaultUnlocked(vaultUnlockedFlag);
+      if (!vaultExistsFlag) {
         setVaultModal({ mode: "setup" });
-      } else if (!res.vault?.unlocked) {
+      } else if (!vaultUnlockedFlag) {
         setVaultModal({ mode: "unlock" });
       }
+
+      const groupsNext = sanitizeGroupList(Array.isArray(res.groups) ? res.groups : []);
+
+      if (needVaultModalFirst) {
+        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        if (cancelled) return;
+        await new Promise<void>((r) => window.setTimeout(r, 0));
+        if (cancelled) return;
+      }
+
       if (Array.isArray(res.sessions) && res.sessions.length > 0) {
+        const tYield = performance.now();
+        if (needVaultModalFirst) {
+          await new Promise<void>((r) => requestAnimationFrame(() => r()));
+          if (cancelled) return;
+        } else {
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
+          if (cancelled) return;
+          await new Promise<void>((r) => window.setTimeout(r, 0));
+          if (cancelled) return;
+        }
+        dmtermRendererPerf(
+          perf,
+          needVaultModalFirst ? "boot: vault-first → normalize sessions" : "boot: 2×rAF + setTimeout(0) → normalize",
+          tYield,
+          `n=${res.sessions.length}`
+        );
         const rawSessions = res.sessions as Session[];
+        const tMap = performance.now();
         // Normalize legacy fields.
         const normalized = rawSessions.map((s) => {
-          const jumpProxy = String((s as any).jumpProxy || "");
-          const jumpEnabled = !!((s as any).jumpEnabled || jumpProxy.trim());
-          const useTmux = !!(s as any).useTmux;
-          const tmuxSession = String((s as any).tmuxSession || "").trim();
-          if (!useTmux || !tmuxSession) return { ...s, jumpEnabled };
+          const mergedGroup = mergeLegacyGroup(s as Session);
+          const { subgroup: _dropSub, ...rest } = s as Session & { subgroup?: string };
+          const base = { ...rest, group: mergedGroup } as Session;
+          delete (base as any).subgroup;
+          const jumpProxy = String((base as any).jumpProxy || "");
+          const jumpEnabled = !!((base as any).jumpEnabled || jumpProxy.trim());
+          const useTmux = !!(base as any).useTmux;
+          const tmuxSession = String((base as any).tmuxSession || "").trim();
+          if (!useTmux || !tmuxSession) return { ...base, jumpEnabled };
           const m = tmuxSession.match(/^(dmterm_[0-9a-f]{8})(?:_([0-9]{1,4}))?$/i);
-          if (!m?.[1]) return { ...s, jumpEnabled };
-          const base = m[1];
+          if (!m?.[1]) return { ...base, jumpEnabled };
+          const tmb = m[1];
           const n = Number(m[2] ?? "") || 0;
-          if (n >= 1) return { ...s, jumpEnabled };
-          // Convert dmterm_xxxxxxxx or dmterm_xxxxxxxx_0 -> dmterm_xxxxxxxx_1 (or next available)
-          const fixed = nextNumberedTmuxName(base);
-          return { ...s, tmuxSession: fixed, jumpEnabled };
+          if (n >= 1) return { ...base, jumpEnabled };
+          const fixed = nextNumberedTmuxName(tmb);
+          return { ...base, tmuxSession: fixed, jumpEnabled };
         });
-        setSessions(normalized);
-        setActiveSessionId(normalized[0]?.id || "");
+        dmtermRendererPerf(perf, "boot: normalize sessions (map)", tMap, `n=${normalized.length}`);
+        startTransition(() => {
+          setGroups(groupsNext);
+          setSessions(normalized);
+          setActiveSessionId(normalized[0]?.id || "");
+        });
         // Persist normalization only if it changed something.
         try {
-          const changed = normalized.some(
-            (s, i) =>
-              String((s as any).tmuxSession || "") !== String((rawSessions[i] as any)?.tmuxSession || "") ||
-              !!(s as any).jumpEnabled !== !!(rawSessions[i] as any)?.jumpEnabled
-          );
-          if (changed) void window.api.configSave({ groups: Array.isArray(res.groups) ? res.groups : [], sessions: normalized });
+          const changed = normalized.some((s, i) => {
+            const raw = rawSessions[i] as any;
+            if (!raw) return true;
+            return (
+              String((s as any).tmuxSession || "") !== String(raw?.tmuxSession || "") ||
+              !!(s as any).jumpEnabled !== !!raw?.jumpEnabled ||
+              String((s as any).group || "") !== String(raw?.group || "") ||
+              !!raw?.subgroup
+            );
+          });
+          if (changed)
+            void window.api.configSave({
+              groups: sanitizeGroupList(Array.isArray(res.groups) ? res.groups : []),
+              sessions: normalized
+            });
         } catch {}
         // If vault already unlocked (e.g. in the same app run), hydrate secrets for first session.
         if (res.vault?.unlocked) {
-          const firstId = normalized[0]?.id || "";
-          if (firstId) void hydrateSessionSecrets(firstId);
+          const first = normalized[0];
+          if (first?.id)
+            void hydrateSessionSecrets(first.id, {
+              user: first.user,
+              host: first.host,
+              jumpProxy: first.jumpProxy
+            });
         }
         return;
       }
+
+      startTransition(() => {
+        setGroups(groupsNext);
+      });
 
       // Back-compat: migrate localStorage once (if present)
       const raw = localStorage.getItem("astraterm:sessions");
@@ -514,7 +777,13 @@ export function App() {
       try {
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return;
-        const migrated = parsed as Session[];
+        const migrated = (parsed as Session[]).map((s) => {
+          const mergedGroup = mergeLegacyGroup(s);
+          const { subgroup: _drop, ...rest } = s as Session & { subgroup?: string };
+          const base = { ...rest, group: mergedGroup } as Session;
+          delete (base as any).subgroup;
+          return base;
+        });
         setSessions(migrated);
         setActiveSessionId(migrated[0]?.id || "");
         await window.api.configSave({ groups: [], sessions: migrated });
@@ -549,8 +818,8 @@ export function App() {
     return () => unsub();
   }, []);
 
-  async function ensureVaultUnlocked() {
-    if (idleLockOpen) return false;
+  const ensureVaultUnlocked = useCallback(async () => {
+    if (idleLockOpenRef.current) return false;
     const st = await window.api.vaultStatus();
     if (!st?.ok) return false;
     setVaultExists(!!st.exists);
@@ -564,63 +833,73 @@ export function App() {
       return false;
     }
     return true;
-  }
+  }, []);
 
   const onVaultSubmit = async () => {
-    if (!vaultModal) return;
-    if (vaultModal.mode === "setup") {
-      if (!vaultPw1 || vaultPw1.length < 4) {
-        setVaultModal({ mode: "setup", error: "Пароль слишком короткий" });
+    if (!vaultModal || isVaultLoading) return;
+    setIsVaultLoading(true);
+    try {
+      if (vaultModal.mode === "setup") {
+        if (!vaultPw1 || vaultPw1.length < 4) {
+          setVaultModal({ mode: "setup", error: "Пароль слишком короткий" });
+          return;
+        }
+        if (vaultPw1 !== vaultPw2) {
+          setVaultModal({ mode: "setup", error: "Пароли не совпадают" });
+          return;
+        }
+        const res = await window.api.vaultSetup({ password: vaultPw1 });
+        if (!res?.ok) {
+          setVaultModal({ mode: "setup", error: res?.error || "Ошибка" });
+          return;
+        }
+        setVaultExists(true);
+        setVaultUnlocked(true);
+        setVaultModal(null);
+        setVaultPw1("");
+        setVaultPw2("");
+        // Persist/hydrate in background: do not block UI right after the modal closes.
+        void persist(sessions, groups);
+        if (activeSessionId) void hydrateSessionSecrets(activeSessionId);
         return;
       }
-      if (vaultPw1 !== vaultPw2) {
-        setVaultModal({ mode: "setup", error: "Пароли не совпадают" });
-        return;
-      }
-      const res = await window.api.vaultSetup({ password: vaultPw1 });
+
+      const res = await window.api.vaultUnlock({ password: vaultPw1 });
       if (!res?.ok) {
-        setVaultModal({ mode: "setup", error: res?.error || "Ошибка" });
+        setVaultModal({ mode: "unlock", error: "Неверный пароль" });
         return;
       }
       setVaultExists(true);
       setVaultUnlocked(true);
       setVaultModal(null);
       setVaultPw1("");
-      setVaultPw2("");
-      // persist current sessions to write vault blob into config
-      await persist(sessions, groups);
-      if (activeSessionId) await hydrateSessionSecrets(activeSessionId);
-      return;
+      if (activeSessionId) void hydrateSessionSecrets(activeSessionId);
+    } finally {
+      setIsVaultLoading(false);
     }
-
-    const res = await window.api.vaultUnlock({ password: vaultPw1 });
-    if (!res?.ok) {
-      setVaultModal({ mode: "unlock", error: "Неверный пароль" });
-      return;
-    }
-    setVaultExists(true);
-    setVaultUnlocked(true);
-    setVaultModal(null);
-    setVaultPw1("");
-    if (activeSessionId) await hydrateSessionSecrets(activeSessionId);
   };
 
   const onIdleLockSubmit = async () => {
-    if (!idleLockOpen) return;
-    const res = await window.api.vaultUnlock({ password: vaultPw1 });
-    if (!res?.ok) {
-      setIdleLockError("Неверный пароль");
-      return;
+    if (!idleLockOpen || isVaultLoading) return;
+    setIsVaultLoading(true);
+    try {
+      const res = await window.api.vaultUnlock({ password: vaultPw1 });
+      if (!res?.ok) {
+        setIdleLockError("Неверный пароль");
+        return;
+      }
+      setVaultExists(true);
+      vaultUnlockedRef.current = true;
+      setVaultUnlocked(true);
+      idleLockOpenRef.current = false;
+      setIdleLockOpen(false);
+      setIdleLockError(undefined);
+      setVaultPw1("");
+      postIdleUnlockCooldownUntilRef.current = Date.now() + 90_000;
+      if (activeSessionId) void hydrateSessionSecrets(activeSessionId);
+    } finally {
+      setIsVaultLoading(false);
     }
-    setVaultExists(true);
-    vaultUnlockedRef.current = true;
-    setVaultUnlocked(true);
-    idleLockOpenRef.current = false;
-    setIdleLockOpen(false);
-    setIdleLockError(undefined);
-    setVaultPw1("");
-    postIdleUnlockCooldownUntilRef.current = Date.now() + 90_000;
-    if (activeSessionId) await hydrateSessionSecrets(activeSessionId);
   };
 
   const onIdleLockKeyDown = (e: React.KeyboardEvent) => {
@@ -714,8 +993,8 @@ export function App() {
   }, [collapsedGroups]);
 
   useEffect(() => {
-    localStorage.setItem("dmterm:ui:collapsedSubgroups", JSON.stringify(collapsedSubgroups));
-  }, [collapsedSubgroups]);
+    localStorage.setItem("dmterm:ui:collapsedBranches", JSON.stringify(collapsedBranches));
+  }, [collapsedBranches]);
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:collapsedCommandGroups", JSON.stringify(collapsedCommandGroups));
@@ -724,6 +1003,10 @@ export function App() {
   useEffect(() => {
     localStorage.setItem("dmterm:ui:sidebarCollapsed", sidebarCollapsed ? "1" : "0");
   }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    localStorage.setItem("dmterm:ui:sidebarHidden", sidebarHidden ? "1" : "0");
+  }, [sidebarHidden]);
 
   const addSession = () => {
     const newSessionId = newId();
@@ -737,7 +1020,8 @@ export function App() {
     delete (s as any).jumpPassword;
     delete (s as any).privateKey;
     const next = [s, ...sessions];
-    const nextGroups = s.group && !groups.includes(s.group) ? [s.group, ...groups] : groups;
+    const gNorm = normalizeGroupPath(s.group || "");
+    const nextGroups = gNorm && !groups.includes(gNorm) ? [gNorm, ...groups] : groups;
     void persist(next, nextGroups);
     setActiveSessionId(s.id);
 
@@ -757,20 +1041,29 @@ export function App() {
 
   const updateActive = (patch: Partial<Session>) => {
     if (!activeSession) return;
-    const next = sessions.map((s) => (s.id === activeSession.id ? { ...s, ...patch } : s));
-    const g = patch.group;
-    const nextGroups = g && !groups.includes(g) ? [g, ...groups] : groups;
-    void persist(next, nextGroups);
+    const next = sessions.map((s) => {
+      if (s.id !== activeSession.id) return s;
+      const u = { ...s, ...patch } as Session;
+      if (patch.group !== undefined) delete (u as any).subgroup;
+      return u;
+    });
+    const gNorm = patch.group !== undefined ? normalizeGroupPath(String(patch.group)) : "";
+    const nextGroups =
+      patch.group !== undefined && gNorm && !groups.includes(gNorm) ? [gNorm, ...groups] : groups;
+    const touchesSecrets =
+      patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.jumpProxies !== undefined;
+    void persist(next, nextGroups, touchesSecrets ? undefined : { debounceMs: 450 });
 
     // Secrets are stored only in vault (main-process). Update them explicitly.
-    if (vaultUnlocked && (patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined)) {
+    if (vaultUnlocked && (patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.jumpProxies !== undefined)) {
       void window.api.vaultSetSessionSecrets({
         sessionId: activeSession.id,
         targetUserHost: targetUserHost || undefined,
         jumpUserHost: jumpUserHost || undefined,
         ...(patch.password !== undefined ? { password: patch.password || "" } : {}),
         ...(patch.jumpPassword !== undefined ? { jumpPassword: patch.jumpPassword || "" } : {}),
-        ...(patch.privateKey !== undefined ? { privateKey: patch.privateKey || "" } : {})
+        ...(patch.privateKey !== undefined ? { privateKey: patch.privateKey || "" } : {}),
+        ...(patch.jumpProxies !== undefined ? { jumpPasswords: patch.jumpProxies.map(j => ({ userHost: j.user ? `${j.user}@${j.host}` : j.host, password: j.password || "" })) } : {})
       });
     }
   };
@@ -790,9 +1083,9 @@ export function App() {
 
   const sanitizeTmuxName = (name: string, fallback: string) => {
     const raw = String(name || "").trim();
-    const base = raw || String(fallback || "").trim() || "astraterm";
+    const base = raw || String(fallback || "").trim() || "dmterm";
     const cleaned = base.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64);
-    return cleaned || "astraterm";
+    return cleaned || "dmterm";
   };
 
   const nextNumberedTmuxName = (base: string) => {
@@ -835,9 +1128,11 @@ export function App() {
     const copy: Session = {
       ...src,
       id: copyId,
-      name: `${baseName} (copy)`
+      name: `${baseName} (copy)`,
+      group: mergeLegacyGroup(src)
     };
     // Never duplicate secrets into session objects/config.
+    delete (copy as any).subgroup;
     delete (copy as any).password;
     delete (copy as any).jumpPassword;
     delete (copy as any).privateKey;
@@ -855,53 +1150,67 @@ export function App() {
     if (activeSessionId === sessionId) setActiveSessionId(next[0]?.id || "");
   };
 
-  const setSessionTmuxEnabled = (sessionId: string, enabled: boolean) => {
-    const src = sessions.find((s) => s.id === sessionId);
-    if (!src) return;
-    const tmuxSession = enabled ? (src.tmuxSession?.trim() ? src.tmuxSession : defaultTmuxNameFor(src)) : src.tmuxSession;
-    const next = sessions.map((s) => (s.id === sessionId ? { ...s, useTmux: enabled, tmuxSession } : s));
-    void persist(next);
-  };
+  const setSessionTmuxEnabled = useCallback(
+    (sessionId: string, enabled: boolean) => {
+      const src = sessions.find((s) => s.id === sessionId);
+      if (!src) return;
+      const tmuxSession = enabled ? (src.tmuxSession?.trim() ? src.tmuxSession : defaultTmuxNameFor(src)) : src.tmuxSession;
+      const next = sessions.map((s) => (s.id === sessionId ? { ...s, useTmux: enabled, tmuxSession } : s));
+      void persist(next);
+    },
+    [sessions, persist]
+  );
 
-  const openSshTabForSession = async (session: Session | null) => {
-    if (!session?.host) return;
-    // If session expects password auth, require unlocked vault to avoid prompting inside ssh.
-    if ((session.authType ?? "password") === "password") {
-      const ok = await ensureVaultUnlocked();
-      if (!ok) return;
-    }
-    if (session.useTmux && !String(session.tmuxSession || "").trim()) {
-      const base = `dmterm_${String(session.id).slice(-8)}`;
-      setTmuxModal({ sessionId: session.id, base, suggested: nextNumberedTmuxName(base) });
-      return;
-    }
-    const res = await window.api.ptyStart({
-      cols: 120,
-      rows: 30,
-      session: {
-        kind: "ssh",
-        id: session.id,
-        authType: session.authType ?? "password",
-        host: session.host,
-        port: session.port,
-        user: session.user,
-        identityFile: session.identityFile,
-        forwardX11: session.forwardX11,
-        forwardX11Trusted: session.forwardX11Trusted,
-        jumpProxy: session.jumpProxy,
-        localForwards: session.localForwards,
-        useTmux: !!session.useTmux,
-        tmuxSession: session.tmuxSession || ""
+  const openSshTabForSession = useCallback(
+    async (session: Session | null) => {
+      if (!session?.host) return;
+      if ((session.authType ?? "password") === "password") {
+        const ok = await ensureVaultUnlocked();
+        if (!ok) return;
       }
-    });
-    const tab: Tab = {
-      id: newId(),
-      title: session.name || session.host,
-      panes: [{ ptyId: res.id, title: session.name || session.host, sessionId: session.id }]
-    };
-    setTabs((t) => [tab, ...t]);
-    setActiveTabId(tab.id);
-  };
+      if (session.useTmux && !String(session.tmuxSession || "").trim()) {
+        const base = `dmterm_${String(session.id).slice(-8)}`;
+        setTmuxModal({ sessionId: session.id, base, suggested: nextNumberedTmuxName(base) });
+        return;
+      }
+      const res = await window.api.ptyStart({
+        cols: 120,
+        rows: 30,
+        session: {
+          kind: "ssh",
+          id: session.id,
+          authType: session.authType ?? "password",
+          host: session.host,
+          port: session.port,
+          user: session.user,
+          identityFile: session.identityFile,
+          forwardX11: session.forwardX11,
+          forwardX11Trusted: session.forwardX11Trusted,
+          jumpProxy: session.jumpProxy,
+          jumpIdentityFile: session.jumpIdentityFile,
+          jumpProxies: session.jumpProxies?.map(j => {
+            if (j.linkedSessionId) {
+              const s = sessions.find(x => x.id === j.linkedSessionId);
+              if (s) return { host: s.host, port: s.port, user: s.user, identityFile: s.identityFile };
+            }
+            return j;
+          }),
+          localForwards: session.localForwards,
+          localForwardsList: session.localForwardsList,
+          useTmux: !!session.useTmux,
+          tmuxSession: session.tmuxSession || ""
+        }
+      });
+      const tab: Tab = {
+        id: newId(),
+        title: session.name || session.host,
+        panes: [{ ptyId: res.id, title: session.name || session.host, sessionId: session.id }]
+      };
+      setTabs((t) => [tab, ...t]);
+      setActiveTabId(tab.id);
+    },
+    [ensureVaultUnlocked, sessions]
+  );
 
   const openSshTab = async () => {
     await openSshTabForSession(activeSession);
@@ -971,7 +1280,7 @@ export function App() {
             const res = await window.api.ptyStart({ cols: 120, rows: 30 });
             panes.push({ ptyId: res.id, title: "Local" });
           }
-          newTabs.push({ id: newId(), title: panes.map((p) => p.title).join(" * "), layout: "mux", panes });
+          newTabs.push({ id: newId(), title: panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP), layout: "mux", panes });
           continue;
         }
         const panes: Tab["panes"] = [];
@@ -993,7 +1302,16 @@ export function App() {
               forwardX11: s.forwardX11,
               forwardX11Trusted: s.forwardX11Trusted,
               jumpProxy: s.jumpProxy,
+              jumpIdentityFile: s.jumpIdentityFile,
+              jumpProxies: s.jumpProxies?.map(j => {
+              if (j.linkedSessionId) {
+                const ls = sessions.find(x => x.id === j.linkedSessionId);
+                if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
+              }
+              return j;
+            }),
               localForwards: s.localForwards,
+              localForwardsList: s.localForwardsList,
               useTmux: !!s.useTmux,
               tmuxSession: s.tmuxSession || ""
             }
@@ -1001,7 +1319,7 @@ export function App() {
           panes.push({ ptyId: res.id, title: s.name || s.host, sessionId: s.id });
         }
         if (panes.length === 0) continue;
-        newTabs.push({ id: newId(), title: panes.map((p) => p.title).join(" * "), layout: "mux", panes });
+        newTabs.push({ id: newId(), title: panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP), layout: "mux", panes });
       }
       if (newTabs.length === 0) return;
       setTabs(newTabs);
@@ -1010,6 +1328,44 @@ export function App() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessions, vaultUnlocked, tabs.length]);
+
+  const forceCloseTab = async (tabId: string) => {
+    const t = tabs.find((x) => x.id === tabId);
+    if (!t) return;
+    for (const p of t.panes || []) await window.api.ptyKill({ id: p.ptyId });
+    const next = tabs.filter((x) => x.id !== tabId);
+    setTabs(next);
+    if (activeTabId === tabId) setActiveTabId(next[0]?.id || "");
+  };
+
+  const removePaneFromTree = (root: Tab["layoutTree"], target: string): Tab["layoutTree"] | "del" => {
+    if (!root) return undefined;
+    if (root.type === "pane") return root.ptyId === target ? "del" : root;
+    const a = removePaneFromTree(root.a, target);
+    const b = removePaneFromTree(root.b, target);
+    if (a === "del" && b === "del") return "del";
+    if (a === "del") return b as Tab["layoutTree"];
+    if (b === "del") return a as Tab["layoutTree"];
+    return { ...root, a: a as Tab["layoutTree"], b: b as Tab["layoutTree"] };
+  };
+
+  const closePane = async (tabId: string, ptyId: string) => {
+    void window.api.ptyKill({ id: ptyId });
+    setTabs((prev) => {
+      const tab = prev.find((t) => t.id === tabId);
+      if (!tab) return prev;
+      const remainingPanes = (tab.panes || []).filter((p) => p.ptyId !== ptyId);
+      if (remainingPanes.length === 0) {
+        const next = prev.filter((t) => t.id !== tabId);
+        if (activeTabId === tabId) setActiveTabId(next[0]?.id || "");
+        return next;
+      }
+      const newTree = removePaneFromTree(tab.layoutTree, ptyId);
+      const newTitle = remainingPanes.length === 1 ? remainingPanes[0].title : remainingPanes.map((p) => p.title).join(", ");
+      const nextTab = { ...tab, title: newTitle, panes: remainingPanes, layoutTree: newTree === "del" ? undefined : newTree };
+      return prev.map((t) => t.id === tabId ? nextTab : t);
+    });
+  };
 
   const closeTab = async (tabId: string) => {
     const t = tabs.find((x) => x.id === tabId);
@@ -1042,24 +1398,22 @@ export function App() {
       await openLocalTab();
       return;
     }
-    const s = sessions.find((x) => x.id === pt.sessionId) || null;
-    if (!s) return;
-    setActiveSessionId(s.id);
-    await openSshTabForSession(s);
+    const isMultiple = pt.sessionIds && pt.sessionIds.length > 1;
+    if (isMultiple) {
+      // Actually there's no easy restore for mux right now, just restore the first one or we can just restore first
+      const s = sessions.find((x) => x.id === pt.sessionIds[0]) || null;
+      if (!s) return;
+      setActiveSessionId(s.id);
+      await openSshTabForSession(s);
+    } else {
+      const s = sessions.find((x) => x.id === pt.sessionIds[0]) || null;
+      if (!s) return;
+      setActiveSessionId(s.id);
+      await openSshTabForSession(s);
+    }
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const key = String(e.key || "").toLowerCase();
-      const isRestore = (e.ctrlKey || e.metaKey) && e.shiftKey && key === "t";
-      if (!isRestore) return;
-      e.preventDefault();
-      void restoreClosedTab();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessions]);
+
 
   const moveTab = (fromId: string, toIndex: number) => {
     setTabs((prev) => {
@@ -1109,6 +1463,124 @@ export function App() {
     setDragOver({ targetId: tabId, intent });
   };
 
+  const onPaneDragOver = (e: React.DragEvent, ptyId: string) => {
+    e.preventDefault();
+    if (!dragTabId && !e.dataTransfer.types.includes("text/plain")) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const nx = (e.clientX - r.left) / r.width;
+    const ny = (e.clientY - r.top) / r.height;
+    let side: "top" | "bottom" | "left" | "right" = "right";
+    if (ny < 0.25) side = "top";
+    else if (ny > 0.75) side = "bottom";
+    else if (nx < 0.25) side = "left";
+    else if (nx > 0.75) side = "right";
+    else {
+      // center hovering: we can merge into mux if we wanted, but let's assume splitting.
+      // we can default to right split if it's in the center right.
+      side = nx > 0.5 ? "right" : "left";
+    }
+    setPaneDragOver({ ptyId, side });
+  };
+
+  const onPaneDrop = async (e: React.DragEvent, targetPtyId: string) => {
+    e.preventDefault();
+    const fromId = dragTabId || e.dataTransfer.getData("text/plain");
+    const side = paneDragOver?.side || "right";
+    setPaneDragOver(null);
+    if (!fromId) return;
+
+    let fromTab = tabs.find((t) => t.id === fromId);
+    let isNewTab = false;
+    
+    if (!fromTab) {
+       // Probably a session ID dragged from sidebar
+       const s = sessions.find((x) => x.id === fromId);
+       if (s) {
+          if ((s.authType ?? "password") === "password") {
+             const ok = await ensureVaultUnlocked();
+             if (!ok) return;
+          }
+          const res = await window.api.ptyStart({
+             cols: 120, rows: 30,
+             session: { kind: "ssh", id: s.id, authType: s.authType ?? "password", host: s.host, port: s.port, user: s.user, identityFile: s.identityFile, proxyMethod: s.proxyMethod, jumpProxies: s.jumpProxies?.map(j => {
+                if (j.linkedSessionId) {
+                  const ls = sessions.find(x => x.id === j.linkedSessionId);
+                  if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
+                }
+                return j;
+             }), password: s.password }
+          });
+          isNewTab = true;
+          fromTab = { id: newId(), title: s.name || s.host, panes: [{ ptyId: res.id, title: s.name || s.host, sessionId: s.id }] };
+       }
+    }
+
+    setTabs((prev) => {
+      if (isNewTab && fromTab) {
+         // Temporarily add it to state so the logic works uniformly
+         prev = [...prev, fromTab];
+      }
+      fromTab = prev.find((t) => t.id === fromTab?.id);
+      const toTab = prev.find((t) => t.id === activeTabId);
+      if (!fromTab || !toTab) return prev;
+      
+      const newTabIds = new Set<string>([fromTab.id, activeTabId!]);
+      const tabsToMerge = prev.filter(t => newTabIds.has(t.id));
+      const keep = prev.filter((t) => !newTabIds.has(t.id));
+      
+      // Merge panes
+      const mergedPanes = Array.from(new Map(
+        tabsToMerge.flatMap(t => t.panes).map(p => [p.ptyId, p])
+      ).values());
+      const title = tabsToMerge.map(t => t.title).join(" + ");
+      
+      const insertTree = (root: Tab["layoutTree"], targetId: string, insertNode: Tab["layoutTree"], side: "top"|"bottom"|"left"|"right"): Tab["layoutTree"] => {
+         if (!root) return root; // fallback
+         if (root.type === "pane") {
+            if (root.ptyId === targetId) {
+               const newNode: Tab["layoutTree"] = {
+                 type: "split",
+                 direction: (side === "left" || side === "right") ? "horizontal" : "vertical",
+                 ratio: 0.5,
+                 a: (side === "left" || side === "top") ? insertNode : root,
+                 b: (side === "right" || side === "bottom") ? insertNode : root,
+               };
+               return newNode;
+            }
+            return root;
+         }
+         return {
+            ...root,
+            a: insertTree(root.a, targetId, insertNode, side)!,
+            b: insertTree(root.b, targetId, insertNode, side)!
+         };
+      };
+
+      // Ensure activeTab has a layout tree
+      const getFlatTree = (panes: TabPane[]): Tab["layoutTree"] => {
+        if (panes.length === 0) return undefined;
+        let root: Tab["layoutTree"] = { type: "pane", ptyId: panes[0].ptyId };
+        for (let i = 1; i < panes.length; i++) {
+           root = { type: "split", direction: "horizontal", ratio: i / (i + 1), a: root, b: { type: "pane", ptyId: panes[i].ptyId } };
+        }
+        return root;
+      };
+
+      const baseTree = toTab.layoutTree || getFlatTree(toTab.panes);
+      if (!baseTree) return prev; // should not happen
+
+      // If we dropped a whole tab, how do we insert? Just take its tree, or its first pane for simplicity, or get its tree!
+      const draggedTree = fromTab.layoutTree || getFlatTree(fromTab.panes);
+      if (!draggedTree) return prev;
+
+      const newTree = insertTree(baseTree, targetPtyId, draggedTree, side);
+
+      const mergedTab: Tab = { id: activeTabId!, title, layout: "mux", panes: mergedPanes, layoutTree: newTree };
+      setSelectedTabIds({});
+      return [mergedTab, ...keep];
+    });
+  };
+
   const onTabDrop = (e: React.DragEvent, tabId: string) => {
     e.preventDefault();
     const fromId = dragTabId || e.dataTransfer.getData("text/plain");
@@ -1116,7 +1588,7 @@ export function App() {
     const intent = dragOver?.targetId === tabId ? dragOver.intent : tabIntentFromEvent(e);
 
     if (intent === "merge") {
-      // Ctrl/Cmd+drop: mux (broadcast) tab, titles separated by "*".
+      // Ctrl/Cmd+drop: mux (broadcast) tab, titles joined with MUX_TAB_TITLE_SEP.
       setTabs((prev) => {
         const from = prev.find((t) => t.id === fromId);
         const to = prev.find((t) => t.id === tabId);
@@ -1127,14 +1599,14 @@ export function App() {
         const tabsToMerge = prev.filter((t) => mergeIds.has(t.id));
         const keep = prev.filter((t) => !mergeIds.has(t.id));
         const panes = tabsToMerge.flatMap((t) => t.panes || []);
-        const title = panes.map((p) => p.title).join(" * ");
+        const title = panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
         const merged: Tab = { id: newId(), title, layout: "mux", panes };
         setActiveTabId(merged.id);
         setSelectedTabIds({});
         return [merged, ...keep];
       });
     } else if (intent === "split") {
-      // Plain drop: split tab (no broadcast), titles separated by "|".
+      // Plain drop: split tab (no broadcast).
       setTabs((prev) => {
         const from = prev.find((t) => t.id === fromId);
         const to = prev.find((t) => t.id === tabId);
@@ -1144,7 +1616,7 @@ export function App() {
         const tabsToSplit = prev.filter((t) => splitIds.has(t.id));
         const keep = prev.filter((t) => !splitIds.has(t.id));
         const panes = tabsToSplit.flatMap((t) => t.panes || []);
-        const title = panes.map((p) => p.title).join(" | ");
+        const title = panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
         const splitTab: Tab = { id: newId(), title, layout: "split", panes };
         setActiveTabId(splitTab.id);
         setSelectedTabIds({});
@@ -1160,83 +1632,73 @@ export function App() {
     setDragOver(null);
   };
 
-  const groupedSessions = useMemo(() => {
-    const byGroup = new Map<string, Session[]>();
-    for (const s of sessions) {
-      const g = (s.group || "").trim() || "Без группы";
-      const list = byGroup.get(g) || [];
-      list.push(s);
-      byGroup.set(g, list);
-    }
-    const groupKeys = [...byGroup.keys()].sort((a, b) => {
-      if (a === "Без группы") return 1;
-      if (b === "Без группы") return -1;
-      return a.localeCompare(b, "ru");
-    });
+  const groupForest = useMemo(() => buildGroupForest(sessions, groups), [sessions, groups]);
 
-    return groupKeys.map((g) => {
-      const items = (byGroup.get(g) || []).slice();
-      const bySub = new Map<string, Session[]>();
-      for (const s of items) {
-        const sg = (s.subgroup || "").trim() || "";
-        const key = sg || "__root__";
-        const list = bySub.get(key) || [];
-        list.push(s);
-        bySub.set(key, list);
-      }
-      const subKeys = [...bySub.keys()].sort((a, b) => {
-        if (a === "__root__") return -1;
-        if (b === "__root__") return 1;
-        return a.localeCompare(b, "ru");
+  const setGroupSelected = useCallback(
+    (topPathKey: string, on: boolean) => {
+      setTransferSelectedGroups((m) => ({ ...m, [topPathKey]: on }));
+      const node = findNodeInForest(groupForest, topPathKey);
+      if (!node) return;
+      const ids = collectIdsUnderNode(node);
+      if (ids.length === 0) return;
+      setTransferSelectedSessions((m) => {
+        const next = { ...m };
+        for (const id of ids) next[id] = on;
+        return next;
       });
-      return {
-        group: g,
-        subgroups: subKeys.map((k) => ({
-          subgroup: k === "__root__" ? "" : k,
-          items: (bySub.get(k) || []).sort((a, b) => (a.name || a.host).localeCompare(b.name || b.host, "ru"))
-        }))
-      };
-    });
-  }, [sessions]);
+    },
+    [groupForest]
+  );
 
-  const setGroupSelected = (group: string, on: boolean) => {
-    setTransferSelectedGroups((m) => ({ ...m, [group]: on }));
-    const ids = groupedSessions
-      .find((g) => g.group === group)
-      ?.subgroups.flatMap((sg) => sg.items.map((s) => s.id)) || [];
-    if (ids.length === 0) return;
-    setTransferSelectedSessions((m) => {
-      const next = { ...m };
-      for (const id of ids) next[id] = on;
-      return next;
-    });
-  };
+  const setMultiGroupSelected = useCallback(
+    (topPathKey: string, on: boolean) => {
+      setMultiSelectedGroups((m) => ({ ...m, [topPathKey]: on }));
+      const node = findNodeInForest(groupForest, topPathKey);
+      if (!node) return;
+      const ids = collectIdsUnderNode(node);
+      if (ids.length === 0) return;
+      setMultiSelectedSessions((m) => {
+        const next = { ...m };
+        for (const id of ids) next[id] = on;
+        return next;
+      });
+    },
+    [groupForest]
+  );
 
-  const setMultiGroupSelected = (group: string, on: boolean) => {
-    setMultiSelectedGroups((m) => ({ ...m, [group]: on }));
-    const ids =
-      groupedSessions.find((g) => g.group === group)?.subgroups.flatMap((sg) => sg.items.map((s) => s.id)) || [];
-    if (ids.length === 0) return;
-    setMultiSelectedSessions((m) => {
-      const next = { ...m };
-      for (const id of ids) next[id] = on;
-      return next;
-    });
-  };
+  const setTransferBranchSelected = useCallback(
+    (pathKey: string, on: boolean) => {
+      setTransferSelectedBranches((m) => ({ ...m, [pathKey]: on }));
+      const node = findNodeInForest(groupForest, pathKey);
+      if (!node) return;
+      const ids = collectIdsUnderNode(node);
+      setTransferSelectedSessions((m) => {
+        const next = { ...m };
+        for (const id of ids) next[id] = on;
+        return next;
+      });
+    },
+    [groupForest]
+  );
 
-  const sessionsInGroupScope = (group: string, subgroup: string | null): Session[] => {
-    return sessions.filter((s) => {
-      const g = (s.group || "").trim() || "Без группы";
-      const sg = (s.subgroup || "").trim() || "";
-      if (g !== group) return false;
-      if (subgroup === null) return true;
-      return sg === subgroup;
-    });
-  };
+  const setMultiBranchSelected = useCallback(
+    (pathKey: string, on: boolean) => {
+      setMultiSelectedBranches((m) => ({ ...m, [pathKey]: on }));
+      const node = findNodeInForest(groupForest, pathKey);
+      if (!node) return;
+      const ids = collectIdsUnderNode(node);
+      setMultiSelectedSessions((m) => {
+        const next = { ...m };
+        for (const id of ids) next[id] = on;
+        return next;
+      });
+    },
+    [groupForest]
+  );
 
-  /** Отдельная вкладка на каждую сессию (как раньше по ПКМ на группе). */
-  const openAllInGroup = async (group: string, subgroup: string | null) => {
-    const targets = sessionsInGroupScope(group, subgroup);
+  /** Отдельная вкладка на каждую сессию в ветке (префикс pathKey). */
+  const openAllAtPath = async (pathKey: string) => {
+    const targets = sessionsInSubtree(sessions, pathKey);
     if (targets.length === 0) return;
     const needsVault = targets.some((s) => (s.authType ?? "password") === "password");
     if (needsVault) {
@@ -1252,95 +1714,55 @@ export function App() {
     }
   };
 
-  /** Одна вкладка mux: все SSH сессии группы/подгруппы, broadcast вводом. */
-  const openGroupAsMux = async (group: string, subgroup: string | null) => {
-    const targets = sessionsInGroupScope(group, subgroup).filter((s) => s.host);
-    if (targets.length === 0) return;
-    const needsVault = targets.some((s) => (s.authType ?? "password") === "password");
-    if (needsVault) {
-      const ok = await ensureVaultUnlocked();
-      if (!ok) return;
-    }
-    const panes: Tab["panes"] = [];
-    for (const session of targets) {
-      const tmuxSession =
-        session.useTmux && !String(session.tmuxSession || "").trim()
-          ? defaultTmuxNameFor(session)
-          : session.tmuxSession || "";
-      // eslint-disable-next-line no-await-in-loop
-      const res = await window.api.ptyStart({
-        cols: 120,
-        rows: 30,
-        session: {
-          kind: "ssh",
-          id: session.id,
-          authType: session.authType ?? "password",
-          host: session.host,
-          port: session.port,
-          user: session.user,
-          identityFile: session.identityFile,
-          forwardX11: session.forwardX11,
-          forwardX11Trusted: session.forwardX11Trusted,
-          jumpProxy: session.jumpProxy,
-          localForwards: session.localForwards,
-          useTmux: !!session.useTmux,
-          tmuxSession
-        }
-      });
-      panes.push({ ptyId: res.id, title: session.name || session.host, sessionId: session.id });
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((r) => window.setTimeout(r, 120));
-    }
-    if (panes.length === 0) return;
-    const tab: Tab = {
-      id: newId(),
-      title: panes.map((p) => p.title).join(" * "),
-      layout: "mux",
-      panes
-    };
-    setTabs((t) => [tab, ...t]);
-    setActiveTabId(tab.id);
-  };
-
   const anyTransferSelected = useMemo(() => {
-    return Object.values(transferSelectedGroups).some(Boolean) || Object.values(transferSelectedSessions).some(Boolean);
-  }, [transferSelectedGroups, transferSelectedSessions]);
-
-  const anyMultiSelected = useMemo(() => {
-    return Object.values(multiSelectedGroups).some(Boolean) || Object.values(multiSelectedSessions).some(Boolean);
-  }, [multiSelectedGroups, multiSelectedSessions]);
+    return (
+      Object.values(transferSelectedGroups).some(Boolean) ||
+      Object.values(transferSelectedBranches).some(Boolean) ||
+      Object.values(transferSelectedSessions).some(Boolean)
+    );
+  }, [transferSelectedGroups, transferSelectedBranches, transferSelectedSessions]);
 
   const startTransferMode = () => {
     setTransferMode(true);
     setTransferSelectedGroups({});
+    setTransferSelectedBranches({});
     setTransferSelectedSessions({});
   };
 
   const cancelTransferMode = () => {
     setTransferMode(false);
     setTransferSelectedGroups({});
+    setTransferSelectedBranches({});
     setTransferSelectedSessions({});
   };
 
   const startMultiMode = () => {
     setMultiMode(true);
     setMultiSelectedGroups({});
+    setMultiSelectedBranches({});
     setMultiSelectedSessions({});
   };
 
   const cancelMultiMode = () => {
     setMultiMode(false);
     setMultiSelectedGroups({});
+    setMultiSelectedBranches({});
     setMultiSelectedSessions({});
   };
 
   const openSelectedAsMux = async () => {
     const selectedSessionIds = new Set<string>();
-    for (const [id, on] of Object.entries(multiSelectedSessions)) if (on) selectedSessionIds.add(id);
-    for (const [g, on] of Object.entries(multiSelectedGroups)) {
+    for (const [id, on] of Object.entries(multiSelectedSessionsRef.current)) if (on) selectedSessionIds.add(id);
+    for (const [id, on] of Object.entries(ctrlSelectedSessionsRef.current)) if (on) selectedSessionIds.add(id);
+    for (const [g, on] of Object.entries(multiSelectedGroupsRef.current)) {
       if (!on) continue;
-      const items = groupedSessions.find((x) => x.group === g)?.items || [];
-      for (const s of items) selectedSessionIds.add(s.id);
+      const node = findNodeInForest(groupForest, g);
+      if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
+    }
+    for (const [pk, on] of Object.entries(multiSelectedBranchesRef.current)) {
+      if (!on) continue;
+      const node = findNodeInForest(groupForest, pk);
+      if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
     }
     const targets = sessions.filter((s) => selectedSessionIds.has(s.id)).filter((s) => s.host);
     if (targets.length === 0) return;
@@ -1369,7 +1791,16 @@ export function App() {
           forwardX11: session.forwardX11,
           forwardX11Trusted: session.forwardX11Trusted,
           jumpProxy: session.jumpProxy,
+          jumpIdentityFile: session.jumpIdentityFile,
+          jumpProxies: session.jumpProxies?.map(j => {
+            if (j.linkedSessionId) {
+              const s = sessions.find(x => x.id === j.linkedSessionId);
+              if (s) return { host: s.host, port: s.port, user: s.user, identityFile: s.identityFile };
+            }
+            return j;
+          }),
           localForwards: session.localForwards,
+          localForwardsList: session.localForwardsList,
           useTmux: !!session.useTmux,
           tmuxSession
         }
@@ -1379,39 +1810,111 @@ export function App() {
       await new Promise((r) => window.setTimeout(r, 120));
     }
     if (panes.length === 0) return;
-    const tab: Tab = { id: newId(), title: panes.map((p) => p.title).join(" * "), layout: "mux", panes };
+    const tab: Tab = { id: newId(), title: panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP), layout: "mux", panes };
     setTabs((t) => [tab, ...t]);
     setActiveTabId(tab.id);
     cancelMultiMode();
+    setCtrlSelectedSessions({});
   };
 
+  const openSelectedAsTabs = async (ids: string[]) => {
+    const targets = sessions.filter((s) => ids.includes(s.id)).filter((s) => s.host);
+    if (targets.length === 0) return;
+
+    const needsVault = targets.some((s) => (s.authType ?? "password") === "password");
+    if (needsVault) {
+      const ok = await ensureVaultUnlocked();
+      if (!ok) return;
+    }
+    
+    for (const t of targets) {
+      await openSshTabForSession(t);
+    }
+  };
+
+  const openSelectedAsMuxRef = useRef(openSelectedAsMux);
+  openSelectedAsMuxRef.current = openSelectedAsMux;
+  
+  const openSelectedAsTabsRef = useRef(openSelectedAsTabs);
+  openSelectedAsTabsRef.current = openSelectedAsTabs;
+
   useEffect(() => {
-    if (!multiMode) return;
     const shouldIgnore = () => {
-      const el = document.activeElement as any;
-      const tag = String(el?.tagName || "").toUpperCase();
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-      if (el?.isContentEditable) return true;
+      const el = document.activeElement;
+      if (!el) return false;
+      if (el.closest(".terminalHost")) return false;
+      const tag = String(el.tagName || "").toUpperCase();
+      if (tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (tag === "INPUT") {
+        const t = String((el as HTMLInputElement).type || "text").toLowerCase();
+        if (t === "checkbox" || t === "radio" || t === "button" || t === "submit" || t === "reset" || t === "file")
+          return false;
+        return true;
+      }
+      if ((el as HTMLElement).isContentEditable) return true;
       return false;
     };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        cancelMultiMode();
-        return;
+      // 1. Check for Ctrl+Shift+T restore
+      const key = String(e.key || "").toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === "t") {
+         e.preventDefault();
+         void restoreClosedTab();
+         return;
       }
-      if (e.key === "Enter") {
+
+      const hasCtrlSelection = Object.values(ctrlSelectedSessionsRef.current).some(Boolean);
+      
+      // 2. Escape cancels multiMode AND ctrlSelected
+      if (e.key === "Escape") {
+        if (hasCtrlSelection) {
+           e.preventDefault();
+           e.stopPropagation();
+           setCtrlSelectedSessions({});
+           return;
+        }
+        if (multiMode) {
+           e.preventDefault();
+           e.stopPropagation();
+           cancelMultiMode();
+           return;
+        }
+      }
+
+      // 3. Enter opens mux for multiMode OR ctrlSelected
+      const isEnter = e.key === "Enter" || e.key === "NumpadEnter";
+      if (isEnter) {
         if (shouldIgnore()) return;
-        if (!anyMultiSelected) return;
-        e.preventDefault();
-        e.stopPropagation();
-        void openSelectedAsMux();
+        
+        if (hasCtrlSelection) {
+           e.preventDefault();
+           e.stopPropagation();
+           const ids = Object.keys(ctrlSelectedSessionsRef.current).filter(id => ctrlSelectedSessionsRef.current[id]);
+           if (ids.length > 0 && openSelectedAsTabsRef.current) {
+              void openSelectedAsTabsRef.current(ids);
+           }
+           setCtrlSelectedSessions({});
+           return;
+        }
+
+        if (multiMode) {
+           const hasMultiSel =
+             Object.values(multiSelectedSessionsRef.current).some(Boolean) ||
+             Object.values(multiSelectedGroupsRef.current).some(Boolean) ||
+             Object.values(multiSelectedBranchesRef.current).some(Boolean);
+           if (!hasMultiSel) return;
+           e.preventDefault();
+           e.stopPropagation();
+           if (openSelectedAsMuxRef.current) void openSelectedAsMuxRef.current();
+           return;
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [multiMode, anyMultiSelected]);
+  }, [multiMode, sessions]);
+
 
   const doExportSelected = async () => {
     const selectedSessionIds = new Set<string>();
@@ -1421,8 +1924,13 @@ export function App() {
     for (const [g, on] of Object.entries(transferSelectedGroups)) if (on) selectedGroups.add(g);
 
     for (const g of selectedGroups) {
-      const items = groupedSessions.find((x) => x.group === g)?.items || [];
-      for (const s of items) selectedSessionIds.add(s.id);
+      const node = findNodeInForest(groupForest, g);
+      if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
+    }
+    for (const [pk, on] of Object.entries(transferSelectedBranches)) {
+      if (!on) continue;
+      const node = findNodeInForest(groupForest, pk);
+      if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
     }
 
     const exportSessions = sessions
@@ -1431,6 +1939,7 @@ export function App() {
         const out: any = { ...s };
         delete out.password;
         delete out.privateKey;
+        delete out.jumpPassword;
         return out;
       });
 
@@ -1439,7 +1948,7 @@ export function App() {
       .sort((a, b) => a.localeCompare(b, "ru"));
 
     const payload = {
-      kind: "astraterm-export",
+      kind: "dmterm-export",
       version: 1,
       exportedAt: new Date().toISOString(),
       groups: exportGroups,
@@ -1448,44 +1957,116 @@ export function App() {
 
     const res = await window.api.transferExport({
       data: payload,
-      defaultName: `astraterm-export-${new Date().toISOString().slice(0, 10)}.json`
+      defaultName: `dmterm-export-${new Date().toISOString().slice(0, 10)}.json`
     });
     if (res?.ok) cancelTransferMode();
   };
 
-  const doImport = async () => {
-    const res = await window.api.transferImport();
-    if (!res?.ok || !res.data) return;
-    const data = res.data;
-    if (!data || data.kind !== "astraterm-export" || !Array.isArray(data.sessions)) return;
+  const mapImportedRawSession = (s: any, existingIds: Set<string>, makeId: () => string): Session => {
+    const id = !s?.id || existingIds.has(String(s.id)) ? makeId() : String(s.id);
+    existingIds.add(id);
+    const mergedGroup = mergeLegacyGroup({
+      id,
+      name: "",
+      host: "",
+      group: typeof s?.group === "string" ? s.group : "",
+      subgroup: typeof s?.subgroup === "string" ? s.subgroup : undefined
+    } as Session);
+    return {
+      id,
+      name: String(s?.name || ""),
+      group: mergedGroup,
+      authType: s?.authType === "privateKey" ? "privateKey" : "password",
+      host: String(s?.host || ""),
+      port: typeof s?.port === "number" ? s.port : 22,
+      user: typeof s?.user === "string" ? s.user : "",
+      identityFile: typeof s?.identityFile === "string" ? s.identityFile : undefined,
+      jumpIdentityFile: typeof s?.jumpIdentityFile === "string" ? s.jumpIdentityFile : undefined,
+      forwardX11: !!s?.forwardX11,
+      forwardX11Trusted: !!s?.forwardX11Trusted,
+      jumpProxy: typeof s?.jumpProxy === "string" ? s.jumpProxy : "",
+      jumpEnabled: !!(String(s?.jumpProxy || "").trim() || s?.jumpEnabled),
+      localForwards: typeof s?.localForwards === "string" ? s.localForwards : "",
+      useTmux: !!s?.useTmux,
+      tmuxSession: typeof s?.tmuxSession === "string" ? s.tmuxSession : undefined,
+      sftpIdentityFile: typeof s?.sftpIdentityFile === "string" ? s.sftpIdentityFile : undefined,
+      password: typeof s?.password === "string" ? s.password : undefined,
+      jumpPassword: typeof s?.jumpPassword === "string" ? s.jumpPassword : undefined,
+      privateKey: typeof s?.privateKey === "string" ? s.privateKey : undefined
+    };
+  };
+
+  /** Импорт сессий из экспорта DMTerm/AstraTerm или фрагмента конфига `{ version?, groups?, sessions? }`. */
+  const applyImportedSessionsPayload = async (
+    data: any
+  ): Promise<{ ok: true; count: number; mergedGroups: number } | { ok: false; reason: string }> => {
+    if (!data || typeof data !== "object") return { ok: false, reason: "empty" };
+    if (data.kind === "dmterm-commands") return { ok: false, reason: "commands_file" };
+
+    const exportKind = data.kind === "dmterm-export" || data.kind === "astraterm-export";
+    if (exportKind && !Array.isArray(data.sessions)) return { ok: false, reason: "no_sessions" };
+
+    const sessionList: any[] = Array.isArray(data.sessions) ? data.sessions : [];
+    const groupFromData = Array.isArray(data.groups)
+      ? data.groups.filter((g: unknown): g is string => typeof g === "string" && g.trim().length > 0)
+      : [];
+
+    if (!exportKind && sessionList.length === 0 && groupFromData.length === 0) {
+      return { ok: false, reason: "no_sessions" };
+    }
 
     const existingIds = new Set(sessions.map((s) => s.id));
     const makeId = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
-    const importedSessions: Session[] = (data.sessions as any[]).map((s) => {
-      const id = !s?.id || existingIds.has(String(s.id)) ? makeId() : String(s.id);
-      existingIds.add(id);
-      return {
-        id,
-        name: String(s?.name || ""),
-        group: typeof s?.group === "string" ? s.group : "",
-        authType: s?.authType === "privateKey" ? "privateKey" : "password",
-        host: String(s?.host || ""),
-        port: typeof s?.port === "number" ? s.port : 22,
-        user: typeof s?.user === "string" ? s.user : "",
-        identityFile: typeof s?.identityFile === "string" ? s.identityFile : undefined,
-        jumpIdentityFile: typeof s?.jumpIdentityFile === "string" ? s.jumpIdentityFile : undefined,
-        forwardX11: !!s?.forwardX11,
-        forwardX11Trusted: !!s?.forwardX11Trusted,
-        jumpProxy: typeof s?.jumpProxy === "string" ? s.jumpProxy : "",
-        jumpEnabled: !!(String(s?.jumpProxy || "").trim() || s?.jumpEnabled),
-        localForwards: typeof s?.localForwards === "string" ? s.localForwards : ""
-      };
-    });
+    const importedSessions: Session[] = sessionList.map((s) => mapImportedRawSession(s, existingIds, makeId));
 
     const nextSessions = [...sessions, ...importedSessions];
-    const nextGroups = [...new Set([...groups, ...importedSessions.map((s) => (s.group || "").trim()).filter(Boolean)])];
+    const nextGroups = [
+      ...new Set([
+        ...groups,
+        ...groupFromData,
+        ...importedSessions.map((s) => (s.group || "").trim()).filter(Boolean)
+      ])
+    ];
     await persist(nextSessions, nextGroups);
+    return { ok: true, count: importedSessions.length, mergedGroups: groupFromData.length };
+  };
+
+  const doImport = async () => {
+    console.log("TRACING: doImport START");
+    const res = await window.api.transferImport();
+    console.log("TRACING: transferImport result", res?.ok, res?.error);
+    if (!res?.ok) {
+      if (res?.error === "unknown_format") {
+        const hint = res.path ? ` (${res.path})` : "";
+        setToast(`Не удалось разобрать файл: нужен JSON DMTerm или OpenSSH config${hint}`);
+        window.setTimeout(() => setToast(""), 3800);
+      }
+      return;
+    }
+    if (!res.data) {
+      console.log("TRACING: !res.data");
+      return;
+    }
+    console.log("TRACING: applyImportedSessionsPayload START");
+    const out = await applyImportedSessionsPayload(res.data);
+    console.log("TRACING: applyImportedSessionsPayload END", out.ok);
+    if (!out.ok) {
+      const msg =
+        out.reason === "commands_file"
+          ? "Это файл команд (dmterm-commands), не список сессий"
+          : "В файле нет сессий для импорта";
+      setToast(msg);
+      window.setTimeout(() => setToast(""), 2400);
+      return;
+    }
+    setToast(
+      out.count > 0
+        ? `Импорт сессий: ${out.count}${out.mergedGroups ? `, групп: ${out.mergedGroups}` : ""}`
+        : out.mergedGroups > 0
+          ? `Добавлено групп: ${out.mergedGroups}`
+          : "Импорт выполнен"
+    );
+    window.setTimeout(() => setToast(""), 2400);
   };
 
   const exportCommandsBundle = async () => {
@@ -1507,7 +2088,14 @@ export function App() {
 
   const importCommandsBundle = async () => {
     const res = await window.api.transferImport();
-    if (!res?.ok || !res.data) return;
+    if (!res?.ok) {
+      if (res?.error === "unknown_format") {
+        setToast("Файл не похож ни на JSON команд, ни на SSH config");
+        window.setTimeout(() => setToast(""), 2800);
+      }
+      return;
+    }
+    if (!res.data) return;
     const d = res.data;
     if (d.kind !== "dmterm-commands" || !Array.isArray(d.commands)) {
       setToast("Нужен файл команд DMTerm (dmterm-commands)");
@@ -1532,37 +2120,102 @@ export function App() {
     window.setTimeout(() => setToast(""), 2200);
   };
 
-  const compactGrouped = useMemo(() => {
-    const toMini = (s: Session) => {
-      const label = (s.name || s.host || "?").trim();
-      const cleaned = label.replace(/[^a-zA-Z0-9а-яА-Я]+/g, " ").trim();
-      const parts = cleaned.split(/\s+/).filter(Boolean);
-      const abbrRaw =
-        parts.length >= 2
-          ? `${parts[0][0] || ""}${parts[1][0] || ""}`
-          : (cleaned.slice(0, 3) || label.slice(0, 3) || "?");
-      const abbr = abbrRaw.toUpperCase().slice(0, 3) || "?";
-      const short = label.length > 12 ? `${label.slice(0, 12)}…` : label;
-      return { s, abbr, short };
-    };
 
-    return groupedSessions.map((g) => ({
-      group: g.group,
-      collapsed: !!collapsedGroups[g.group],
-      subgroups: (g.subgroups || []).map((sg) => {
-        const key = `${g.group}::${sg.subgroup || ""}`;
-        const isRoot = !String(sg.subgroup || "").trim();
-        const collapsed = isRoot ? false : !!collapsedSubgroups[key];
-        return {
-          subgroup: sg.subgroup || "",
-          isRoot,
-          collapsed,
-          key,
-          items: (sg.items || []).map(toMini)
-        };
-      })
-    }));
-  }, [groupedSessions, collapsedGroups, collapsedSubgroups]);
+  const moveSessionsToGroupPath = useCallback(
+    (sessionIds: string[], targetPathKey: string) => {
+      const stored = pathKeyToStoredGroup(targetPathKey);
+      let changed = false;
+      const next = sessions.map((sess) => {
+        if (!sessionIds.includes(sess.id)) return sess;
+        if (sessionPathKey(sess) === targetPathKey) return sess;
+        changed = true;
+        const u = { ...sess, group: stored } as Session;
+        delete (u as any).subgroup;
+        return u;
+      });
+      if (!changed) return;
+      const nextGroups = stored && !groups.includes(stored) ? [stored, ...groups] : groups;
+      void persist(next, nextGroups);
+    },
+    [sessions, groups]
+  );
+  
+  const moveSessionToGroupPath = useCallback(
+
+    (sessionId: string, targetPathKey: string) => {
+      const s = sessions.find((x) => x.id === sessionId);
+      if (!s) return;
+      if (sessionPathKey(s) === targetPathKey) return;
+      const stored = pathKeyToStoredGroup(targetPathKey);
+      const next = sessions.map((sess) => {
+        if (sess.id !== sessionId) return sess;
+        const u = { ...sess, group: stored } as Session;
+        delete (u as any).subgroup;
+        return u;
+      });
+      const nextGroups = stored && !groups.includes(stored) ? [stored, ...groups] : groups;
+      void persist(next, nextGroups);
+    },
+    [sessions, groups]
+  );
+
+  const sidebarTreeProps = useMemo(
+    () => ({
+      sessions,
+      groupForest,
+      activeSessionId,
+      setActiveSessionId,
+      openSshTabForSession,
+      setSessionMenu,
+      setGroupMenu,
+      setSessionTmuxEnabled,
+      transferMode,
+      multiMode,
+      transferSelectedGroups,
+      transferSelectedSessions,
+      setTransferSelectedSessions,
+      multiSelectedGroups,
+      multiSelectedSessions,
+      setMultiSelectedSessions,
+      ctrlSelectedSessions,
+      setCtrlSelectedSessions,
+      transferSelectedBranches,
+      multiSelectedBranches,
+      setGroupSelected,
+      setMultiGroupSelected,
+      setTransferBranchSelected,
+      setMultiBranchSelected,
+      collapsedGroups,
+      setCollapsedGroups,
+      collapsedBranches,
+      setCollapsedBranches,
+      moveSessionToGroupPath,
+      moveSessionsToGroupPath
+    }),
+    [
+      sessions,
+      groupForest,
+      activeSessionId,
+      openSshTabForSession,
+      setSessionTmuxEnabled,
+      transferMode,
+      multiMode,
+      transferSelectedGroups,
+      transferSelectedSessions,
+      multiSelectedGroups,
+      multiSelectedSessions,
+      transferSelectedBranches,
+      multiSelectedBranches,
+      setGroupSelected,
+      setMultiGroupSelected,
+      setTransferBranchSelected,
+      setMultiBranchSelected,
+      collapsedGroups,
+      collapsedBranches,
+      moveSessionToGroupPath,
+      moveSessionsToGroupPath
+    ]
+  );
 
   return (
     <div className={`app ${sidebarCollapsed ? "sidebarCollapsed" : ""}`}>
@@ -1593,6 +2246,16 @@ export function App() {
         >
           {topMenuOpen === "file" ? (
             <>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  void doImport();
+                }}
+              >
+                Импорт из файла…
+              </button>
+              <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("app:quit"))}>
                 Quit
               </button>
@@ -1669,6 +2332,18 @@ export function App() {
           <span className="icon">×</span>
         </button>
       </div>
+      {configBootPending ? (
+        <div className="modalOverlay" style={{ zIndex: 20000 }}>
+          <div className="modal" style={{ maxWidth: 420 }}>
+            <div className="modalTitle">
+              <b>Загрузка конфигурации…</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                чтение списка сессий и хранилища
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {vaultModal ? (
         <div className="modalOverlay">
           <div className="modal">
@@ -1689,6 +2364,7 @@ export function App() {
                   placeholder="введите пароль"
                   onKeyDown={onVaultKeyDown}
                   autoFocus
+                  disabled={isVaultLoading}
                 />
               </div>
               {vaultModal.mode === "setup" ? (
@@ -1700,6 +2376,7 @@ export function App() {
                     onChange={(e) => setVaultPw2(e.target.value)}
                     placeholder="повторите пароль"
                     onKeyDown={onVaultKeyDown}
+                    disabled={isVaultLoading}
                   />
                 </div>
               ) : null}
@@ -1712,6 +2389,7 @@ export function App() {
                 {vaultModal.mode === "unlock" ? (
                   <button
                     className="btn secondary"
+                    disabled={isVaultLoading}
                     onClick={() => {
                       setVaultModal(null);
                       setVaultPw1("");
@@ -1721,8 +2399,8 @@ export function App() {
                     Позже
                   </button>
                 ) : null}
-                <button className="btn" onClick={() => void onVaultSubmit()}>
-                  {vaultModal.mode === "setup" ? "Создать" : "Разблокировать"}
+                <button className="btn" disabled={isVaultLoading} onClick={() => void onVaultSubmit()}>
+                  {isVaultLoading ? "Ожидание..." : vaultModal.mode === "setup" ? "Создать" : "Разблокировать"}
                 </button>
               </div>
             </div>
@@ -1749,6 +2427,7 @@ export function App() {
                   placeholder="введите пароль"
                   onKeyDown={onIdleLockKeyDown}
                   autoFocus
+                  disabled={isVaultLoading}
                 />
               </div>
               {idleLockError ? (
@@ -1757,8 +2436,8 @@ export function App() {
                 </div>
               ) : null}
               <div className="modalActions">
-                <button className="btn" onClick={() => void onIdleLockSubmit()}>
-                  Разблокировать
+                <button className="btn" disabled={isVaultLoading} onClick={() => void onIdleLockSubmit()}>
+                  {isVaultLoading ? "Ожидание..." : "Разблокировать"}
                 </button>
               </div>
             </div>
@@ -2027,19 +2706,52 @@ export function App() {
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            className="btn secondary"
-            style={{ width: "100%", marginBottom: 6 }}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const sid = sessionMenu.sessionId;
-              setSessionMenu(null);
-              duplicateSession(sid);
-            }}
-          >
-            Копировать
-          </button>
+          {multiMode || Object.keys(ctrlSelectedSessions).some(k => ctrlSelectedSessions[k]) ? (
+            <>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSessionMenu(null);
+                  const m_sids = Object.keys(multiSelectedSessions).filter(x => multiSelectedSessions[x]);
+                  const c_sids = Object.keys(ctrlSelectedSessions).filter(x => ctrlSelectedSessions[x]);
+                  const sids = m_sids.length > 0 ? m_sids : c_sids;
+                  if (sids.length > 0) void openSelectedAsTabs(sids);
+                  setCtrlSelectedSessions({});
+                }}
+              >
+                Открыть выделенные
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSessionMenu(null);
+                  void openSelectedAsMux();
+                }}
+              >
+                Объединенный режим
+              </button>
+            </>
+          ) : (
+            <button
+              className="btn secondary"
+              style={{ width: "100%", marginBottom: 6 }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const sid = sessionMenu.sessionId;
+                setSessionMenu(null);
+                duplicateSession(sid);
+              }}
+            >
+              Копировать
+            </button>
+          )}
           <button
             className="btn secondary"
             style={{ width: "100%", marginBottom: 6 }}
@@ -2107,7 +2819,7 @@ export function App() {
           onClick={(e) => e.stopPropagation()}
         >
           <div className="muted" style={{ fontSize: 11, margin: "0 4px 8px", lineHeight: 1.35 }}>
-            {groupMenu.subgroup === null ? `Группа: ${groupMenu.group}` : `${groupMenu.group} / ${groupMenu.subgroup}`}
+            Ветка: {formatPathDisplay(groupMenu.pathKey)}
           </div>
           <button
             className="btn secondary"
@@ -2117,7 +2829,7 @@ export function App() {
               e.stopPropagation();
               const gm = groupMenu;
               setGroupMenu(null);
-              void openAllInGroup(gm.group, gm.subgroup);
+              void openAllAtPath(gm.pathKey);
             }}
           >
             Открыть
@@ -2131,24 +2843,16 @@ export function App() {
               const gm = groupMenu;
               setGroupMenu(null);
               startMultiMode();
-              // Preselect this scope
-              if (gm.subgroup === null) {
-                setMultiGroupSelected(gm.group, true);
-              } else {
-                const targets = sessionsInGroupScope(gm.group, gm.subgroup);
-                setMultiSelectedSessions((m) => {
-                  const next = { ...m };
-                  for (const s of targets) next[s.id] = true;
-                  return next;
-                });
-              }
+              if (groupForest.some((n) => n.pathKey === gm.pathKey)) setMultiGroupSelected(gm.pathKey, true);
+              else setMultiBranchSelected(gm.pathKey, true);
             }}
           >
             Мульти режим
           </button>
         </div>
       ) : null}
-      <aside className={`sidebar ${sidebarCollapsed ? "compact" : ""}`}>
+      <div className={`sidebarWrapper ${sidebarHidden ? "hidden" : ""}`}>
+        <aside className={`sidebar ${sidebarCollapsed ? "compact" : ""}`}>
         <div className="brand">
           <h1>DMTerm</h1>
           <div className="brandAside">
@@ -2167,17 +2871,6 @@ export function App() {
                 </span>
               ) : null}
             </div>
-            {sidebarCollapsed ? (
-              <button
-                type="button"
-                className={`iconBtn ${showCommandsPanel ? "open" : ""}`}
-                onClick={() => setShowCommandsPanel((v) => !v)}
-                title={showCommandsPanel ? "Скрыть панель команд" : "Команды — панель справа"}
-                aria-label="Команды"
-              >
-                <span className="icon">{showCommandsPanel ? "◀" : "▶"}</span>
-              </button>
-            ) : null}
           </div>
         </div>
 
@@ -2244,165 +2937,7 @@ export function App() {
                 </>
               )}
             </button>
-            {compactGrouped.map((g) => (
-              <div key={`miniGroup:${g.group}`} className="compactGroup">
-                <button
-                  className="compactGroupRow"
-                  onClick={() => setCollapsedGroups((m) => ({ ...m, [g.group]: !m[g.group] }))}
-                  title={(g.collapsed ? "Развернуть группу" : "Свернуть группу") + " · ПКМ: меню группы"}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setGroupMenu({ x: e.clientX, y: e.clientY, group: g.group, subgroup: null });
-                  }}
-                >
-                  <span className="compactGroupLeft">
-                    <span className="miniIcon">{g.collapsed ? "▸" : "▾"}</span>
-                    {multiMode ? (
-                      <label
-                        className="compactGroupMultiLabel"
-                        title="выбрать всю группу"
-                        onClick={(e) => e.stopPropagation()}
-                        onMouseDown={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={!!multiSelectedGroups[g.group]}
-                          onChange={(e) => setMultiGroupSelected(g.group, e.target.checked)}
-                        />
-                        <span className="compactGroupLabel">{g.group}</span>
-                      </label>
-                    ) : (
-                      <span className="compactGroupLabel">{g.group}</span>
-                    )}
-                  </span>
-                  <span className="compactCount">
-                    {g.subgroups.reduce((n: number, sg: any) => n + (sg.items?.length || 0), 0)}
-                  </span>
-                </button>
-                {g.collapsed
-                  ? null
-                  : g.subgroups.map((sg: any) => (
-                      <div key={`miniSub:${g.group}:${sg.subgroup || "__root__"}`} className="compactSubgroup">
-                        {!sg.isRoot ? (
-                          <button
-                            className="compactSubgroupRow"
-                            title={(sg.collapsed ? "Развернуть подгруппу" : "Свернуть подгруппу") + " · ПКМ: меню"}
-                            onClick={() => setCollapsedSubgroups((m) => ({ ...m, [sg.key]: !m[sg.key] }))}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setGroupMenu({ x: e.clientX, y: e.clientY, group: g.group, subgroup: sg.subgroup });
-                            }}
-                          >
-                            <span className="compactGroupLeft">
-                              <span className="miniIcon">{sg.collapsed ? "▸" : "▾"}</span>
-                              {multiMode ? (
-                                <label
-                                  className="compactGroupMultiLabel"
-                                  title="выбрать всю подгруппу"
-                                  onClick={(e) => e.stopPropagation()}
-                                  onMouseDown={(e) => e.stopPropagation()}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={sg.items.every((it: any) => !!multiSelectedSessions[it.s?.id])}
-                                    onChange={(e) => {
-                                      const on = e.target.checked;
-                                      const targets = sessionsInGroupScope(g.group, sg.subgroup);
-                                      setMultiSelectedSessions((m) => {
-                                        const next = { ...m };
-                                        for (const s of targets) next[s.id] = on;
-                                        return next;
-                                      });
-                                    }}
-                                  />
-                                  <span className="compactGroupLabel">{sg.subgroup}</span>
-                                </label>
-                              ) : (
-                                <span className="compactGroupLabel">{sg.subgroup}</span>
-                              )}
-                            </span>
-                            <span className="compactCount">{sg.items.length}</span>
-                          </button>
-                        ) : null}
-                        {(sg.isRoot || !sg.collapsed ? sg.items : []).map(({ s, abbr, short }: any) => (
-                          <button
-                            key={`mini:${s.id}`}
-                            className={`miniSessionBtn ${!sg.isRoot ? "miniSessionBtnIndented" : ""} ${
-                              multiMode ? "miniSessionBtnMulti" : ""
-                            } ${s.id === activeSessionId ? "active" : ""}`}
-                            onClick={() => setActiveSessionId(s.id)}
-                            onDoubleClick={() => void openSshTabForSession(s)}
-                            onMouseDown={(e) => {
-                              if (e.button === 2) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                              }
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setSessionMenu({ x: e.clientX, y: e.clientY, sessionId: s.id });
-                            }}
-                            title={`${s.name || s.host}\n${s.user ? s.user + "@" : ""}${s.host}:${s.port || 22}\nПКМ: меню`}
-                          >
-                            <span className="miniSessionIcon">{abbr}</span>
-                            {multiMode ? (
-                              <>
-                                <label
-                                  className="compactMultiPick"
-                                  title="выбрать"
-                                  onClick={(e) => e.stopPropagation()}
-                                  onMouseDown={(e) => e.stopPropagation()}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={!!multiSelectedSessions[s.id]}
-                                    onChange={(e) => setMultiSelectedSessions((m) => ({ ...m, [s.id]: e.target.checked }))}
-                                  />
-                                </label>
-                                <span className="miniSessionName">{short}</span>
-                                <span className="miniBadge">{s.port || 22}</span>
-                                <label
-                                  className="miniTmuxToggle"
-                                  title="tmux: включить/выключить"
-                                  onClick={(e) => e.stopPropagation()}
-                                  onMouseDown={(e) => e.stopPropagation()}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={!!s.useTmux}
-                                    onChange={(e) => setSessionTmuxEnabled(s.id, e.target.checked)}
-                                  />
-                                  <span>tmux</span>
-                                </label>
-                                <span className="miniSessionSubline">
-                                  {s.user ? `${s.user}@` : ""}
-                                  {s.host || "host?"}
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <span className="miniSessionName">{short}</span>
-                                <span className="miniBadge">{s.port || 22}</span>
-                                <label
-                                  className="miniTmuxToggle"
-                                  title="tmux: включить/выключить"
-                                  onClick={(e) => e.stopPropagation()}
-                                  onMouseDown={(e) => e.stopPropagation()}
-                                >
-                                  <input type="checkbox" checked={!!s.useTmux} onChange={(e) => setSessionTmuxEnabled(s.id, e.target.checked)} />
-                                  <span>tmux</span>
-                                </label>
-                              </>
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-              </div>
-            ))}
+            <CompactSessionSidebarBlock {...sidebarTreeProps} />
           </div>
         ) : null}
 
@@ -2417,7 +2952,7 @@ export function App() {
           </div>
           {multiMode ? (
             <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-              Мульти‑выбор активен: ПКМ — отмена · выделяй чекбоксами в списке.
+              Мульти‑выбор: галочки у групп и веток · Enter — mux (даже если курсор в терминале) · Escape — выход.
             </div>
           ) : null}
           <label className="muted" style={{ fontSize: 12, display: "flex", gap: 8, alignItems: "center" }}>
@@ -2484,13 +3019,18 @@ export function App() {
               </button>
             </div>
           ) : null}
-          <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
             {!transferMode ? (
               <>
                 <button className="btn secondary" onClick={startTransferMode}>
                   Выгрузить…
                 </button>
-                <button className="btn secondary" onClick={() => void doImport()}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  title="JSON экспорта DMTerm или OpenSSH ~/.ssh/config"
+                  onClick={() => void doImport()}
+                >
                   Загрузить…
                 </button>
               </>
@@ -2507,202 +3047,12 @@ export function App() {
           </div>
           {transferMode ? (
             <div className="muted" style={{ fontSize: 12 }}>
-              Отметьте группы/хосты галочками.
+              Отметьте группы, ветки и хосты галочками.
             </div>
           ) : null}
-          <div
-            className="sidebarFooterIconRow"
-            style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, alignItems: "center" }}
-          >
-            <button
-              className="iconBtn sidebarFooterIconBtn"
-              onClick={() => setShowSftp((v) => !v)}
-              title={showSftp ? "Свернуть SFTP" : "Развернуть SFTP"}
-              aria-label={showSftp ? "Свернуть SFTP" : "Развернуть SFTP"}
-            >
-              <span className="icon">{showSftp ? "▾" : "▴"}</span>
-              <span className="muted sidebarFooterIconLabel" style={{ fontSize: 12 }}>
-                SFTP
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`iconBtn sidebarFooterIconBtn ${showCommandsPanel ? "open" : ""}`}
-              onClick={() => setShowCommandsPanel((v) => !v)}
-              title={showCommandsPanel ? "Скрыть панель команд" : "Команды — панель справа"}
-              aria-label="Команды"
-            >
-              <span className="icon">{showCommandsPanel ? "◀" : "▶"}</span>
-              <span className="muted sidebarFooterIconLabel" style={{ fontSize: 12 }}>
-                Команды
-              </span>
-            </button>
-            <button
-              className="iconBtn sidebarFooterIconBtn"
-              onClick={() => setShowSessionSettings((v) => !v)}
-              title={showSessionSettings ? "Свернуть настройки" : "Развернуть настройки"}
-              aria-label={showSessionSettings ? "Свернуть настройки" : "Развернуть настройки"}
-            >
-              <span className="icon">{showSessionSettings ? "▾" : "▴"}</span>
-              <span className="muted sidebarFooterIconLabel" style={{ fontSize: 12 }}>
-                Настройки
-              </span>
-            </button>
           </div>
-        </div>
 
-        <div className="sessions">
-          {groupedSessions.map((g) => (
-            <div key={`group:${g.group}`}>
-              <div
-                className="sessionGroupRow"
-                onClick={() =>
-                  setCollapsedGroups((m) => ({
-                    ...m,
-                    [g.group]: !m[g.group]
-                  }))
-                }
-                title={
-                  (collapsedGroups[g.group] ? "Развернуть группу" : "Свернуть группу") + " · ПКМ: меню"
-                }
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setGroupMenu({ x: e.clientX, y: e.clientY, group: g.group, subgroup: null });
-                }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setCollapsedGroups((m) => ({ ...m, [g.group]: !m[g.group] }));
-                  }
-                }}
-              >
-                <div className="sessionGroupLeft">
-                  <span className="miniIcon">{collapsedGroups[g.group] ? "▸" : "▾"}</span>
-                  <div className="sessionGroup">
-                    <span className="sessionGroupName">
-                      {transferMode || multiMode ? (
-                        <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                          <input
-                            type="checkbox"
-                            checked={transferMode ? !!transferSelectedGroups[g.group] : !!multiSelectedGroups[g.group]}
-                            onChange={(e) => (transferMode ? setGroupSelected(g.group, e.target.checked) : setMultiGroupSelected(g.group, e.target.checked))}
-                            onClick={(e) => e.stopPropagation()}
-                          />
-                          <span>{g.group}</span>
-                        </label>
-                      ) : (
-                        g.group
-                      )}
-                    </span>
-                  </div>
-                </div>
-                <span className="sessionGroupCount">{g.subgroups.reduce((n, sg) => n + (sg.items?.length || 0), 0)}</span>
-              </div>
-
-              {collapsedGroups[g.group]
-                ? null
-                : g.subgroups.map((sg) => (
-                    <div key={`sub:${g.group}:${sg.subgroup || "__root__"}`} style={{ display: "grid", gap: 6 }}>
-                      {sg.subgroup ? (
-                        <div
-                          className="sessionGroupRow"
-                          style={{ marginLeft: 14, opacity: 0.95 }}
-                          title="Подгруппа (ПКМ: меню)"
-                          onClick={() => {
-                            const key = `${g.group}::${sg.subgroup}`;
-                            setCollapsedSubgroups((m) => ({ ...m, [key]: !m[key] }));
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setGroupMenu({ x: e.clientX, y: e.clientY, group: g.group, subgroup: sg.subgroup });
-                          }}
-                        >
-                          <div className="sessionGroupLeft">
-                            <span className="miniIcon">
-                              {collapsedSubgroups[`${g.group}::${sg.subgroup}`] ? "▸" : "▾"}
-                            </span>
-                            <div className="sessionGroup">
-                              <span className="sessionGroupName">{sg.subgroup}</span>
-                            </div>
-                          </div>
-                          <span className="sessionGroupCount">{sg.items.length}</span>
-                        </div>
-                      ) : null}
-                      {(collapsedSubgroups[`${g.group}::${sg.subgroup}`] ? [] : sg.items).map((s) => (
-                        <div
-                          key={s.id}
-                          className={`sessionItem ${s.id === activeSessionId ? "active" : ""}`}
-                          style={sg.subgroup ? { marginLeft: 14 } : undefined}
-                          onClick={() => setActiveSessionId(s.id)}
-                          onMouseDown={(e) => {
-                            if (e.button === 2) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                            }
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setSessionMenu({ x: e.clientX, y: e.clientY, sessionId: s.id });
-                          }}
-                          onDoubleClick={() => {
-                            setActiveSessionId(s.id);
-                            void openSshTabForSession(s);
-                          }}
-                        >
-                          <div className="sessionTitle">
-                            <b>
-                              {transferMode || multiMode ? (
-                                <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={transferMode ? !!transferSelectedSessions[s.id] : !!multiSelectedSessions[s.id]}
-                                    onChange={(e) =>
-                                      transferMode
-                                        ? setTransferSelectedSessions((m) => ({ ...m, [s.id]: e.target.checked }))
-                                        : setMultiSelectedSessions((m) => ({ ...m, [s.id]: e.target.checked }))
-                                    }
-                                    onClick={(e) => e.stopPropagation()}
-                                  />
-                                  <span>{s.name || s.host || "без имени"}</span>
-                                </label>
-                              ) : (
-                                s.name || s.host || "без имени"
-                              )}
-                            </b>
-                            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                              <label
-                                className="pill"
-                                style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
-                                title="tmux: включить/выключить"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={!!s.useTmux}
-                                  onChange={(e) => setSessionTmuxEnabled(s.id, e.target.checked)}
-                                  onClick={(e) => e.stopPropagation()}
-                                />
-                                tmux
-                              </label>
-                              <span className="pill">{s.port || 22}</span>
-                            </div>
-                          </div>
-                          <div className="muted" style={{ fontSize: 12 }}>
-                            {s.user ? `${s.user}@` : ""}
-                            {s.host || "host?"}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-            </div>
-          ))}
-        </div>
+        <FullSessionSidebarTree {...sidebarTreeProps} />
 
         <div className="card row">
           <button
@@ -2719,9 +3069,28 @@ export function App() {
               </span>
             </span>
           </button>
+
           {showNewSession ? (
             <div className="row">
+              {sessions.some(s => s.isTemplate) && (
               <div className="field">
+                <label>По шаблону (опционально)</label>
+                <select onChange={(e) => {
+                  if (!e.target.value) return;
+                  const tmpl = sessions.find(s => s.id === e.target.value);
+                  if (tmpl) {
+                    setDraft(d => ({ ...d, ...tmpl, id: undefined, name: d.name || "", isTemplate: false }));
+                  }
+                }}>
+                  <option value="">-- Выбрать шаблон --</option>
+                  {sessions.filter(s => s.isTemplate).map(tmpl => (
+                    <option key={tmpl.id} value={tmpl.id}>{tmpl.name}</option>
+                  ))}
+                </select>
+              </div>
+              )}
+              <div className="field">
+
                 <label>Название</label>
                 <input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
               </div>
@@ -2731,53 +3100,17 @@ export function App() {
                   list="groups-list"
                   value={draft.group ?? ""}
                   onChange={(e) => setDraft((d) => ({ ...d, group: e.target.value }))}
-                  placeholder="например: Прод / Тест / Клиенты"
+                  placeholder="PROXMOX | DEV | DB"
+                  title="Вложенные папки: разделитель « | » (пробел—черта—пробел)"
                 />
+                <div className="muted" style={{ fontSize: 11, marginTop: 6, lineHeight: 1.35 }}>
+                  Несколько уровней в одном поле через <b> | </b>, например <b>PROXMOX | DEV | NFS</b>
+                </div>
                 <datalist id="groups-list">
                   {groups.map((x) => (
                     <option key={x} value={x} />
                   ))}
                 </datalist>
-              </div>
-              <div className="field">
-                <label>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                    <input
-                      type="checkbox"
-                      checked={!!draft.subgroup}
-                      onChange={(e) =>
-                        setDraft((d) => ({
-                          ...d,
-                          subgroup: e.target.checked ? d.subgroup || "dev" : ""
-                        }))
-                      }
-                    />
-                    Подгруппа
-                  </span>
-                </label>
-                {draft.subgroup ? (
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    <input
-                      value={draft.subgroup ?? ""}
-                      onChange={(e) => setDraft((d) => ({ ...d, subgroup: e.target.value }))}
-                      placeholder="например: node1"
-                    />
-                    <button
-                      className="btn secondary"
-                      onClick={() => {
-                        setToast("Введите имя подгруппы в поле слева");
-                        window.setTimeout(() => setToast(""), 900);
-                      }}
-                      title="Окно создания подгруппы"
-                    >
-                      создать
-                    </button>
-                  </div>
-                ) : (
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    Включите, чтобы задать подгруппу внутри группы.
-                  </div>
-                )}
               </div>
               <div className="row cols2">
                 <div className="field">
@@ -2818,6 +3151,16 @@ export function App() {
           ) : null}
         </div>
       </aside>
+      <button 
+        className={`sidebarToggleStrip ${sidebarHidden ? "hidden" : ""}`}
+        onClick={() => setSidebarHidden(v => !v)}
+        title={sidebarHidden ? "Показать сайдбар" : "Скрыть сайдбар"}
+      >
+        <div className="sidebarToggleStripLabel">
+          <span style={{ fontSize: 14 }}>{sidebarHidden ? "▸" : "◂"}</span> Серверы
+        </div>
+      </button>
+      </div>
 
       <main className="main">
         <div className={`tabs ${dragTabId ? "dragging" : ""}`}>
@@ -2846,13 +3189,13 @@ export function App() {
                 // Middle click closes tab (browser-like). Prevents autoscroll.
                 if (e.button === 1) {
                   e.preventDefault();
-                  void closeTab(t.id);
+                  if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
                 }
               }}
               onAuxClick={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
-                  void closeTab(t.id);
+                  if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
                 }
               }}
               draggable
@@ -2861,12 +3204,12 @@ export function App() {
               onDragOver={(e) => onTabDragOver(e, t.id)}
               onDrop={(e) => onTabDrop(e, t.id)}
             >
-              <span>{t.title}</span>
+              <TabTitleLabel tab={t} />
               <span
                 className="x"
                 onClick={(e) => {
                   e.stopPropagation();
-                  void closeTab(t.id);
+                  if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
                 }}
                 title="Закрыть"
               >
@@ -2876,7 +3219,7 @@ export function App() {
           ))}
         </div>
 
-        <div className={`workspace ${showSftp ? "" : "oneCol"}`}>
+        <div className={`workspace ${showSftp || showCommandsPanel ? "" : "oneCol"}`}>
           <div className="terminalWrap">
             {(() => {
               // Render all PTYs in stable order so xterm buffers survive merge/unmerge.
@@ -2929,444 +3272,172 @@ export function App() {
               const activeIds = activePanes.map((p) => p.ptyId).filter(Boolean);
               const layout: Tab["layout"] = active?.layout || "mux";
 
-              if (layout === "split" && activeIds.length > 0) {
-                // Split tab: vertical (left/right). No broadcast.
+
+              const focusId = (() => {
+                const r = splitFocusedPtyIdRef.current;
+                if (r && activeIds.includes(r)) return r;
+                if (splitFocusedPtyId && activeIds.includes(splitFocusedPtyId)) return splitFocusedPtyId;
+                return activeIds[0];
+              })();
+
+              const defaultWriteTargets = activePanes.filter(p => !p.ignoreBroadcast).map(p => p.ptyId);
+
+              const renderTree = (node: Tab["layoutTree"], left: number, width: number, top: number, height: number) => {
+                if (!node) return;
+                if (node.type === "pane") {
+                    const writeTargets = layout === "mux" && !activePanes.find(p => p.ptyId === node.ptyId)?.ignoreBroadcast ? defaultWriteTargets : [node.ptyId];
+                    setSlot(node.ptyId, left, width, top, height, writeTargets, node.ptyId === focusId);
+                } else if (node.type === "split") {
+                    if (node.direction === "horizontal") {
+                        renderTree(node.a, left, width * node.ratio, top, height);
+                        renderTree(node.b, left + width * node.ratio, width * (1 - node.ratio), top, height);
+                    } else {
+                        renderTree(node.a, left, width, top, height * node.ratio);
+                        renderTree(node.b, left, width, top + height * node.ratio, height * (1 - node.ratio));
+                    }
+                }
+              };
+
+              if (active?.layoutTree && activeIds.length > 0) {
+                 renderTree(active.layoutTree, 0, 100, 0, 100);
+              } else if (layout === "split" && activeIds.length > 0) {
+                // Legacy split
                 const leftIds = activeIds.filter((_, i) => i % 2 === 0);
                 const rightIds = activeIds.filter((_, i) => i % 2 === 1);
                 const lN = Math.max(1, leftIds.length);
                 const rN = Math.max(1, rightIds.length);
-
                 leftIds.forEach((id, idx) => {
-                  const top = (idx * 100) / lN;
-                  const h = 100 / lN;
-                  setSlot(id, 0, 50, top, h, [id], idx === 0);
+                  setSlot(id, 0, 50, (idx * 100) / lN, 100 / lN, [id], id === focusId);
                 });
                 rightIds.forEach((id, idx) => {
-                  const top = (idx * 100) / rN;
-                  const h = 100 / rN;
-                  setSlot(id, 50, 50, top, h, [id], false);
+                  setSlot(id, 50, 50, (idx * 100) / rN, 100 / rN, [id], id === focusId);
                 });
-              } else {
-                // Mux tab (default): horizontal stack. Broadcast to all panes.
-                const writeTargets = activeIds;
+              } else if (activeIds.length > 0) {
+                // Legacy mux
                 const n = Math.max(1, activeIds.length);
                 activeIds.forEach((id, idx) => {
-                  setSlot(id, 0, 100, (idx * 100) / n, 100 / n, writeTargets, idx === 0, {
+                  setSlot(id, 0, 100, (idx * 100) / n, 100 / n, defaultWriteTargets, idx === 0, {
                     muxDividerBottom: idx < n - 1
                   });
                 });
               }
 
-              return uniq.map((p) => {
-                const slot = visibleSlots[p.ptyId];
-                const visible = !!slot;
-                const left = slot?.left ?? "0%";
-                const width = slot?.width ?? "100%";
-                const top = slot?.top ?? "0%";
-                const height = slot?.height ?? "0%";
-                const muxDiv = visible && layout === "mux" && slot?.muxDividerBottom;
-                const cls = `terminalSlot ${visible ? "" : "hidden"}`;
-                return (
-                  <div key={`pty:${p.ptyId}`} className={cls} style={{ left, width, top, height }}>
-                    <TerminalTab
-                      ptyId={p.ptyId}
-                      writeTargets={slot?.writeTargets ?? [p.ptyId]}
-                      active={slot?.active ?? false}
-                      visible={visible}
-                      focusRequestNonce={terminalFocusNonce}
-                    />
-                    {muxDiv ? <div className="muxPaneDividerLine" aria-hidden /> : null}
-                  </div>
-                );
-              });
+              return (
+                <>
+                  {uniq.map((p) => {
+                    const slot = visibleSlots[p.ptyId];
+                    const visible = !!slot;
+                    const left = slot?.left ?? "0%";
+                    const width = slot?.width ?? "100%";
+                    const top = slot?.top ?? "0%";
+                    const height = slot?.height ?? "0%";
+                    const muxDiv = visible && layout === "mux" && slot?.muxDividerBottom;
+                    const cls = `terminalSlot ${visible ? "" : "hidden"}`;
+                    const isDragTarget = paneDragOver?.ptyId === p.ptyId;
+                    
+                    return (
+                      <div 
+                        key={`pty:${p.ptyId}`} 
+                        className={cls} 
+                        style={{ left, width, top, height }}
+                        onDragOver={(e) => onPaneDragOver(e, p.ptyId)}
+                        onDragLeave={() => setPaneDragOver(null)}
+                        onDrop={(e) => onPaneDrop(e, p.ptyId)}
+                      >
+                        {isDragTarget && paneDragOver?.side && (
+                          <div style={{
+                            position: "absolute", zIndex: 11000,
+                            pointerEvents: "none",
+                            background: "rgba(0, 150, 255, 0.2)",
+                            border: "2px solid rgba(0, 150, 255, 0.8)",
+                            left: paneDragOver.side === "right" ? "50%" : 0,
+                            top: paneDragOver.side === "bottom" ? "50%" : 0,
+                            width: (paneDragOver.side === "left" || paneDragOver.side === "right") ? "50%" : "100%",
+                            height: (paneDragOver.side === "top" || paneDragOver.side === "bottom") ? "50%" : "100%",
+                          }} />
+                        )}
+                        <TerminalTab
+                          ptyId={p.ptyId}
+                          ignoreBroadcast={p.ignoreBroadcast}
+                          onToggleIgnoreBroadcast={() => {
+                             setTabs(tabs => tabs.map(t => t.id !== activeTabId ? t : {
+                                ...t, panes: t.panes.map(pp => pp.ptyId !== p.ptyId ? pp : { ...pp, ignoreBroadcast: !pp.ignoreBroadcast })
+                             }));
+                          }}
+                          writeTargets={slot?.writeTargets ?? [p.ptyId]}
+                          active={slot?.active ?? false}
+                          visible={visible}
+                          focusRequestNonce={terminalFocusNonce}
+                          onActivated={layout === "split" ? () => activateSplitPane(p.ptyId) : undefined}
+                          onClosePane={() => closePane(activeTabId!, p.ptyId)}
+                          onCloseGroup={() => forceCloseTab(activeTabId!)}
+                        />
+                        {muxDiv ? <div className="muxPaneDividerLine" aria-hidden /> : null}
+                      </div>
+                    );
+                  })}
+                </>
+              );
             })()}
           </div>
-          {showSftp ? <SftpPanel session={activeSession} onClose={() => setShowSftp(false)} /> : null}
-          <CommandsPanel
-            open={showCommandsPanel}
-            commands={savedCommands}
-            collapsedGroups={collapsedCommandGroups}
-            onToggleGroup={(key) => setCollapsedCommandGroups((m) => ({ ...m, [key]: !m[key] }))}
-            onClose={() => setShowCommandsPanel(false)}
-            onRun={(body) => void insertCommandIntoActiveTerminal(body)}
-            onExportCommands={() => void exportCommandsBundle()}
-            onImportCommands={() => void importCommandsBundle()}
-            onAdd={() => {
-              setCommandDraft({ title: "", body: "", group: "" });
-              setCommandEditorOpen(true);
-            }}
-            onEdit={(c) => {
-              setCommandDraft({ id: c.id, title: c.title, body: c.body, group: (c.group || "").trim() });
-              setCommandEditorOpen(true);
-            }}
-            onDelete={(c) => setSavedCommands((prev) => prev.filter((x) => x.id !== c.id))}
-          />
+
         </div>
-
-        {activeSession && showSessionSettings ? (
-          <div ref={sessionSettingsRef} className="card sessionSettings">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
-              <div className="muted" style={{ fontSize: 12 }}>
-                Настройки активной сессии (MVP)
-              </div>
-              <button
-                className="iconBtn"
-                title="Закрыть настройки"
-                aria-label="Закрыть настройки"
-                onClick={() => setShowSessionSettings(false)}
-              >
-                <span className="icon">×</span>
-              </button>
-            </div>
-            <div className="row cols3">
-              <div className="field">
-                <div className="fieldLabelRow">
-                  <span>Название</span>
-                </div>
-                <input
-                  value={activeSession.name}
-                  onChange={(e) => updateActive({ name: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <div className="fieldLabelRow">
-                  <span>Группа</span>
-                </div>
-                <input
-                  list="groups-list"
-                  value={activeSession.group ?? ""}
-                  onChange={(e) => updateActive({ group: e.target.value })}
-                />
-              </div>
-              <div
-                className="field fieldSubgroupJump"
-                style={{ gridColumn: 3, gridRow: "span 2" }}
-              >
-                <div className="fieldLabelRow">
-                  <span>Подгруппа / Jump</span>
-                  <div className="fieldCheckboxPair">
-                    <label className="fieldLabelRowAction">
-                      <input
-                        type="checkbox"
-                        checked={!!(activeSession.jumpEnabled || String(activeSession.jumpProxy || "").trim())}
-                        onChange={(e) => {
-                          const on = e.target.checked;
-                          if (on) {
-                            updateActive({ jumpEnabled: true });
-                          } else {
-                            updateActive({ jumpEnabled: false, jumpProxy: "", jumpPassword: "", jumpIdentityFile: undefined } as any);
-                          }
-                        }}
-                      />
-                      будет
-                    </label>
-                  </div>
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                  <input
-                    value={activeSession.subgroup ?? ""}
-                    onChange={(e) => updateActive({ subgroup: e.target.value })}
-                    placeholder="подгруппа, напр. dev"
-                  />
-                  {activeSession.jumpEnabled || String(activeSession.jumpProxy || "").trim() ? (
-                    <input
-                      value={activeSession.jumpProxy ?? ""}
-                      onChange={(e) => updateActive({ jumpProxy: e.target.value })}
-                      placeholder="Jump: user@host"
-                    />
-                  ) : (
-                    <input value="" disabled placeholder="Jump выкл." />
-                  )}
-                </div>
-              </div>
-              <div className="field">
-                <div className="fieldLabelRow">
-                  <span>Host</span>
-                </div>
-                <input
-                  value={activeSession.host}
-                  onChange={(e) => updateActive({ host: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <div className="fieldLabelRow">
-                  <span>User</span>
-                </div>
-                <input
-                  value={activeSession.user ?? ""}
-                  onChange={(e) => updateActive({ user: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="row cols3" style={{ marginTop: 8 }}>
-              <div className="field">
-                <label>Port</label>
-                <input
-                  value={activeSession.port ?? 22}
-                  onChange={(e) => updateActive({ port: Number(e.target.value) || 22 })}
-                />
-              </div>
-              <div className="field">
-                <label>tmux</label>
-                <select
-                  value={activeSession.useTmux ? "1" : "0"}
-                  onChange={(e) => {
-                    const on = e.target.value === "1";
-                    if (on && !activeSession.tmuxSession) {
-                      // Persist the generated name so reconnect always uses the same tmux session.
-                      updateActive({ useTmux: true, tmuxSession: defaultTmuxNameFor(activeSession) });
-                    } else {
-                      updateActive({ useTmux: on });
-                    }
-                  }}
-                >
-                  <option value="0">нет</option>
-                  <option value="1">да (new -A)</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>tmux session</label>
-                <input
-                  value={activeSession.tmuxSession ?? ""}
-                  onChange={(e) => updateActive({ tmuxSession: e.target.value })}
-                  placeholder="astraterm (опционально)"
-                />
-                {activeSession.useTmux ? (
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", marginTop: 6 }}>
-                    <div className="muted" style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      effective: <b style={{ color: "rgba(230,234,242,0.92)" }}>{effectiveTmuxName}</b>
-                    </div>
-                    <button
-                      className="btn secondary"
-                      style={{ padding: "4px 8px" }}
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(effectiveTmuxName || "");
-                          setToast("tmux name скопирован");
-                          window.setTimeout(() => setToast(""), 900);
-                        } catch {
-                          setToast("не удалось скопировать");
-                          window.setTimeout(() => setToast(""), 900);
-                        }
-                      }}
-                      title="Скопировать имя tmux-сессии"
-                      disabled={!effectiveTmuxName}
-                    >
-                      копировать
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-              <div className="field">
-                <label>Local forward (-L)</label>
-                <input
-                  value={activeSession.localForwards ?? ""}
-                  onChange={(e) => updateActive({ localForwards: e.target.value })}
-                  placeholder="8080:192.168.49.2:32560"
-                />
-              </div>
-              <div className="field">
-                <label>SSH password (target)</label>
-                <input
-                  value={vaultUnlocked ? activeSession.password ?? "" : ""}
-                  onChange={(e) => updateActive({ password: e.target.value })}
-                  placeholder={vaultUnlocked ? "пароль" : "разблокируйте хранилище"}
-                  type="password"
-                  disabled={!vaultUnlocked}
-                />
-                <button
-                  className="btn secondary"
-                  style={{ marginTop: 6 }}
-                  disabled={!vaultUnlocked || !targetUserHost}
-                  onClick={() => void window.api.vaultClearCredPassword({ userHost: targetUserHost })}
-                  title={targetUserHost ? `Сбросить сохранённый пароль для ${targetUserHost}` : "Укажите user+host"}
-                >
-                  Сбросить пароль ({targetUserHost || "target"})
-                </button>
-              </div>
-              {activeSession.jumpEnabled || String(activeSession.jumpProxy || "").trim() ? (
-                <div className="field">
-                  <label>Jump password</label>
-                  <input
-                    value={vaultUnlocked ? activeSession.jumpPassword ?? "" : ""}
-                    onChange={(e) => updateActive({ jumpPassword: e.target.value })}
-                    placeholder={
-                      !vaultUnlocked
-                        ? "разблокируйте хранилище"
-                        : jumpUserHost
-                          ? "пароль jump"
-                          : "сначала заполните Jump (-J)"
-                    }
-                    type="password"
-                    disabled={!vaultUnlocked || !jumpUserHost}
-                  />
-                  <button
-                    className="btn secondary"
-                    style={{ marginTop: 6 }}
-                    disabled={!vaultUnlocked || !jumpUserHost}
-                    onClick={() => void window.api.vaultClearCredPassword({ userHost: jumpUserHost })}
-                    title={jumpUserHost ? `Сбросить сохранённый пароль для ${jumpUserHost}` : "Укажите Jump"}
-                  >
-                    Сбросить пароль ({jumpUserHost || "jump"})
-                  </button>
-                </div>
-              ) : null}
-              {/* (legacy) inline SFTP privateKey field removed from UI in favor of key file picker below */}
-            </div>
-            <div className="card" style={{ marginTop: 10, padding: 10, gridColumn: "1 / -1" }}>
-              <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                SSH аутентификация
-              </div>
-              {(() => {
-                const showJump = !!(activeSession.jumpEnabled || String(activeSession.jumpProxy || "").trim());
-                const targetMode = activeSession.identityFile ? "key" : "password";
-                const jumpMode = (activeSession as any).jumpIdentityFile ? "key" : "password";
-                const bothPassword = targetMode === "password" && (!showJump || jumpMode === "password");
-
-                const modeRowClass = bothPassword && showJump ? "row cols2" : "row";
-                const modeFieldStyle = bothPassword && showJump ? undefined : ({ gridColumn: "1 / -1" } as any);
-                const anyKey = targetMode === "key" || (showJump && jumpMode === "key");
-
-                if (anyKey) {
-                  return (
-                    <div className="sshAuthKeyGrid">
-                        <div className="field">
-                          <div className="fieldLabelRow tight">
-                            <span>Target</span>
-                          </div>
-                          <select
-                            value={targetMode}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              updateActive({ identityFile: v === "password" ? undefined : activeSession.identityFile || identityCandidates[0]?.path });
-                            }}
-                          >
-                            <option value="password">Пароль</option>
-                            <option value="key">Ключ</option>
-                          </select>
-                        </div>
-
-                        <div className="field">
-                          <div className="fieldLabelRow tight">
-                            <span>Identity file (-i)</span>
-                            <button
-                              type="button"
-                              className="btn secondary"
-                              onClick={() => void chooseIdentity("target")}
-                              disabled={!activeSession.identityFile || identityCandidates.length === 0}
-                            >
-                              Обзор…
-                            </button>
-                          </div>
-                          <select
-                            value={activeSession.identityFile ?? ""}
-                            onChange={(e) => updateActive({ identityFile: e.target.value || undefined })}
-                            disabled={!activeSession.identityFile}
-                          >
-                            <option value="">(не выбран)</option>
-                            {identityCandidates.map((f) => (
-                              <option key={f.path} value={f.path}>
-                                {f.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {showJump ? (
-                          <div className="field">
-                            <div className="fieldLabelRow tight">
-                              <span>Jump</span>
-                            </div>
-                            <select
-                              value={jumpMode}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                updateActive({
-                                  jumpIdentityFile: v === "password" ? undefined : (activeSession as any).jumpIdentityFile || identityCandidates[0]?.path
-                                } as any);
-                              }}
-                            >
-                              <option value="password">Пароль</option>
-                              <option value="key">Ключ</option>
-                            </select>
-                          </div>
-                        ) : (
-                          <div />
-                        )}
-
-                        {showJump ? (
-                          <div className="field">
-                            <div className="fieldLabelRow tight">
-                              <span>Jump key (ProxyCommand)</span>
-                              <button
-                                type="button"
-                                className="btn secondary"
-                                onClick={() => void chooseIdentity("jump")}
-                                disabled={!(activeSession as any).jumpIdentityFile || identityCandidates.length === 0}
-                              >
-                                Обзор…
-                              </button>
-                            </div>
-                            <select
-                              value={(activeSession as any).jumpIdentityFile ?? ""}
-                              onChange={(e) => updateActive({ jumpIdentityFile: e.target.value || undefined } as any)}
-                              disabled={!(activeSession as any).jumpIdentityFile}
-                            >
-                              <option value="">(не выбран)</option>
-                              {identityCandidates.map((f) => (
-                                <option key={f.path} value={f.path}>
-                                  {f.name}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        ) : (
-                          <div />
-                        )}
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className={modeRowClass}>
-                    <div className="row" style={{ gridColumn: "1 / -1" }}>
-                      <div className="field" style={modeFieldStyle}>
-                        <label>Target</label>
-                        <select
-                          value={targetMode}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            updateActive({ identityFile: v === "password" ? undefined : activeSession.identityFile || identityCandidates[0]?.path });
-                          }}
-                        >
-                          <option value="password">Пароль</option>
-                          <option value="key">Ключ</option>
-                        </select>
-                      </div>
-
-                      {showJump ? (
-                        <div className="field" style={modeFieldStyle}>
-                          <label>Jump</label>
-                          <select
-                            value={jumpMode}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              updateActive({ jumpIdentityFile: v === "password" ? undefined : (activeSession as any).jumpIdentityFile || identityCandidates[0]?.path } as any);
-                            }}
-                          >
-                            <option value="password">Пароль</option>
-                            <option value="key">Ключ</option>
-                          </select>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-          </div>
+                {activeSession ? (
+          <SessionSettings 
+            isExpanded={showSessionSettings}
+            onToggle={() => setShowSessionSettings(v => !v)}
+            activeSession={activeSession!}
+            updateActive={updateActive}
+            groups={groups}
+            sessions={sessions}
+            vaultUnlocked={vaultUnlocked}
+            targetUserHost={targetUserHost}
+            effectiveTmuxName={effectiveTmuxName}
+            setToast={setToast}
+            identityCandidates={identityCandidates}
+            chooseIdentity={chooseIdentity}
+            sessionSettingsRef={sessionSettingsRef}
+          />
         ) : null}
       </main>
+      <div className="rightDockHandles">
+        <button 
+          type="button" 
+          className={`rightDockHandle ${showCommandsPanel ? "open" : ""}`}
+          onClick={() => setShowCommandsPanel(v => !v)}
+          title="Команды"
+        >
+          Команды
+        </button>
+        <button 
+          type="button" 
+          className={`rightDockHandle ${showSftp ? "open" : ""}`}
+          onClick={() => setShowSftp(v => !v)}
+          title="SFTP"
+        >
+          SFTP
+        </button>
+      </div>
+      <SftpPanel session={activeSession} open={showSftp} onClose={() => setShowSftp(false)} />
+      <CommandsPanel
+        open={showCommandsPanel}
+        commands={savedCommands}
+        collapsedGroups={collapsedCommandGroups}
+        onToggleGroup={(key) => setCollapsedCommandGroups((m) => ({ ...m, [key]: !m[key] }))}
+        onClose={() => setShowCommandsPanel(false)}
+        onRun={(body) => void insertCommandIntoActiveTerminal(body)}
+        onExportCommands={() => void exportCommandsBundle()}
+        onImportCommands={() => void importCommandsBundle()}
+        onAdd={() => {
+          setCommandDraft({ title: "", body: "", group: "" });
+          setCommandEditorOpen(true);
+        }}
+        onEdit={(c) => {
+          setCommandDraft({ id: c.id, title: c.title, body: c.body, group: (c.group || "").trim() });
+          setCommandEditorOpen(true);
+        }}
+        onDelete={(c) => setSavedCommands((prev) => prev.filter((x) => x.id !== c.id))}
+      />
     </div>
   );
 }

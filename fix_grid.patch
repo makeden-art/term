@@ -1,0 +1,18 @@
+--- src/ui/styles.css
++++ src/ui/styles.css
+@@ -1143,6 +1143,7 @@
+ .main {
+   display: grid;
+   grid-template-rows: auto 1fr auto;
++  grid-column: 2;
+   min-width: 0;
+   min-height: 0;
+ }
+@@ -1509,6 +1510,7 @@
+   border-radius: 8px 0 0 8px;
+   overflow: hidden;
+   z-index: 10;
++  grid-column: 3;
+ }
+ 
+ .rightDockHandle {

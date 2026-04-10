@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./ui/App";
+import { SessionProvider } from "./ui/SessionContext";
 import "./ui/styles.css";
 
 const rootEl = document.getElementById("root");
@@ -22,7 +23,9 @@ if (rootEl) {
 
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
-      <App />
+      <SessionProvider>
+        <App />
+      </SessionProvider>
     </React.StrictMode>
   );
 }

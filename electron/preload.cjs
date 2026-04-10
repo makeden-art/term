@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("api", {
+  perfFlags: () => ipcRenderer.invoke("app:perfFlags"),
   configLoad: () => ipcRenderer.invoke("config:load"),
   configSave: (req) => ipcRenderer.invoke("config:save", req),
   vaultStatus: () => ipcRenderer.invoke("vault:status"),

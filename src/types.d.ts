@@ -1,15 +1,17 @@
+import type { Session } from "./ui/models";
 export {};
 
 declare global {
   interface Window {
     api: {
+      perfFlags: () => Promise<{ perf?: boolean; mainPerfLogPath?: string }>;
       configLoad: () => Promise<{
         ok: boolean;
         groups: string[];
-        sessions: any[];
+        sessions: Session[];
         vault: { exists: boolean; unlocked: boolean; legacyImportAvailable?: boolean };
       }>;
-      configSave: (req: { groups: string[]; sessions: any[] }) => Promise<{
+      configSave: (req: { groups: string[]; sessions: Session[] }) => Promise<{
         ok: boolean;
         vault?: { exists: boolean; unlocked: boolean };
         error?: string;
@@ -36,11 +38,14 @@ declare global {
       windowExitFullscreen: () => Promise<{ ok: boolean }>;
       screenLockIdleSec: () => Promise<{ ok: boolean; sec?: number; error?: string }>;
       transferExport: (req: { data: any; defaultName?: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
-      transferImport: () => Promise<{ ok: boolean; path?: string; data?: any; error?: string }>;
+      transferImport: () => Promise<
+        | { ok: true; path: string; data: any }
+        | { ok: false; path?: string; data?: any; error?: string }
+      >;
       ptyStart: (req: {
         cols: number;
         rows: number;
-        session?: any;
+        session?: Partial<Session>;
       }) => Promise<{ id: string }>;
       ptyWrite: (req: { id: string; data: string }) => Promise<void>;
       ptyResize: (req: { id: string; cols: number; rows: number }) => Promise<void>;
@@ -53,9 +58,9 @@ declare global {
       menuCommand: (req: { cmd: string }) => Promise<{ ok: boolean }>;
       sshListIdentityFiles: () => Promise<{ ok: boolean; files?: { path: string; name: string }[]; dir?: string; error?: string }>;
       sshPickIdentityFile: () => Promise<{ ok: boolean; path?: string; error?: string }>;
-      sftpList: (req: { session: any; remotePath: string }) => Promise<any>;
-      sftpDownload: (req: { session: any; remotePath: string; filename?: string }) => Promise<any>;
-      sftpUpload: (req: { session: any; remoteDir: string }) => Promise<any>;
+      sftpList: (req: { session: Session; remotePath: string }) => Promise<any>;
+      sftpDownload: (req: { session: Session; remotePath: string; filename?: string }) => Promise<any>;
+      sftpUpload: (req: { session: Session; remoteDir: string }) => Promise<any>;
     };
   }
 }

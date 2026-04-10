@@ -1,0 +1,82 @@
+{
+  "kind": "dmterm-export",
+  "version": 1,
+  "exportedAt": "2026-04-08T16:17:00.645Z",
+  "groups": [
+    "alabuga",
+    "Proxmox",
+    "Proxmox | dev | nfs | db | test | 1",
+    "Proxmox | test"
+  ],
+  "sessions": [
+    {
+      "id": "1775034289838-0c63a4fbae778",
+      "name": "vmm_node1",
+      "group": "Proxmox | dev | nfs | db | test | 1",
+      "authType": "password",
+      "host": "100.64.35.12",
+      "port": 22,
+      "user": "astra",
+      "jumpProxy": "astra@62.113.81.183",
+      "localForwards": "8080:localhost:80",
+      "useTmux": false,
+      "tmuxSession": "0",
+      "jumpEnabled": true,
+      "identityFile": "/home/makeden/.ssh/id_ed25519",
+      "jumpIdentityFile": "/home/makeden/.ssh/id_ed25519",
+      "jumpPassword": "CviTsHmwYO"
+    },
+    {
+      "id": "1775028109870-0a5c63f680b6f",
+      "name": "jump_alabuga",
+      "group": "Proxmox",
+      "authType": "password",
+      "host": "100.64.35.8",
+      "port": 22,
+      "user": "astra",
+      "jumpProxy": "astra@62.113.81.183",
+      "localForwards": "",
+      "useTmux": false,
+      "tmuxSession": "dmterm_3f680b6f_1",
+      "jumpEnabled": true
+    },
+    {
+      "id": "1774960394878-07d58720cc233",
+      "name": "vmm",
+      "group": "Proxmox | test",
+      "authType": "password",
+      "host": "100.64.35.7",
+      "port": 22,
+      "user": "astra",
+      "jumpProxy": "astra@62.113.81.183",
+      "localForwards": "",
+      "useTmux": false,
+      "tmuxSession": "dmterm_720cc233_1",
+      "jumpEnabled": true
+    },
+    {
+      "id": "1774932694011-8c934feebe733",
+      "name": "wireguard_server",
+      "group": "Proxmox | dev | nfs | db | test | 1",
+      "authType": "password",
+      "host": "192.168.88.200",
+      "port": 22,
+      "user": "makeden",
+      "useTmux": false,
+      "tmuxSession": "1",
+      "jumpEnabled": false
+    },
+    {
+      "id": "1774932004723-7527b3f27b008",
+      "name": "Proxmox node1",
+      "group": "alabuga",
+      "authType": "password",
+      "host": "192.168.88.4",
+      "port": 22,
+      "user": "root",
+      "useTmux": false,
+      "tmuxSession": "dmterm",
+      "jumpEnabled": false
+    }
+  ]
+}
