@@ -1,0 +1,38 @@
+# Multi-container startup for DMTerm and Watchtower auto-updater
+#   Run build & start: docker compose up -d --build
+
+services:
+  dmterm:
+    build: .
+    image: makeden/dmterm:latest
+    container_name: dmterm-service
+    restart: unless-stopped
+    ports:
+      - "8080:8080"  # noVNC Web Interface (access via browser at http://localhost:8080/)
+      - "5900:5900"  # Direct VNC connection (optional, e.g., for desktop clients)
+    environment:
+      - NODE_ENV=production
+    volumes:
+      # Persists config, sessions, groups, and the encrypted vault between updates
+      - dmterm_data:/root/.config/DMTerm
+    shm_size: "1gb"    # Prevents Chromium render process crashes in Docker
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: watchtower-dmterm
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - WATCHTOWER_HTTP_API_UPDATE=true
+      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_TOKEN:-platform_watchtower_secret}
+      - WATCHTOWER_CLEANUP=true
+      - WATCHTOWER_POLL_INTERVAL=3600
+      - WATCHTOWER_LABEL_ENABLE=true
+    command: --interval 3600
+
+volumes:
+  dmterm_data:
+    driver: local
