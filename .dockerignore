@@ -1,0 +1,9 @@
+node_modules
+dist
+release
+*.AppImage
+*.py
+*.patch
+*.log
+.git
+.github

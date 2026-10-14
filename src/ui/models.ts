@@ -5,6 +5,7 @@ export type JumpProxyConfig = {
   identityFile?: string;
   password?: string;
   linkedSessionId?: string;
+  authType?: "password" | "key";
 };
 
 export type LocalForwardConfig = {

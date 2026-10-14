@@ -20,13 +20,21 @@ export function SftpPanel({ session, open, onClose }: { session: Session | null;
   const [status, setStatus] = useState<string>("—");
   const canUse = useMemo(() => !!session?.host, [session]);
 
+  function formatSftpError(err?: string) {
+    if (!err) return "Ошибка SFTP";
+    if (/no passphrase given|Encrypted private/i.test(err)) {
+      return "Ключ зашифрован. Укажите passphrase в настройках сессии";
+    }
+    return err;
+  }
+
   async function refresh() {
     if (!session) return;
     setStatus("Подключаюсь…");
     const res = await window.api.sftpList({ session: { ...session, password: undefined, privateKey: undefined }, remotePath });
     if (!res?.ok) {
       setItems([]);
-      setStatus(res?.error || "Ошибка SFTP");
+      setStatus(formatSftpError(res?.error));
       return;
     }
     setItems(res.items || []);
