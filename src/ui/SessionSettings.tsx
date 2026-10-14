@@ -192,6 +192,16 @@ export function SessionSettings({
                 ))}
               </select>
               </div>
+              <div style={{ marginTop: 8 }}>
+                <div className="fieldLabelRow tight"><span title="Если ключ зашифрован, пароль используется для SFTP и авто-ответа на prompt">Passphrase ключа (Vault, опционально)</span></div>
+                <input
+                  value={vaultUnlocked ? activeSession.password ?? "" : ""}
+                  onChange={(e) => updateActive({ password: e.target.value })}
+                  placeholder={vaultUnlocked ? "passphrase ключа (для SFTP)" : "разблокируйте хранилище"}
+                  type="password"
+                  disabled={!vaultUnlocked}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -294,7 +304,7 @@ export function SessionSettings({
               <div className="field">
                 <div className="fieldLabelRow tight"><span>Авторизация</span></div>
                 <select value={authMode} onChange={(e) => {
-                  const v = e.target.value;
+                  const v = e.target.value as "password" | "key";
                   const arr = [...activeSession.jumpProxies!];
                   arr[i].authType = v;
                   if (v === "password") delete arr[i].identityFile;

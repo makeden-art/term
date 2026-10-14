@@ -679,6 +679,12 @@ function allowedUserHosts() {
       const noPort = (jp.split(":")[0] || "").trim();
       if (noPort.includes("@")) out.add(noPort);
     }
+    if (Array.isArray(s?.jumpProxies)) {
+      for (const j of s.jumpProxies) {
+        const jh = normalizeUserHost(j?.user, j?.host);
+        if (jh) out.add(jh);
+      }
+    }
   }
   return out;
 }
@@ -1808,7 +1814,9 @@ async function buildSftpTargetAuth(session) {
   const auth = {
     username: String(session.user || "").trim() || undefined,
     password: undefined,
-    privateKey: undefined
+    privateKey: undefined,
+    passphrase: undefined,
+    agent: undefined
   };
   const sec = session.id ? getSessionSecrets(session.id) : null;
   const targetUH = normalizeUserHost(session?.user, session?.host);
@@ -1817,16 +1825,24 @@ async function buildSftpTargetAuth(session) {
   if (identityFile) {
     try {
       const privateKey = await fs.readFile(identityFile, "utf8");
-      if (privateKey) auth.privateKey = privateKey;
+      if (privateKey) {
+        auth.privateKey = privateKey;
+        if (password) auth.passphrase = password;
+      }
     } catch {
       if (password) auth.password = password;
     }
   } else if (password) {
     auth.password = password;
   }
+  if (process.env.SSH_AUTH_SOCK && fsSync.existsSync(process.env.SSH_AUTH_SOCK)) {
+    auth.agent = process.env.SSH_AUTH_SOCK;
+  }
   if (!auth.username) delete auth.username;
   if (!auth.password) delete auth.password;
   if (!auth.privateKey) delete auth.privateKey;
+  if (!auth.passphrase) delete auth.passphrase;
+  if (!auth.agent) delete auth.agent;
   return auth;
 }
 
@@ -1836,7 +1852,21 @@ async function buildSftpTargetAuth(session) {
  */
 async function buildSftpConnectBundle(session) {
   const targetAuth = await buildSftpTargetAuth(session);
-  const jumpProxy = String(session.jumpProxy || "").trim();
+  let jumpProxy = String(session.jumpProxy || "").trim();
+  let jumpIdentityFile = String(session.jumpIdentityFile || "").trim();
+  let jumpPassword = String(session.jumpPassword || "").trim();
+
+  // If session.jumpProxies array is configured, support it seamlessly
+  if (!jumpProxy && Array.isArray(session.jumpProxies) && session.jumpProxies.length > 0) {
+    const j0 = session.jumpProxies[0];
+    if (j0?.host) {
+      const ju = j0.user ? `${j0.user}@` : "";
+      jumpProxy = `${ju}${j0.host}:${j0.port || 22}`;
+      if (j0.identityFile) jumpIdentityFile = j0.identityFile;
+      if (j0.password) jumpPassword = j0.password;
+    }
+  }
+
   if (!jumpProxy) {
     const connectCfg = {
       host: session.host,
@@ -1876,12 +1906,13 @@ async function buildSftpConnectBundle(session) {
     ? noPortForVault
     : normalizeUserHost(jumpUsername, jumpHost);
 
-  const jumpPassword =
-    String(session.jumpPassword || "").trim() ||
-    (jumpVaultUh ? getCredPassword(jumpVaultUh) : "") ||
-    "";
+  if (!jumpPassword) {
+    jumpPassword =
+      String(session.jumpPassword || "").trim() ||
+      (jumpVaultUh ? getCredPassword(jumpVaultUh) : "") ||
+      "";
+  }
 
-  const jumpIdentityFile = String(session.jumpIdentityFile || "").trim();
   /** @type {Record<string, unknown>} */
   const jumpCfg = {
     host: jumpHost,
@@ -1893,14 +1924,20 @@ async function buildSftpConnectBundle(session) {
   if (jumpIdentityFile) {
     try {
       const pk = await fs.readFile(jumpIdentityFile, "utf8");
-      if (pk) jumpCfg.privateKey = pk;
+      if (pk) {
+        jumpCfg.privateKey = pk;
+        if (jumpPassword) jumpCfg.passphrase = jumpPassword;
+      }
     } catch {
       /* password below */
     }
   }
   if (jumpPassword) jumpCfg.password = jumpPassword;
+  if (process.env.SSH_AUTH_SOCK && fsSync.existsSync(process.env.SSH_AUTH_SOCK)) {
+    jumpCfg.agent = process.env.SSH_AUTH_SOCK;
+  }
 
-  if (!jumpCfg.privateKey && !jumpCfg.password) {
+  if (!jumpCfg.privateKey && !jumpCfg.password && !jumpCfg.agent) {
     throw new Error("SFTP через jump: нужен ключ или пароль для бастиона (как для SSH).");
   }
 

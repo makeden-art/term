@@ -529,10 +529,8 @@ export function App() {
         return { ...rest, group: merged } as Session;
       });
       const cleanedGroups = sanitizeGroupList(Array.isArray(nextGroups) ? nextGroups : []);
-      startTransition(() => {
-        setSessions(sanitized);
-        setGroups(cleanedGroups);
-      });
+      setSessions(sanitized);
+      setGroups(cleanedGroups);
 
       const debounceMs = opts?.debounceMs ?? 0;
       if (debounceMs <= 0) {
@@ -1050,6 +1048,8 @@ export function App() {
     const gNorm = patch.group !== undefined ? normalizeGroupPath(String(patch.group)) : "";
     const nextGroups =
       patch.group !== undefined && gNorm && !groups.includes(gNorm) ? [gNorm, ...groups] : groups;
+    setSessions(next);
+    if (nextGroups !== groups) setGroups(nextGroups);
     const touchesSecrets =
       patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.jumpProxies !== undefined;
     void persist(next, nextGroups, touchesSecrets ? undefined : { debounceMs: 450 });
@@ -1344,9 +1344,51 @@ export function App() {
     const a = removePaneFromTree(root.a, target);
     const b = removePaneFromTree(root.b, target);
     if (a === "del" && b === "del") return "del";
-    if (a === "del") return b as Tab["layoutTree"];
-    if (b === "del") return a as Tab["layoutTree"];
-    return { ...root, a: a as Tab["layoutTree"], b: b as Tab["layoutTree"] };
+    if (a === "del" || !a) return b === "del" ? undefined : b;
+    if (b === "del" || !b) return a || undefined;
+    return { ...root, a, b };
+  };
+
+  const getTabSplitDirection = (tree?: Tab["layoutTree"]): "horizontal" | "vertical" => {
+    if (!tree || tree.type === "pane") return "horizontal";
+    return tree.direction;
+  };
+
+  const flipTabSplitDirection = (tabId: string) => {
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.id !== tabId) return t;
+        const flipTree = (node: Tab["layoutTree"]): Tab["layoutTree"] => {
+          if (!node || node.type === "pane") return node;
+          return {
+            ...node,
+            direction: node.direction === "horizontal" ? "vertical" : "horizontal",
+            a: flipTree(node.a)!,
+            b: flipTree(node.b)!
+          };
+        };
+
+        if (t.layoutTree) {
+          return { ...t, layoutTree: flipTree(t.layoutTree) };
+        }
+
+        if ((t.panes || []).length > 1) {
+          let root: Tab["layoutTree"] = { type: "pane", ptyId: t.panes[0].ptyId };
+          for (let i = 1; i < t.panes.length; i++) {
+            root = {
+              type: "split",
+              direction: "vertical",
+              ratio: i / (i + 1),
+              a: root,
+              b: { type: "pane", ptyId: t.panes[i].ptyId }
+            };
+          }
+          return { ...t, layoutTree: root };
+        }
+
+        return t;
+      })
+    );
   };
 
   const closePane = async (tabId: string, ptyId: string) => {
@@ -1502,7 +1544,7 @@ export function App() {
           }
           const res = await window.api.ptyStart({
              cols: 120, rows: 30,
-             session: { kind: "ssh", id: s.id, authType: s.authType ?? "password", host: s.host, port: s.port, user: s.user, identityFile: s.identityFile, proxyMethod: s.proxyMethod, jumpProxies: s.jumpProxies?.map(j => {
+             session: { kind: "ssh", id: s.id, authType: s.authType ?? "password", host: s.host, port: s.port, user: s.user, identityFile: s.identityFile, jumpProxies: s.jumpProxies?.map(j => {
                 if (j.linkedSessionId) {
                   const ls = sessions.find(x => x.id === j.linkedSessionId);
                   if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
@@ -1535,7 +1577,7 @@ export function App() {
       const title = tabsToMerge.map(t => t.title).join(" + ");
       
       const insertTree = (root: Tab["layoutTree"], targetId: string, insertNode: Tab["layoutTree"], side: "top"|"bottom"|"left"|"right"): Tab["layoutTree"] => {
-         if (!root) return root; // fallback
+         if (!root || !insertNode) return root || insertNode;
          if (root.type === "pane") {
             if (root.ptyId === targetId) {
                const newNode: Tab["layoutTree"] = {
@@ -1549,10 +1591,12 @@ export function App() {
             }
             return root;
          }
+         const childA = insertTree(root.a, targetId, insertNode, side);
+         const childB = insertTree(root.b, targetId, insertNode, side);
          return {
             ...root,
-            a: insertTree(root.a, targetId, insertNode, side)!,
-            b: insertTree(root.b, targetId, insertNode, side)!
+            a: (childA || root.a) as SplitNode | { type: "pane"; ptyId: string },
+            b: (childB || root.b) as SplitNode | { type: "pane"; ptyId: string }
          };
       };
 
@@ -2032,24 +2076,17 @@ export function App() {
   };
 
   const doImport = async () => {
-    console.log("TRACING: doImport START");
     const res = await window.api.transferImport();
-    console.log("TRACING: transferImport result", res?.ok, res?.error);
-    if (!res?.ok) {
-      if (res?.error === "unknown_format") {
+    if (!res || !res.ok) {
+      if (res && !res.ok && res.error === "unknown_format") {
         const hint = res.path ? ` (${res.path})` : "";
         setToast(`Не удалось разобрать файл: нужен JSON DMTerm или OpenSSH config${hint}`);
         window.setTimeout(() => setToast(""), 3800);
       }
       return;
     }
-    if (!res.data) {
-      console.log("TRACING: !res.data");
-      return;
-    }
-    console.log("TRACING: applyImportedSessionsPayload START");
+    if (!res.data) return;
     const out = await applyImportedSessionsPayload(res.data);
-    console.log("TRACING: applyImportedSessionsPayload END", out.ok);
     if (!out.ok) {
       const msg =
         out.reason === "commands_file"
@@ -2780,6 +2817,7 @@ export function App() {
               const sid = sessionMenu.sessionId;
               setSessionMenu(null);
               setActiveSessionId(sid);
+              setShowCommandsPanel(false);
               setShowSftp(true);
             }}
           >
@@ -3079,7 +3117,7 @@ export function App() {
                   if (!e.target.value) return;
                   const tmpl = sessions.find(s => s.id === e.target.value);
                   if (tmpl) {
-                    setDraft(d => ({ ...d, ...tmpl, id: undefined, name: d.name || "", isTemplate: false }));
+                    setDraft(d => ({ ...d, ...tmpl, id: d.id, name: d.name || "", isTemplate: false }));
                   }
                 }}>
                   <option value="">-- Выбрать шаблон --</option>
@@ -3205,6 +3243,30 @@ export function App() {
               onDrop={(e) => onTabDrop(e, t.id)}
             >
               <TabTitleLabel tab={t} />
+              {(t.panes || []).length > 1 ? (
+                <button
+                  type="button"
+                  className="tabSplitDirectionToggle"
+                  title={getTabSplitDirection(t.layoutTree) === "horizontal" ? "Сменить на вертикальное расположение (сверху/снизу)" : "Сменить на горизонтальное расположение (слева/справа)"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    flipTabSplitDirection(t.id);
+                  }}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "inherit",
+                    opacity: 0.65,
+                    padding: "0 3px",
+                    cursor: "pointer",
+                    fontSize: 12,
+                    display: "inline-flex",
+                    alignItems: "center"
+                  }}
+                >
+                  {getTabSplitDirection(t.layoutTree) === "horizontal" ? "◫" : "⊟"}
+                </button>
+              ) : null}
               <span
                 className="x"
                 onClick={(e) => {
@@ -3404,7 +3466,13 @@ export function App() {
         <button 
           type="button" 
           className={`rightDockHandle ${showCommandsPanel ? "open" : ""}`}
-          onClick={() => setShowCommandsPanel(v => !v)}
+          onClick={() => {
+            setShowCommandsPanel((v) => {
+              const next = !v;
+              if (next) setShowSftp(false);
+              return next;
+            });
+          }}
           title="Команды"
         >
           Команды
@@ -3412,7 +3480,13 @@ export function App() {
         <button 
           type="button" 
           className={`rightDockHandle ${showSftp ? "open" : ""}`}
-          onClick={() => setShowSftp(v => !v)}
+          onClick={() => {
+            setShowSftp((v) => {
+              const next = !v;
+              if (next) setShowCommandsPanel(false);
+              return next;
+            });
+          }}
           title="SFTP"
         >
           SFTP
