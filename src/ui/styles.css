@@ -1605,3 +1605,164 @@ select {
   background: rgba(78, 161, 255, 0.15);
   box-shadow: inset 2px 0 0 var(--accent);
 }
+
+[data-theme="light"] .rightDockHandle:hover,
+[data-theme="light"] .rightDockHandle.open {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="light"] .sessionItem.ctrlSelected,
+[data-theme="light"] .miniSessionBtn.ctrlSelected {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: var(--accent);
+}
+
+[data-theme="light"] {
+  --bg: #e2e8f0;
+  --panel: #f1f5f9;
+  --panel2: #f1f5f9;
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --border: #cbd5e1;
+  color-scheme: light;
+}
+
+[data-theme="light"] input,
+[data-theme="light"] select,
+[data-theme="light"] textarea,
+[data-theme="light"] .terminalWrap {
+  background: #ffffff;
+}
+
+[data-theme="light"] .compactSubgroupRow,
+[data-theme="light"] .compactGroupRow,
+[data-theme="light"] .sessionGroupRow,
+[data-theme="light"] .sessionItem,
+[data-theme="light"] .commandsDrawerGroupRow,
+[data-theme="light"] .fileItem,
+[data-theme="light"] .miniSessionBtn {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+[data-theme="light"] .compactSubgroupRow:hover,
+[data-theme="light"] .compactGroupRow:hover,
+[data-theme="light"] .sessionGroupRow:hover,
+[data-theme="light"] .sessionItem:hover,
+[data-theme="light"] .commandsDrawerGroupRow:hover,
+[data-theme="light"] .fileItem:hover,
+[data-theme="light"] .miniSessionBtn:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .compactCount,
+[data-theme="light"] .sessionGroupCount,
+[data-theme="light"] .miniIcon,
+[data-theme="light"] .miniBadge,
+[data-theme="light"] .icon {
+  background: rgba(0, 0, 0, 0.1);
+  border-color: rgba(0, 0, 0, 0.05);
+  color: #334155;
+}
+
+[data-theme="light"] .sessionGroupRow--root {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .muxPaneDividerLine {
+  background: var(--accent);
+}
+
+[data-theme="light"] .topMenuBar,
+[data-theme="light"] .modal,
+[data-theme="light"] .commandsDrawer,
+[data-theme="light"] .rightDrawer,
+[data-theme="light"] .sidebarWrapper,
+[data-theme="light"] .rightDockHandles,
+[data-theme="light"] .sftp {
+  background: var(--panel);
+}
+
+[data-theme="light"] .topMenuDropdown {
+  background: var(--panel);
+}
+
+[data-theme="light"] .btn,
+[data-theme="light"] .topMenuBtn,
+[data-theme="light"] .iconBtn {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.4);
+  color: #0f172a;
+}
+[data-theme="light"] .btn.secondary {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.15);
+}
+
+[data-theme="light"] .tabs {
+  background: #cbd5e1;
+}
+
+[data-theme="light"] .tab {
+  background: #f1f5f9;
+  border: 1px solid #94a3b8;
+  color: #334155;
+}
+
+[data-theme="light"] .tab.active {
+  background: #ffffff;
+  border-color: var(--accent);
+  color: #0f172a;
+}
+
+/* ENFORCING TEXT COLORS FOR LIGHT THEME */
+[data-theme="light"] .sessionGroupName,
+[data-theme="light"] .sessionItemName,
+[data-theme="light"] .compactGroupRow,
+[data-theme="light"] .sessionItem,
+[data-theme="light"] .compactSubgroup,
+[data-theme="light"] .miniSessionName,
+[data-theme="light"] .compactGroupMultiLabel,
+[data-theme="light"] .topMenuBtn,
+[data-theme="light"] .btn,
+[data-theme="light"] .iconBtn,
+[data-theme="light"] .sidebarToggleStripLabel,
+[data-theme="light"] .modalTitle b,
+[data-theme="light"] .commandTitle,
+[data-theme="light"] .itemTitle,
+[data-theme="light"] .fileName {
+  color: var(--text) !important;
+}
+
+[data-theme="light"] .sessionItemSubline,
+[data-theme="light"] .sessionGroupCount,
+[data-theme="light"] .compactCount,
+[data-theme="light"] .muted,
+[data-theme="light"] .field label,
+[data-theme="light"] .miniTmuxToggle,
+[data-theme="light"] .commandGroupText,
+[data-theme="light"] .commandBody,
+[data-theme="light"] .fileMeta {
+  color: var(--muted) !important;
+}
+
+[data-theme="light"] input,
+[data-theme="light"] select,
+[data-theme="light"] textarea {
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+}
+[data-theme="light"] input:not([type="checkbox"]),
+[data-theme="light"] select,
+[data-theme="light"] textarea {
+  background: rgba(0, 0, 0, 0.05) !important;
+}
+
+[data-theme="light"] ::placeholder {
+  color: #94a3b8 !important;
+}
+
+[data-theme="light"] .card {
+  background: rgba(0, 0, 0, 0.03) !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+}

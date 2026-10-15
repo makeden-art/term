@@ -1575,7 +1575,7 @@ ipcMain.handle("pty:start", async (_evt, req) => {
       args.push(target);
       if (session.useTmux) {
         args.push("-tt");
-        const tn = sanitizeTmuxName(session?.tmuxSession, session?.id ? `dmterm_${String(session.id).slice(-8)}` : "dmterm");
+        const tn = sanitizeTmuxName(session?.tmuxSession, session?.id ? `dmterm_${String(session.id).slice(0, 8)}` : "dmterm");
         // sh -lc грузил login-profile дважды; bash -l в fallback — ещё раз. Оставляем sh -c и обычный bash для быстрее до prompt.
         args.push(
           `sh -c 'command -v tmux >/dev/null 2>&1 && exec tmux new -A -s ${tn} || { echo \"DMTerm: tmux not installed on this host (apt install tmux)\"; exec /bin/bash; }'`
