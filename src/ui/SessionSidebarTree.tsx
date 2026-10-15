@@ -205,12 +205,14 @@ function sessionRowFull(
         style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
         title="tmux: включить/выключить"
         onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
       >
         <input
           type="checkbox"
           checked={!!s.useTmux}
           onChange={(e) => setSessionTmuxEnabled(s.id, e.target.checked)}
           onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
         />
         tmux
       </label>
@@ -591,8 +593,14 @@ function miniSessionBtn(
           : undefined
       }
       className={btnClass}
-      onClick={() => p.setActiveSessionId(s.id)}
-      onDoubleClick={() => void p.openSshTabForSession(s)}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest(".miniTmuxToggle, .compactMultiPick")) return;
+        p.setActiveSessionId(s.id);
+      }}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest(".miniTmuxToggle, .compactMultiPick")) return;
+        void p.openSshTabForSession(s);
+      }}
       onMouseDown={(e) => {
         if (e.button === 2) {
           e.preventDefault();
@@ -633,6 +641,8 @@ function miniSessionBtn(
             <input
               type="checkbox"
               checked={!!p.multiSelectedSessions[s.id]}
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
               onChange={(e) => p.setMultiSelectedSessions((m) => ({ ...m, [s.id]: e.target.checked }))}
             />
           </label>
@@ -647,6 +657,8 @@ function miniSessionBtn(
             <input
               type="checkbox"
               checked={!!s.useTmux}
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
               onChange={(e) => p.setSessionTmuxEnabled(s.id, e.target.checked)}
             />
             <span>tmux</span>
@@ -669,6 +681,8 @@ function miniSessionBtn(
             <input
               type="checkbox"
               checked={!!s.useTmux}
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
               onChange={(e) => p.setSessionTmuxEnabled(s.id, e.target.checked)}
             />
             <span>tmux</span>
