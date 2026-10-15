@@ -539,8 +539,20 @@ bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
     { parse_mode: 'Markdown' }
   );
 
+  const onProgress = async (text) => {
+    try {
+      await bot.telegram.editMessageText(
+        ctx.chat.id,
+        progressMsg.message_id,
+        undefined,
+        text,
+        { parse_mode: 'Markdown' }
+      );
+    } catch {}
+  };
+
   try {
-    const fix = await aiFixer.analyzeAndProposeFix(ticket, PROJECT_DIR, config);
+    const fix = await aiFixer.analyzeAndProposeFix(ticket, PROJECT_DIR, config, onProgress);
     ticket.pendingAiFix = fix;
     saveTickets(tickets);
 
@@ -561,13 +573,19 @@ bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
     await ctx.reply(fixMessage, { parse_mode: 'Markdown', ...keyboard });
   } catch (err) {
     console.error(`[bot] AI fix error for ticket #${ticketId}:`, err);
+    const retryKeyboard = Markup.inlineKeyboard([
+      [Markup.button.callback('🔄 Попробовать снова', `ai_fix:${ticketId}`)],
+      [Markup.button.callback('✅ Одобрить вручную', `approve:${ticketId}`)]
+    ]);
     await bot.telegram.editMessageText(
       ctx.chat.id,
       progressMsg.message_id,
       undefined,
-      `❌ *Ошибка анализа ИИ:* ${err.message}`,
-      { parse_mode: 'Markdown' }
-    ).catch(() => {});
+      `❌ *Ошибка анализа ИИ:*\n\`\`\`\n${err.message.slice(0, 1000)}\n\`\`\``,
+      { parse_mode: 'Markdown', ...retryKeyboard }
+    ).catch(() => {
+      ctx.reply(`❌ Ошибка анализа ИИ: ${err.message}`, retryKeyboard).catch(() => {});
+    });
   }
 });
 
@@ -699,8 +717,20 @@ bot.command('fix', async (ctx) => {
     { parse_mode: 'Markdown' }
   );
 
+  const onProgress = async (text) => {
+    try {
+      await bot.telegram.editMessageText(
+        ctx.chat.id,
+        progressMsg.message_id,
+        undefined,
+        text,
+        { parse_mode: 'Markdown' }
+      );
+    } catch {}
+  };
+
   try {
-    const fix = await aiFixer.analyzeAndProposeFix(ticket, PROJECT_DIR, config);
+    const fix = await aiFixer.analyzeAndProposeFix(ticket, PROJECT_DIR, config, onProgress);
     ticket.pendingAiFix = fix;
     saveTickets(tickets);
 
@@ -724,9 +754,11 @@ bot.command('fix', async (ctx) => {
       ctx.chat.id,
       progressMsg.message_id,
       undefined,
-      `❌ *Ошибка анализа ИИ:* ${err.message}`,
+      `❌ *Ошибка анализа ИИ:*\n\`\`\`\n${err.message.slice(0, 1000)}\n\`\`\``,
       { parse_mode: 'Markdown' }
-    ).catch(() => {});
+    ).catch(() => {
+      ctx.reply(`❌ Ошибка анализа ИИ: ${err.message}`).catch(() => {});
+    });
   }
 });
 

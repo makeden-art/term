@@ -19,6 +19,7 @@ export async function callAI(messages, config, modelOverride = null) {
     body: JSON.stringify({
       model,
       messages,
+      tool_choice: 'none',
       max_tokens: 3000,
       temperature: 0.2
     })
@@ -63,8 +64,35 @@ export function getProjectFiles(projectDir) {
   return files;
 }
 
-export async function analyzeAndProposeFix(ticket, projectDir, config) {
+export function extractJSON(text) {
+  if (!text) return null;
+  const codeBlockMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (codeBlockMatch && codeBlockMatch[1]) {
+    try {
+      return JSON.parse(codeBlockMatch[1].trim());
+    } catch {}
+  }
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      return JSON.parse(text.slice(firstBrace, lastBrace + 1));
+    } catch {}
+  }
+  const firstBracket = text.indexOf('[');
+  const lastBracket = text.lastIndexOf(']');
+  if (firstBracket !== -1 && lastBracket > firstBracket) {
+    try {
+      return JSON.parse(text.slice(firstBracket, lastBracket + 1));
+    } catch {}
+  }
+  return JSON.parse(text.trim());
+}
+
+export async function analyzeAndProposeFix(ticket, projectDir, config, onProgress = () => {}) {
   const allFiles = getProjectFiles(projectDir);
+
+  await onProgress('⏳ *[Шаг 1/2]* Сканирую проект и определяю нужные файлы...');
 
   // Step 1: Identify relevant files
   const fileSelectPrompt = [
@@ -84,19 +112,13 @@ ${allFiles.join('\n')}
     }
   ];
 
-  let selectRes;
-  try {
-    selectRes = await callAI(fileSelectPrompt, config);
-  } catch (err) {
-    // If primary model failed, retry once with fallback
-    selectRes = await callAI(fileSelectPrompt, config, 'claude-sonnet-4-6-thinking');
-  }
+  let selectRes = await callAI(fileSelectPrompt, config);
 
   let selectedFiles = [];
   try {
-    const cleanJson = selectRes.content.replace(/```json/g, '').replace(/```/g, '').trim();
-    selectedFiles = JSON.parse(cleanJson);
-    if (!Array.isArray(selectedFiles)) selectedFiles = [];
+    const parsed = extractJSON(selectRes.content);
+    if (Array.isArray(parsed)) selectedFiles = parsed;
+    else if (parsed && Array.isArray(parsed.files)) selectedFiles = parsed.files;
   } catch {
     selectedFiles = allFiles.filter(f => selectRes.content.includes(f));
   }
@@ -104,15 +126,15 @@ ${allFiles.join('\n')}
   // Filter to only existing files, max 3
   selectedFiles = selectedFiles.filter(f => fs.existsSync(path.join(projectDir, f))).slice(0, 3);
   if (selectedFiles.length === 0) {
-    // Default fallback
     selectedFiles = ['electron/main.cjs', 'src/ui/SessionSettings.tsx'];
   }
+
+  await onProgress(`🔍 *[Шаг 2/2]* Изучаю ${selectedFiles.length} файла(ов) и генерирую исправление...\nФайлы: ${selectedFiles.map(f => `\`${f}\``).join(', ')}`);
 
   // Step 2: Read contents of selected files
   const fileContexts = selectedFiles.map(f => {
     const full = path.join(projectDir, f);
     const content = fs.readFileSync(full, 'utf8');
-    // Limit to 40KB per file to prevent prompt exhaustion
     const sliced = content.length > 40000 ? content.slice(0, 40000) + '\n...[truncated]' : content;
     return `### Файл: ${f}\n\`\`\`typescript\n${sliced}\n\`\`\``;
   }).join('\n\n');
@@ -149,23 +171,17 @@ ${fileContexts}`
     }
   ];
 
-  let fixRes;
-  try {
-    fixRes = await callAI(fixPrompt, config);
-  } catch (err) {
-    fixRes = await callAI(fixPrompt, config, 'claude-sonnet-4-6-thinking');
-  }
+  let fixRes = await callAI(fixPrompt, config);
 
   let fixData;
   try {
-    const raw = fixRes.content.replace(/```json/gi, '').replace(/```/gi, '').trim();
-    fixData = JSON.parse(raw);
+    fixData = extractJSON(fixRes.content);
   } catch (err) {
-    throw new Error(`Не удалось распарсить JSON от ИИ (${fixRes.model}): ${err.message}\nОтвет ИИ: ${fixRes.content.slice(0, 400)}`);
+    throw new Error(`Не удалось распарсить JSON от ИИ (${fixRes.model}): ${err.message}\nОтвет ИИ: ${fixRes.content.slice(0, 300)}`);
   }
 
-  if (!fixData.changes || !Array.isArray(fixData.changes) || fixData.changes.length === 0) {
-    throw new Error('ИИ не предложил изменений в коде.');
+  if (!fixData || !fixData.changes || !Array.isArray(fixData.changes) || fixData.changes.length === 0) {
+    throw new Error(`ИИ не предложил изменений в коде (${fixRes.model}). Ответ: ${(fixData?.summary || fixRes.content).slice(0, 200)}`);
   }
 
   // Validate that all "find" strings exist

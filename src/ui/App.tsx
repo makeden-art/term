@@ -727,15 +727,8 @@ export function App() {
           const jumpProxy = String((base as any).jumpProxy || "");
           const jumpEnabled = !!((base as any).jumpEnabled || jumpProxy.trim());
           const useTmux = !!(base as any).useTmux;
-          const tmuxSession = String((base as any).tmuxSession || "").trim();
-          if (!useTmux || !tmuxSession) return { ...base, jumpEnabled };
-          const m = tmuxSession.match(/^(dmterm_[0-9a-f]{8})(?:_([0-9]{1,4}))?$/i);
-          if (!m?.[1]) return { ...base, jumpEnabled };
-          const tmb = m[1];
-          const n = Number(m[2] ?? "") || 0;
-          if (n >= 1) return { ...base, jumpEnabled };
-          const fixed = nextNumberedTmuxName(tmb);
-          return { ...base, tmuxSession: fixed, jumpEnabled };
+          const tmuxSession = String((base as any).tmuxSession || "").trim() || (base.id ? `dmterm_${base.id.slice(0, 8)}` : "");
+          return { ...base, jumpEnabled, useTmux, tmuxSession };
         });
         dmtermRendererPerf(perf, "boot: normalize sessions (map)", tMap, `n=${normalized.length}`);
         startTransition(() => {
@@ -1210,7 +1203,7 @@ export function App() {
           localForwards: session.localForwards,
           localForwardsList: session.localForwardsList,
           useTmux: !!session.useTmux,
-          tmuxSession: session.tmuxSession || ""
+          tmuxSession
         }
       });
       const tab: Tab = {
@@ -3017,8 +3010,14 @@ export function App() {
             <button
               type="button"
               className={`miniSessionBtn compactLocalBtn ${multiMode ? "miniSessionBtnMulti" : ""}`}
-              onClick={() => void openLocalTab()}
-              onDoubleClick={() => void openLocalTab()}
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest(".miniTmuxToggle, .compactMultiPick")) return;
+                void openLocalTab();
+              }}
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest(".miniTmuxToggle, .compactMultiPick")) return;
+                void openLocalTab();
+              }}
               title="Local shell · двойной клик: ещё одна вкладка"
             >
               <span className="miniSessionIcon">Lo</span>
@@ -3036,6 +3035,8 @@ export function App() {
                     <input
                       type="checkbox"
                       checked={localTmuxUi}
+                      onClick={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
                       onChange={(e) => {
                         const on = e.target.checked;
                         localStorage.setItem("dmterm:ui:localTmux", on ? "1" : "0");
@@ -3059,6 +3060,8 @@ export function App() {
                     <input
                       type="checkbox"
                       checked={localTmuxUi}
+                      onClick={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
                       onChange={(e) => {
                         const on = e.target.checked;
                         localStorage.setItem("dmterm:ui:localTmux", on ? "1" : "0");
