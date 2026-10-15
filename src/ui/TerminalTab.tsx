@@ -16,6 +16,7 @@ type Props = {
   onToggleIgnoreBroadcast?: () => void;
   onClosePane?: () => void;
   onCloseGroup?: () => void;
+  appTheme?: "dark" | "light";
 };
 
 function ptyResizeSafe(id: string, cols: number, rows: number) {
@@ -32,7 +33,8 @@ export const TerminalTab = memo(function TerminalTab({
   ignoreBroadcast,
   onToggleIgnoreBroadcast,
   onClosePane,
-  onCloseGroup
+  onCloseGroup,
+  appTheme
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onActivatedRef = useRef(onActivated);
@@ -44,15 +46,38 @@ export const TerminalTab = memo(function TerminalTab({
   const writeTargetsRef = useRef<string[] | undefined>(writeTargets);
   writeTargetsRef.current = writeTargets;
 
+  const isLight = appTheme === "light";
   const theme = useMemo(
-    () => ({
+    () => isLight ? {
+      background: "#fdf6e3",
+      foreground: "#657b83",
+      cursor: "#586e75",
+      cursorAccent: "#fdf6e3",
+      selectionBackground: "rgba(147, 161, 161, 0.3)",
+      black: "#073642",
+      red: "#dc322f",
+      green: "#859900",
+      yellow: "#b58900",
+      blue: "#268bd2",
+      magenta: "#d33682",
+      cyan: "#2aa198",
+      white: "#eee8d5",
+      brightBlack: "#002b36",
+      brightRed: "#cb4b16",
+      brightGreen: "#586e75",
+      brightYellow: "#657b83",
+      brightBlue: "#839496",
+      brightMagenta: "#6c71c4",
+      brightCyan: "#93a1a1",
+      brightWhite: "#fdf6e3"
+    } : {
       background: "#0f131a",
       foreground: "#e6eaf2",
       cursor: "#e6eaf2",
       cursorAccent: "#0f131a",
       selectionBackground: "rgba(78, 161, 255, 0.25)"
-    }),
-    []
+    },
+    [isLight]
   );
 
   useEffect(() => {
@@ -157,7 +182,13 @@ export const TerminalTab = memo(function TerminalTab({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [ptyId, theme]);
+  }, [ptyId]);
+
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme = theme;
+    }
+  }, [theme]);
 
   useEffect(() => {
     const unsub = window.api.onSshAutoPassword(({ ptyId: id }) => {
@@ -247,18 +278,18 @@ export const TerminalTab = memo(function TerminalTab({
   }, [ptyId]);
 
   return (
-    <div className="terminalPaneWrapper" style={{ position: "relative", width: "100%", height: "100%", display: visible ? "block" : "none" }}>
+    <div className="terminalPaneWrapper" style={{ position: "relative", width: "100%", height: "100%", display: visible ? "block" : "none", background: theme.background }}>
       <button 
         type="button" 
         className="btn icon"
         style={{ 
           position: "absolute", right: 28, top: 8, zIndex: 10, 
-          background: ignoreBroadcast ? "rgba(255,50,50,0.2)" : "rgba(255,255,255,0.05)",
-          color: ignoreBroadcast ? "#ff8888" : "rgba(255,255,255,0.5)",
+          background: ignoreBroadcast ? "rgba(255,50,50,0.2)" : (isLight ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.05)"),
+          color: ignoreBroadcast ? "#ff8888" : (isLight ? "rgba(0,0,0,0.5)" : "rgba(255,255,255,0.5)"),
           backdropFilter: "blur(4px)",
           padding: "2px 6px",
           border: "1px solid",
-          borderColor: ignoreBroadcast ? "rgba(255,50,50,0.3)" : "rgba(255,255,255,0.1)",
+          borderColor: ignoreBroadcast ? "rgba(255,50,50,0.3)" : (isLight ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.1)"),
           borderRadius: 4
         }}
         onClick={(e) => { e.stopPropagation(); onToggleIgnoreBroadcast?.(); }}
@@ -271,11 +302,11 @@ export const TerminalTab = memo(function TerminalTab({
         className="btn icon"
         style={{ 
           position: "absolute", right: 2, top: 8, zIndex: 10, 
-          background: "rgba(255,255,255,0.05)",
-          color: "rgba(255,255,255,0.5)",
+          background: isLight ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.05)",
+          color: isLight ? "rgba(0,0,0,0.5)" : "rgba(255,255,255,0.5)",
           backdropFilter: "blur(4px)",
           padding: "2px 6px",
-          border: "1px solid rgba(255,255,255,0.1)",
+          border: "1px solid " + (isLight ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.1)"),
           borderRadius: 4
         }}
         onClick={(e) => { 

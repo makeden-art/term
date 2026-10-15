@@ -94,6 +94,14 @@ export function App() {
     return localStorage.getItem("dmterm:ui:sidebarHidden") === "1";
   });
 
+  const [appTheme, setAppTheme] = useState<"dark" | "light">(() => {
+    return (localStorage.getItem("dmterm:ui:theme") as any) || "dark";
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", appTheme);
+  }, [appTheme]);
+
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("");
   const activeTab = useMemo(() => tabs.find((t) => t.id === activeTabId) || null, [tabs, activeTabId]);
@@ -1103,9 +1111,8 @@ export function App() {
   const defaultTmuxNameFor = (s: { id?: string; tmuxSession?: string }) => {
     // If user provided a session name, keep it.
     if (String(s.tmuxSession || "").trim()) return sanitizeTmuxName(String(s.tmuxSession || ""), "dmterm");
-    // Otherwise generate a numbered name starting at _1.
-    const base = s.id ? `dmterm_${String(s.id).slice(-8)}` : "dmterm";
-    return nextNumberedTmuxName(base);
+    // Default to stable session name based on session ID so reconnects attach to the same tmux session.
+    return s.id ? `dmterm_${String(s.id).slice(0, 8)}` : "dmterm";
   };
 
   const effectiveTmuxName = useMemo(() => {
@@ -1154,7 +1161,7 @@ export function App() {
     (sessionId: string, enabled: boolean) => {
       const src = sessions.find((s) => s.id === sessionId);
       if (!src) return;
-      const tmuxSession = enabled ? (src.tmuxSession?.trim() ? src.tmuxSession : defaultTmuxNameFor(src)) : src.tmuxSession;
+      const tmuxSession = src.tmuxSession?.trim() ? src.tmuxSession : defaultTmuxNameFor(src);
       const next = sessions.map((s) => (s.id === sessionId ? { ...s, useTmux: enabled, tmuxSession } : s));
       void persist(next);
     },
@@ -1168,10 +1175,12 @@ export function App() {
         const ok = await ensureVaultUnlocked();
         if (!ok) return;
       }
+      const tmuxSession = session.useTmux
+        ? (String(session.tmuxSession || "").trim() || defaultTmuxNameFor(session))
+        : "";
       if (session.useTmux && !String(session.tmuxSession || "").trim()) {
-        const base = `dmterm_${String(session.id).slice(-8)}`;
-        setTmuxModal({ sessionId: session.id, base, suggested: nextNumberedTmuxName(base) });
-        return;
+        const next = sessions.map((s) => (s.id === session.id ? { ...s, tmuxSession } : s));
+        void persist(next);
       }
       const res = await window.api.ptyStart({
         cols: 120,
@@ -2345,6 +2354,15 @@ export function App() {
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:toggleFullscreen"))}>
                 Toggle fullscreen
               </button>
+              <div className="topMenuSep" />
+              <button className="topMenuItem" onClick={() => {
+                setTopMenuOpen(null);
+                const next = appTheme === "dark" ? "light" : "dark";
+                setAppTheme(next);
+                localStorage.setItem("dmterm:ui:theme", next);
+              }}>
+                {appTheme === "dark" ? "Светлая тема" : "Темная тема"}
+              </button>
             </>
           ) : topMenuOpen === "window" ? (
             <>
@@ -3420,6 +3438,7 @@ export function App() {
                         )}
                         <TerminalTab
                           ptyId={p.ptyId}
+                          appTheme={appTheme}
                           ignoreBroadcast={p.ignoreBroadcast}
                           onToggleIgnoreBroadcast={() => {
                              setTabs(tabs => tabs.map(t => t.id !== activeTabId ? t : {
@@ -3463,6 +3482,35 @@ export function App() {
         ) : null}
       </main>
       <div className="rightDockHandles">
+        <button
+          type="button"
+          className="rightDockHandle miniToggleBtn"
+          style={{ height: 40, width: 40, padding: 0, writingMode: "horizontal-tb", display: "flex", alignItems: "center", justifyContent: "center" }}
+          onClick={() => {
+            const next = appTheme === "dark" ? "light" : "dark";
+            setAppTheme(next);
+            localStorage.setItem("dmterm:ui:theme", next);
+          }}
+          title={appTheme === "dark" ? "Включить светлую тему" : "Включить темную тему"}
+        >
+          {appTheme === "dark" ? (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="5" />
+              <line x1="12" y1="1" x2="12" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="23" />
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+              <line x1="1" y1="12" x2="3" y2="12" />
+              <line x1="21" y1="12" x2="23" y2="12" />
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+            </svg>
+          ) : (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          )}
+        </button>
         <button 
           type="button" 
           className={`rightDockHandle ${showCommandsPanel ? "open" : ""}`}
