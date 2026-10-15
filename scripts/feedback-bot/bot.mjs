@@ -126,7 +126,7 @@ function getUserKeyboard() {
     ['📢 Общая лента багов', '🚀 Что нового (Релизы)'],
     ['📁 Мои тикеты', '📥 Скачать DMTerm'],
     ['🐞 Как сообщить о баге']
-  ]).resize();
+  ]).resize().persistent();
 }
 
 function getAdminKeyboard() {
@@ -135,7 +135,7 @@ function getAdminKeyboard() {
     ['📢 Общая лента багов', '🚀 Что нового (Релизы)'],
     ['🤖 Статус ИИ', '🔨 Собрать релиз'],
     ['📊 Сервер и память']
-  ]).resize();
+  ]).resize().persistent();
 }
 
 function getMainKeyboard(userId) {
@@ -392,7 +392,7 @@ function handleIncomingMessage(ctx, textToAdd, photoId = null, docInfo = null) {
       `📥 *Сообщение добавлено в черновик тикета.*\n\n` +
       `Вы можете отправить еще скриншоты, логи или комментарии. Бот автоматически объединит всё в один тикет через ${config.debounceSeconds} секунд молчания.\n` +
       `Или отправьте /done, чтобы отправить сразу.`,
-      { parse_mode: 'Markdown' }
+      { parse_mode: 'Markdown', ...getMainKeyboard(userId) }
     ).catch(() => {});
   }
 }
@@ -1211,6 +1211,20 @@ bot.catch((err, ctx) => {
 });
 
 console.log('[bot] Starting Telegram Feedback Bot...');
+bot.telegram.setMyCommands([
+  { command: 'start', description: 'Перезапустить и открыть главное меню' },
+  { command: 'feed', description: '📢 Общая лента всех багов и решений' },
+  { command: 'releases', description: '🚀 Список релизов и исправлений' },
+  { command: 'mytickets', description: '📁 Мои отправленные тикеты' },
+  { command: 'download', description: '📥 Скачать актуальный DMTerm' },
+  { command: 'tickets', description: '📋 Список тикетов (Админ)' },
+  { command: 'fix', description: '🤖 Сгенерировать фикс ИИ (/fix <id>)' },
+  { command: 'model', description: '⚙️ Сменить модель ИИ' },
+  { command: 'aiping', description: '⚡️ Проверить пинг ИИ' },
+  { command: 'build', description: '🔨 Собрать релиз (Админ)' },
+  { command: 'status', description: '📊 Статус сервера (Админ)' }
+]).catch(e => console.warn('[bot] Failed to set commands:', e.message));
+
 bot.launch(() => {
   console.log('[bot] Telegram Feedback Bot successfully started and polling!');
 });
