@@ -3,6 +3,7 @@ import path from 'node:path';
 import { exec } from 'node:child_process';
 import { Telegraf, Markup } from 'telegraf';
 import { HttpsProxyAgent } from 'https-proxy-agent';
+import * as aiFixer from './ai-fixer.mjs';
 
 const CONFIG_PATH = process.env.CONFIG_PATH || '/root/feedback-bot/config.json';
 const DATA_DIR = process.env.DATA_DIR || '/root/feedback-bot/data';
@@ -28,7 +29,10 @@ function loadConfig() {
     token: fileConfig.token || process.env.BOT_TOKEN || '',
     adminId: Number(fileConfig.adminId || process.env.ADMIN_ID || 0),
     proxyUrl: fileConfig.proxyUrl || process.env.PROXY_URL || 'http://192.168.88.22:2080',
-    debounceSeconds: Number(fileConfig.debounceSeconds || process.env.DEBOUNCE_SECONDS || 30)
+    debounceSeconds: Number(fileConfig.debounceSeconds || process.env.DEBOUNCE_SECONDS || 30),
+    aiBaseUrl: fileConfig.aiBaseUrl || process.env.AI_BASE_URL || 'http://192.168.88.14:8045/v1',
+    aiApiKey: fileConfig.aiApiKey || process.env.AI_API_KEY || 'sk-ec6c5bbf52f840f9b353da7295a4b7d9',
+    aiModel: fileConfig.aiModel || process.env.AI_MODEL || 'gemini-3.8-flash-tiered'
   };
 }
 
@@ -226,6 +230,9 @@ async function finalizeTicket(userId) {
       // Send action card with inline buttons
       const keyboard = Markup.inlineKeyboard([
         [
+          Markup.button.callback('🤖 Сгенерировать фикс Gemini', `ai_fix:${ticketId}`)
+        ],
+        [
           Markup.button.callback('✅ Одобрить в бэклог', `approve:${ticketId}`)
         ],
         [
@@ -301,9 +308,12 @@ bot.command(['start', 'claim'], (ctx) => {
     console.log(`[bot] Admin successfully claimed by user: ${ctx.from.id} (@${ctx.from.username || 'unknown'})`);
     return ctx.reply(
       `👑 *Вы успешно привязаны как Администратор бота!* (ID: \`${ctx.from.id}\`)\n\n` +
-      `Теперь вам будут приходить все тикеты от тестировщиков с кнопками одобрения.\n\n` +
+      `Теперь вам будут приходить все тикеты от тестировщиков с кнопками одобрения и ИИ-исправления.\n\n` +
       `*Доступные команды:*\n` +
       `• /tickets — Список последних тикетов\n` +
+      `• /fix <id> — Сгенерировать фикс тикета через Gemini\n` +
+      `• /model — Просмотр или смена модели ИИ\n` +
+      `• /aiping — Проверка связи с ИИ-сервером\n` +
       `• /backlog — Состояние бэклога\n` +
       `• /build — Собрать свежий релиз DMTerm на этой ВМ\n` +
       `• /status — Состояние сервера и диска`,
@@ -316,6 +326,9 @@ bot.command(['start', 'claim'], (ctx) => {
       `👋 *Панель администратора DMTerm*\n\n` +
       `Команды:\n` +
       `• /tickets — Список последних тикетов\n` +
+      `• /fix <id> — Сгенерировать фикс тикета через Gemini\n` +
+      `• /model — Просмотр или смена модели ИИ\n` +
+      `• /aiping — Проверка связи с ИИ-сервером\n` +
       `• /backlog — Состояние бэклога\n` +
       `• /build — Собрать свежий релиз DMTerm на этой ВМ\n` +
       `• /status — Состояние сервера и диска`,
@@ -404,6 +417,231 @@ bot.command('build', (ctx) => {
       );
     });
   });
+});
+
+// AI Fix Action Handlers
+bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.');
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket) return ctx.answerCbQuery('Тикет не найден.');
+
+  await ctx.answerCbQuery('🤖 Gemini анализирует код...');
+  const progressMsg = await ctx.reply(
+    `🤖 *Запущен анализ тикета #${ticketId} через Gemini* (\`${config.aiModel}\`)...\n_Сканирую репозиторий и готовлю патч..._`,
+    { parse_mode: 'Markdown' }
+  );
+
+  try {
+    const fix = await aiFixer.analyzeAndProposeFix(ticket, PROJECT_DIR, config);
+    ticket.pendingAiFix = fix;
+    saveTickets(tickets);
+
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback(`🚀 Применить, собрать и выпустить #${ticketId}`, `apply_ai_fix:${ticketId}`)],
+      [Markup.button.callback(`❌ Отклонить фикс`, `dismiss_ai_fix:${ticketId}`)]
+    ]);
+
+    const diffPreview = fix.diffText.length > 2000 ? fix.diffText.slice(0, 2000) + '\n...[дифф обрезан]' : fix.diffText;
+
+    const fixMessage =
+      `🤖 *Gemini (${fix.model}) подготовил решение для тикета #${ticketId}:*\n\n` +
+      `📝 *Анализ и суть изменений:*\n${fix.summary}\n\n` +
+      `📁 *Затронутые файлы:*\n${fix.files.map(f => `• \`${f}\``).join('\n')}\n\n` +
+      `🔍 *Предложенный патч:*\n\`\`\`diff\n${diffPreview}\n\`\`\``;
+
+    await bot.telegram.deleteMessage(ctx.chat.id, progressMsg.message_id).catch(() => {});
+    await ctx.reply(fixMessage, { parse_mode: 'Markdown', ...keyboard });
+  } catch (err) {
+    console.error(`[bot] AI fix error for ticket #${ticketId}:`, err);
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      progressMsg.message_id,
+      undefined,
+      `❌ *Ошибка анализа ИИ:* ${err.message}`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+  }
+});
+
+bot.action(/^apply_ai_fix:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.');
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket || !ticket.pendingAiFix) {
+    return ctx.answerCbQuery('Фикс не найден или уже применен.');
+  }
+
+  await ctx.answerCbQuery('Применяю фикс и запускаю сборку...');
+  const fix = ticket.pendingAiFix;
+
+  const statusMsg = await ctx.reply(
+    `⚙️ *Применяю изменения к коду и запускаю валидацию сборки...*`,
+    { parse_mode: 'Markdown' }
+  );
+
+  try {
+    // 1. Apply and test build
+    await aiFixer.applyAndBuild(fix.changes, PROJECT_DIR);
+
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `✅ *Тестовая сборка прошла успешно!*\n📦 Коммичу в git и публикую релиз на GitHub...`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+
+    // 2. Commit, push, and release
+    const releaseRes = await aiFixer.commitAndRelease(ticket, fix.summary, PROJECT_DIR);
+
+    ticket.status = 'RELEASED';
+    ticket.releasedAt = new Date().toLocaleString('ru-RU');
+    ticket.resolvedByAI = true;
+    ticket.aiModel = fix.model;
+    delete ticket.pendingAiFix;
+    saveTickets(tickets);
+    syncBacklog(tickets);
+
+    // Notify admin
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `🎉 *Фикс успешно применен и опубликован!*\n\n` +
+      `🏷 *Версия:* \`v${releaseRes.newVer}\`\n` +
+      `💬 *Коммит:* \`${releaseRes.commitMsg}\`\n` +
+      `📥 *Релиз:* ${RELEASES_URL}\n\n` +
+      `Тестировщику отправлено уведомление со ссылкой на обновление.`,
+      { parse_mode: 'Markdown', disable_web_page_preview: true }
+    ).catch(() => {});
+
+    // Notify tester
+    if (ticket.chatId) {
+      bot.telegram.sendMessage(
+        ticket.chatId,
+        `🚀 *Отличные новости!*\n\n` +
+        `Ваш тикет *#${ticketId}* был успешно исправлен с помощью Gemini и вошел в свежий релиз *v${releaseRes.newVer}*!\n\n` +
+        `📥 *Скачать обновление:*\n👉 ${RELEASES_URL}\n\n` +
+        `Спасибо за помощь в тестировании!`,
+        { parse_mode: 'Markdown', disable_web_page_preview: true }
+      ).catch(() => {});
+    }
+  } catch (err) {
+    console.error(`[bot] Apply fix error for ticket #${ticketId}:`, err);
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `❌ *Ошибка применения или сборки фикса:*\n\`\`\`\n${err.message.slice(0, 1000)}\n\`\`\`\nКод автоматически возвращен к исходному состоянию (git reset).`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+  }
+});
+
+bot.action(/^dismiss_ai_fix:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.');
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (ticket) {
+    delete ticket.pendingAiFix;
+    saveTickets(tickets);
+  }
+  await ctx.answerCbQuery('Фикс отклонен.');
+  try {
+    await ctx.editMessageText(
+      ctx.callbackQuery.message.text + `\n\n❌ *Фикс отклонен администратором.*`,
+      { parse_mode: 'Markdown' }
+    );
+  } catch {}
+});
+
+// Admin commands for AI
+bot.command('fix', async (ctx) => {
+  if (ctx.from.id !== config.adminId) return;
+  const parts = ctx.message.text.trim().split(/\s+/);
+  const ticketId = Number(parts[1]);
+  if (!ticketId) {
+    return ctx.reply('Использование: `/fix <ID тикета>` (например: `/fix 1`)', { parse_mode: 'Markdown' });
+  }
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket) return ctx.reply(`Тикет #${ticketId} не найден.`);
+
+  const progressMsg = await ctx.reply(
+    `🤖 *Запущен анализ тикета #${ticketId} через Gemini* (\`${config.aiModel}\`)...\n_Сканирую репозиторий и готовлю патч..._`,
+    { parse_mode: 'Markdown' }
+  );
+
+  try {
+    const fix = await aiFixer.analyzeAndProposeFix(ticket, PROJECT_DIR, config);
+    ticket.pendingAiFix = fix;
+    saveTickets(tickets);
+
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback(`🚀 Применить, собрать и выпустить #${ticketId}`, `apply_ai_fix:${ticketId}`)],
+      [Markup.button.callback(`❌ Отклонить фикс`, `dismiss_ai_fix:${ticketId}`)]
+    ]);
+
+    const diffPreview = fix.diffText.length > 2000 ? fix.diffText.slice(0, 2000) + '\n...[дифф обрезан]' : fix.diffText;
+
+    const fixMessage =
+      `🤖 *Gemini (${fix.model}) подготовил решение для тикета #${ticketId}:*\n\n` +
+      `📝 *Анализ и суть изменений:*\n${fix.summary}\n\n` +
+      `📁 *Затронутые файлы:*\n${fix.files.map(f => `• \`${f}\``).join('\n')}\n\n` +
+      `🔍 *Предложенный патч:*\n\`\`\`diff\n${diffPreview}\n\`\`\``;
+
+    await bot.telegram.deleteMessage(ctx.chat.id, progressMsg.message_id).catch(() => {});
+    await ctx.reply(fixMessage, { parse_mode: 'Markdown', ...keyboard });
+  } catch (err) {
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      progressMsg.message_id,
+      undefined,
+      `❌ *Ошибка анализа ИИ:* ${err.message}`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+  }
+});
+
+bot.command('model', (ctx) => {
+  if (ctx.from.id !== config.adminId) return;
+  const parts = ctx.message.text.trim().split(/\s+/);
+  if (parts.length > 1) {
+    config.aiModel = parts[1];
+    saveConfig(config);
+    return ctx.reply(`🤖 Модель ИИ переключена на: \`${config.aiModel}\``, { parse_mode: 'Markdown' });
+  }
+  ctx.reply(
+    `🤖 *Текущая модель ИИ:* \`${config.aiModel}\`\n\n` +
+    `Для переключения отправьте: \`/model <название>\`\n\n` +
+    `Доступные варианты:\n` +
+    `• \`gemini-3.8-flash-tiered\` (Быстрый Gemini, по умолчанию)\n` +
+    `• \`claude-sonnet-4-6-thinking\` (Продвинутый Claude Sonnet)\n` +
+    `• \`gemini-3.1-flash-lite\` (Ультрабыстрый)`,
+    { parse_mode: 'Markdown' }
+  );
+});
+
+bot.command('aiping', async (ctx) => {
+  if (ctx.from.id !== config.adminId) return;
+  const t0 = Date.now();
+  try {
+    const res = await aiFixer.callAI([{ role: 'user', content: 'Ответь словом ОК' }], config);
+    const ms = Date.now() - t0;
+    ctx.reply(`✅ *AI Proxy в сети!*\nМодель: \`${res.model}\`\nОтвет: ${res.content.trim()}\nВремя: ${ms}ms`, { parse_mode: 'Markdown' });
+  } catch (err) {
+    ctx.reply(`❌ *AI Proxy недоступен:* ${err.message}`, { parse_mode: 'Markdown' });
+  }
 });
 
 // Inline action callbacks
