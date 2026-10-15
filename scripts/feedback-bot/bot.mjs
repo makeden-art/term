@@ -57,6 +57,91 @@ const bot = new Telegraf(config.token, {
   telegram: { agent }
 });
 
+const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
+
+function loadUsers() {
+  if (fs.existsSync(USERS_FILE)) {
+    try {
+      return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+    } catch (e) {
+      console.error('[bot] Error loading users:', e.message);
+    }
+  }
+  return [];
+}
+
+function saveUsers(users) {
+  try {
+    fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf8');
+  } catch (e) {
+    console.error('[bot] Error saving users:', e.message);
+  }
+}
+
+function registerUser(from) {
+  if (!from || !from.id) return;
+  const users = loadUsers();
+  let u = users.find(x => x.id === from.id);
+  const now = new Date().toLocaleString('ru-RU');
+  const parts = [];
+  if (from.first_name) parts.push(from.first_name);
+  if (from.last_name) parts.push(from.last_name);
+  const fullName = parts.join(' ') || 'Без имени';
+  const username = from.username || '';
+
+  if (!u) {
+    u = { id: from.id, fullName, username, firstSeen: now, lastSeen: now };
+    users.push(u);
+  } else {
+    u.fullName = fullName;
+    u.username = username;
+    u.lastSeen = now;
+  }
+  saveUsers(users);
+}
+
+// Auto-register every user who interacts with bot
+bot.use(async (ctx, next) => {
+  if (ctx.from) {
+    registerUser(ctx.from);
+  }
+  return next();
+});
+
+// Broadcast notification to all known users
+async function broadcastToAll(messageText, extra = {}, excludeUserIds = []) {
+  const users = loadUsers();
+  const targets = users.filter(u => !excludeUserIds.includes(u.id));
+  for (const u of targets) {
+    try {
+      await bot.telegram.sendMessage(u.id, messageText, extra);
+    } catch (err) {
+      // User blocked the bot or chat deleted
+    }
+  }
+}
+
+function getUserKeyboard() {
+  return Markup.keyboard([
+    ['📢 Общая лента багов', '🚀 Что нового (Релизы)'],
+    ['📁 Мои тикеты', '📥 Скачать DMTerm'],
+    ['🐞 Как сообщить о баге']
+  ]).resize();
+}
+
+function getAdminKeyboard() {
+  return Markup.keyboard([
+    ['📋 Новые тикеты', '📌 Бэклог задач'],
+    ['📢 Общая лента багов', '🚀 Что нового (Релизы)'],
+    ['🤖 Статус ИИ', '🔨 Собрать релиз'],
+    ['📊 Сервер и память']
+  ]).resize();
+}
+
+function getMainKeyboard(userId) {
+  return userId === config.adminId ? getAdminKeyboard() : getUserKeyboard();
+}
+
 function loadTickets() {
   if (fs.existsSync(TICKETS_FILE)) {
     try {
@@ -257,6 +342,19 @@ async function finalizeTicket(userId) {
   } else {
     console.warn('[bot] Admin ID not configured, ticket queued without approval prompt.');
   }
+
+  // Broadcast to all other users so everyone sees the shared bug feed!
+  const authorTag = sender.username ? `@${sender.username}` : sender.fullName;
+  broadcastToAll(
+    `📢 *Новый баг-репорт #${ticketId}*\n` +
+    `👤 *От:* ${authorTag}\n` +
+    `🕒 *Время:* ${newTicket.createdAt}\n` +
+    (mediaSummary ? `📎 *Вложения:* ${mediaSummary}\n` : '') +
+    `\n*Описание:*\n${newTicket.text.slice(0, 300)}${newTicket.text.length > 300 ? '...' : ''}\n\n` +
+    `🟡 *Статус:* На проверке у разработчиков`,
+    { parse_mode: 'Markdown' },
+    [sender.id, config.adminId]
+  ).catch(() => {});
 }
 
 function handleIncomingMessage(ctx, textToAdd, photoId = null, docInfo = null) {
@@ -317,13 +415,14 @@ bot.command(['start', 'claim'], (ctx) => {
       `• /backlog — Состояние бэклога\n` +
       `• /build — Собрать свежий релиз DMTerm на этой ВМ\n` +
       `• /status — Состояние сервера и диска`,
-      { parse_mode: 'Markdown' }
+      { parse_mode: 'Markdown', ...getAdminKeyboard() }
     );
   }
 
   if (ctx.from.id === config.adminId) {
     return ctx.reply(
       `👋 *Панель администратора DMTerm*\n\n` +
+      `Используйте кнопки меню внизу для быстрого управления.\n\n` +
       `Команды:\n` +
       `• /tickets — Список последних тикетов\n` +
       `• /fix <id> — Сгенерировать фикс тикета через Gemini\n` +
@@ -332,7 +431,7 @@ bot.command(['start', 'claim'], (ctx) => {
       `• /backlog — Состояние бэклога\n` +
       `• /build — Собрать свежий релиз DMTerm на этой ВМ\n` +
       `• /status — Состояние сервера и диска`,
-      { parse_mode: 'Markdown' }
+      { parse_mode: 'Markdown', ...getAdminKeyboard() }
     );
   }
 
@@ -340,11 +439,13 @@ bot.command(['start', 'claim'], (ctx) => {
     `👋 *Привет! Это бот сбора обратной связи DMTerm.*\n\n` +
     `📌 *Актуальный релиз для тестирования:*\n` +
     `👉 [Скачать DMTerm на GitHub](${RELEASES_URL})\n\n` +
-    `_Если вы используете более раннюю версию, пожалуйста, сначала обновитесь!_\n\n` +
-    `Опишите проблему, прикрепите скриншоты, видео или файлы логов.\n` +
-    `Вы можете отправить несколько сообщений подряд — бот сгруппирует их в единый тикет (ожидание ${config.debounceSeconds} сек или команда /done).\n\n` +
-    `После проверки тикет попадет напрямую к разработчикам!`,
-    { parse_mode: 'Markdown', disable_web_page_preview: true }
+    `Используйте кнопки внизу экрана:\n` +
+    `• 📢 *Общая лента багов* — смотреть найденные проблемы других участников\n` +
+    `• 🚀 *Что нового* — список исправлений в последних версиях\n` +
+    `• 📁 *Мои тикеты* — статус ваших обращений\n` +
+    `• 📥 *Скачать DMTerm* — ссылка на свежую версию\n\n` +
+    `_Опишите проблему, прикрепите скриншоты или логи — бот объединит сообщения и передаст в команду разработки!_`,
+    { parse_mode: 'Markdown', disable_web_page_preview: true, ...getUserKeyboard() }
   );
 });
 
@@ -533,6 +634,19 @@ bot.action(/^apply_ai_fix:(\d+)$/, async (ctx) => {
         { parse_mode: 'Markdown', disable_web_page_preview: true }
       ).catch(() => {});
     }
+
+    // Broadcast release to all users
+    const authorTag = ticket.user?.username ? `@${ticket.user.username}` : (ticket.user?.fullName || 'Тестировщик');
+    broadcastToAll(
+      `🚀 *ВЫШЕЛ НОВЫЙ РЕЛИЗ DMTerm!*\n` +
+      `🏷 *Версия:* \`v${releaseRes.newVer}\`\n\n` +
+      `✨ *Исправлено:* Тикет #${ticketId} (от ${authorTag})\n` +
+      `📝 *Суть:* ${fix.summary}\n\n` +
+      `📥 *Скачать обновление (.AppImage):*\n👉 ${RELEASES_URL}\n\n` +
+      `Спасибо всем за помощь в тестировании!`,
+      { parse_mode: 'Markdown', disable_web_page_preview: true },
+      [ticket.userId, config.adminId]
+    ).catch(() => {});
   } catch (err) {
     console.error(`[bot] Apply fix error for ticket #${ticketId}:`, err);
     await bot.telegram.editMessageText(
@@ -683,6 +797,17 @@ bot.action(/^approve:(\d+)$/, async (ctx) => {
       { parse_mode: 'Markdown' }
     ).catch(() => {});
   }
+
+  // Broadcast to all users
+  const authorTag = ticket.user?.username ? `@${ticket.user.username}` : (ticket.user?.fullName || 'Тестировщик');
+  broadcastToAll(
+    `📌 *Тикет #${ticketId} принят в разработку!*\n` +
+    `👤 *Автор:* ${authorTag}\n` +
+    `📝 *Задача:* ${ticket.text.slice(0, 200)}\n\n` +
+    `🟢 *Статус:* Добавлен в бэклог задач DMTerm`,
+    { parse_mode: 'Markdown' },
+    [ticket.userId, config.adminId]
+  ).catch(() => {});
 });
 
 bot.action(/^build_ticket:(\d+)$/, async (ctx) => {
@@ -719,6 +844,18 @@ bot.action(/^build_ticket:(\d+)$/, async (ctx) => {
           { parse_mode: 'Markdown', disable_web_page_preview: true }
         ).catch(() => {});
       }
+
+      // Broadcast to all users
+      const authorTag = ticket.user?.username ? `@${ticket.user.username}` : (ticket.user?.fullName || 'Тестировщик');
+      broadcastToAll(
+        `🚀 *ВЫШЕЛ НОВЫЙ РЕЛИЗ DMTerm!*\n\n` +
+        `✨ *Исправлено:* Тикет #${ticketId} (от ${authorTag})\n` +
+        `📝 *Проблема:* ${ticket.text.slice(0, 200)}\n\n` +
+        `📥 *Скачать обновление (.AppImage):*\n👉 ${RELEASES_URL}\n\n` +
+        `Спасибо за помощь в тестировании!`,
+        { parse_mode: 'Markdown', disable_web_page_preview: true },
+        [ticket.userId, config.adminId]
+      ).catch(() => {});
     }
 
     exec(`ls -lh ${PROJECT_DIR}/release/*.AppImage`, (lsErr, lsOut) => {
@@ -831,10 +968,206 @@ bot.action(/^reject:(\d+)$/, async (ctx) => {
   }
 });
 
+// Keyboard button handlers & functions
+async function showFeed(ctx) {
+  const tickets = loadTickets();
+  if (tickets.items.length === 0) {
+    return ctx.reply('📋 В общей ленте пока нет баг-репортов.', getMainKeyboard(ctx.from.id));
+  }
+  const last10 = tickets.items.slice(-10).reverse();
+  let msg = `📢 *Общая лента багов и задач DMTerm:*\n\n`;
+  for (const t of last10) {
+    const icon = t.status === 'RELEASED' ? '🚀 В релизе' : t.status === 'APPROVED' ? '🟢 В бэклоге' : t.status === 'ALREADY_FIXED' ? '✨ Исправлено' : t.status === 'DUPLICATE' ? '🔁 Дубликат' : t.status === 'REJECTED' ? '🔴 Отклонен' : '🟡 На проверке';
+    const author = t.user?.username ? `@${t.user.username}` : (t.user?.fullName || 'Тестировщик');
+    msg += `*#${t.id}* [${icon}] от ${author} (${t.createdAt})\n`;
+    msg += `_${t.text.slice(0, 100).replace(/\n/g, ' ')}${t.text.length > 100 ? '...' : ''}_\n\n`;
+  }
+  msg += `💡 _Если вы столкнулись с уже описанной проблемой, создавать дубликат не требуется._`;
+  ctx.reply(msg, { parse_mode: 'Markdown', ...getMainKeyboard(ctx.from.id) });
+}
+
+async function showReleases(ctx) {
+  const tickets = loadTickets();
+  const released = tickets.items.filter(t => t.status === 'RELEASED');
+  let msg = `🚀 *История релизов и закрытых тикетов DMTerm*\n\n`;
+  msg += `📥 *Актуальный релиз:* [Скачать на GitHub](${RELEASES_URL})\n\n`;
+  if (released.length === 0) {
+    msg += `_Пока нет тикетов со статусом релиз._`;
+  } else {
+    for (const t of released.slice(-10).reverse()) {
+      const author = t.user?.username ? `@${t.user.username}` : (t.user?.fullName || 'Тестировщик');
+      msg += `• *#${t.id}* от ${author} (${t.releasedAt || t.createdAt})\n`;
+      msg += `  ${t.text.slice(0, 80).replace(/\n/g, ' ')}${t.text.length > 80 ? '...' : ''}\n\n`;
+    }
+  }
+  ctx.reply(msg, { parse_mode: 'Markdown', disable_web_page_preview: true, ...getMainKeyboard(ctx.from.id) });
+}
+
+async function showMyTickets(ctx) {
+  const tickets = loadTickets();
+  const my = tickets.items.filter(t => t.userId === ctx.from.id);
+  if (my.length === 0) {
+    return ctx.reply(
+      `📁 *У вас пока нет отправленных тикетов.*\n\n` +
+      `Чтобы сообщить о баге, просто напишите в чат сообщение с описанием проблемы и прикрепите скриншот или лог!`,
+      { parse_mode: 'Markdown', ...getMainKeyboard(ctx.from.id) }
+    );
+  }
+  let msg = `📁 *Ваши тикеты (${my.length}):*\n\n`;
+  for (const t of my.slice().reverse()) {
+    const icon = t.status === 'RELEASED' ? '🚀 Исправлено в релизе' : t.status === 'APPROVED' ? '🟢 Одобрено в разработку' : t.status === 'ALREADY_FIXED' ? '✨ Уже было исправлено' : t.status === 'DUPLICATE' ? '🔁 Дубликат' : t.status === 'REJECTED' ? '🔴 Отклонено' : '🟡 На проверке';
+    msg += `*#${t.id}* — ${icon}\n`;
+    msg += `🕒 _${t.createdAt}_\n`;
+    msg += `${t.text.slice(0, 100).replace(/\n/g, ' ')}${t.text.length > 100 ? '...' : ''}\n\n`;
+  }
+  ctx.reply(msg, { parse_mode: 'Markdown', ...getMainKeyboard(ctx.from.id) });
+}
+
+function showDownload(ctx) {
+  ctx.reply(
+    `📥 *Загрузка актуальной версии DMTerm*\n\n` +
+    `Свежий бинарник (.AppImage) для Linux всегда доступен по ссылке:\n` +
+    `👉 [GitHub Releases](${RELEASES_URL})\n\n` +
+    `*Как запустить в Linux:*\n` +
+    `\`chmod +x DMTerm-*.AppImage\`\n` +
+    `\`./DMTerm-*.AppImage\``,
+    { parse_mode: 'Markdown', disable_web_page_preview: true, ...getMainKeyboard(ctx.from.id) }
+  );
+}
+
+function showHowToReport(ctx) {
+  ctx.reply(
+    `🐞 *Как сообщить о баге:*\n\n` +
+    `1. Просто отправьте боту текст с описанием проблемы.\n` +
+    `2. Прикрепите скриншот, видео или файл с логами.\n` +
+    `3. Вы можете отправлять несколько сообщений подряд — бот автоматически сгруппирует их в единый тикет (пауза ${config.debounceSeconds} сек или команда /done).\n` +
+    `4. Все сообщения попадут к разработчикам и появятся в общей ленте!`,
+    { parse_mode: 'Markdown', ...getMainKeyboard(ctx.from.id) }
+  );
+}
+
+function showPendingTickets(ctx) {
+  if (ctx.from.id !== config.adminId) return;
+  const tickets = loadTickets();
+  const pending = tickets.items.filter(t => t.status === 'PENDING');
+  if (pending.length === 0) {
+    return ctx.reply('✅ Нет новых тикетов, ожидающих проверки.', getAdminKeyboard());
+  }
+  ctx.reply(`📋 *Новых тикетов на проверке: ${pending.length}*`, { parse_mode: 'Markdown' });
+  for (const t of pending) {
+    const author = t.user?.username ? `@${t.user.username}` : (t.user?.fullName || 'Аноним');
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback('🤖 Фикс Gemini', `ai_fix:${t.id}`), Markup.button.callback('✅ В бэклог', `approve:${t.id}`)],
+      [Markup.button.callback('✨ Уже исправлено', `fixed:${t.id}`), Markup.button.callback('🔁 Дубликат', `dup:${t.id}`)],
+      [Markup.button.callback('❌ Отклонить', `reject:${t.id}`)]
+    ]);
+    ctx.reply(
+      `*Тикет #${t.id}* от ${author} (${t.createdAt}):\n\`\`\`\n${t.text}\n\`\`\``,
+      { parse_mode: 'Markdown', ...keyboard }
+    );
+  }
+}
+
+function showBacklog(ctx) {
+  const tickets = loadTickets();
+  const approved = tickets.items.filter(t => t.status === 'APPROVED');
+  const released = tickets.items.filter(t => t.status === 'RELEASED');
+  ctx.reply(
+    `📌 *Текущий бэклог задач DMTerm*\n\n` +
+    `В разработке: *${approved.length}*\n` +
+    `Выпущено в релиз: *${released.length}*\n\n` +
+    (approved.length > 0 ? approved.map(t => `• *#${t.id}*: ${t.text.slice(0, 70)}`).join('\n') : '_Очередь задач пуста._'),
+    { parse_mode: 'Markdown', ...getMainKeyboard(ctx.from.id) }
+  );
+}
+
+async function showAIStatus(ctx) {
+  if (ctx.from.id !== config.adminId) return;
+  const t0 = Date.now();
+  try {
+    const res = await aiFixer.callAI([{ role: 'user', content: 'ping' }], config);
+    const ms = Date.now() - t0;
+    ctx.reply(
+      `🤖 *Статус сервиса ИИ*\n\n` +
+      `• Сервер: \`${config.aiBaseUrl}\`\n` +
+      `• Модель: \`${config.aiModel}\`\n` +
+      `• Статус: 🟢 В сети (пинг: ${ms}ms)\n\n` +
+      `Для смены модели: \`/model <name>\``,
+      { parse_mode: 'Markdown', ...getAdminKeyboard() }
+    );
+  } catch (err) {
+    ctx.reply(
+      `🤖 *Статус сервиса ИИ*\n\n` +
+      `• Сервер: \`${config.aiBaseUrl}\`\n` +
+      `• Модель: \`${config.aiModel}\`\n` +
+      `• Статус: 🔴 Ошибка: ${err.message}`,
+      { parse_mode: 'Markdown', ...getAdminKeyboard() }
+    );
+  }
+}
+
+function runBuild(ctx) {
+  if (ctx.from.id !== config.adminId) return;
+  ctx.reply('🔨 *Запускаю сборку DMTerm...* Это займет 1-2 минуты.', { parse_mode: 'Markdown' });
+  const buildCmd = `cd ${PROJECT_DIR} && (git pull origin main 2>/dev/null || true) && npm run release:publish`;
+  exec(buildCmd, (err, stdout, stderr) => {
+    if (err) {
+      const errOut = (stderr || stdout || err.message).slice(-1500);
+      return ctx.reply(`❌ *Сборка завершилась с ошибкой:*\n\`\`\`\n${errOut}\n\`\`\``, { parse_mode: 'Markdown', ...getAdminKeyboard() });
+    }
+    exec(`ls -lh ${PROJECT_DIR}/release/*.AppImage`, (lsErr, lsOut) => {
+      const fileInfo = lsErr ? 'Сборка завершена, но не удалось найти .AppImage' : lsOut.trim();
+      ctx.reply(
+        `🎉 *Сборка DMTerm успешно завершена!*\n\`\`\`\n${fileInfo}\n\`\`\`\nРелиз опубликован на GitHub.`,
+        { parse_mode: 'Markdown', ...getAdminKeyboard() }
+      );
+    });
+  });
+}
+
+function showServerStatus(ctx) {
+  if (ctx.from.id !== config.adminId) return;
+  exec('uptime && free -h && df -h /', (err, stdout) => {
+    if (err) return ctx.reply(`Ошибка: ${err.message}`);
+    ctx.reply(`📊 *Статус сервера:*\n\`\`\`\n${stdout}\n\`\`\``, { parse_mode: 'Markdown', ...getAdminKeyboard() });
+  });
+}
+
+// Register keyboard button listeners
+bot.hears('📢 Общая лента багов', showFeed);
+bot.hears('🚀 Что нового (Релизы)', showReleases);
+bot.hears('📁 Мои тикеты', showMyTickets);
+bot.hears('📥 Скачать DMTerm', showDownload);
+bot.hears('🐞 Как сообщить о баге', showHowToReport);
+bot.hears('📋 Новые тикеты', showPendingTickets);
+bot.hears('📌 Бэклог задач', showBacklog);
+bot.hears('🤖 Статус ИИ', showAIStatus);
+bot.hears('🔨 Собрать релиз', runBuild);
+bot.hears('📊 Сервер и память', showServerStatus);
+
+// Also register aliases commands
+bot.command('feed', showFeed);
+bot.command('releases', showReleases);
+bot.command('mytickets', showMyTickets);
+bot.command('download', showDownload);
+
+const MENU_BUTTONS = [
+  '📢 Общая лента багов',
+  '🚀 Что нового (Релизы)',
+  '📁 Мои тикеты',
+  '📥 Скачать DMTerm',
+  '🐞 Как сообщить о баге',
+  '📋 Новые тикеты',
+  '📌 Бэклог задач',
+  '🤖 Статус ИИ',
+  '🔨 Собрать релиз',
+  '📊 Сервер и память'
+];
+
 // Message handlers
 bot.on('text', (ctx) => {
   const text = ctx.message.text;
-  if (text.startsWith('/')) return;
+  if (text.startsWith('/') || MENU_BUTTONS.includes(text.trim())) return;
   const fwd = extractForwardHeader(ctx.message);
   const fullText = fwd ? `${fwd}\n${text}` : text;
   handleIncomingMessage(ctx, fullText);
