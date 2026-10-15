@@ -9,6 +9,7 @@ const DATA_DIR = process.env.DATA_DIR || '/root/feedback-bot/data';
 const TICKETS_FILE = path.resolve(DATA_DIR, 'tickets.json');
 const BACKLOG_MD = process.env.BACKLOG_MD || '/root/dmterm/feedback/backlog.md';
 const PROJECT_DIR = process.env.PROJECT_DIR || '/root/dmterm';
+const RELEASES_URL = process.env.RELEASES_URL || 'https://github.com/makeden-art/term/releases/latest';
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 const backlogDir = path.dirname(BACKLOG_MD);
@@ -324,12 +325,13 @@ bot.command(['start', 'claim'], (ctx) => {
 
   ctx.reply(
     `👋 *Привет! Это бот сбора обратной связи DMTerm.*\n\n` +
-    `📌 *Актуальная версия для тестирования: v0.1.10*\n` +
+    `📌 *Актуальный релиз для тестирования:*\n` +
+    `👉 [Скачать DMTerm на GitHub](${RELEASES_URL})\n\n` +
     `_Если вы используете более раннюю версию, пожалуйста, сначала обновитесь!_\n\n` +
     `Опишите проблему, прикрепите скриншоты, видео или файлы логов.\n` +
     `Вы можете отправить несколько сообщений подряд — бот сгруппирует их в единый тикет (ожидание ${config.debounceSeconds} сек или команда /done).\n\n` +
     `После проверки тикет попадет напрямую к разработчикам!`,
-    { parse_mode: 'Markdown' }
+    { parse_mode: 'Markdown', disable_web_page_preview: true }
   );
 });
 
@@ -472,8 +474,11 @@ bot.action(/^build_ticket:(\d+)$/, async (ctx) => {
       if (ticket.chatId) {
         bot.telegram.sendMessage(
           ticket.chatId,
-          `🚀 *Отличные новости!*\n\nВаш тикет *#${ticketId}* успешно исправлен и вошел в свежий релиз DMTerm!\nСпасибо за помощь в тестировании!`,
-          { parse_mode: 'Markdown' }
+          `🚀 *Отличные новости!*\n\n` +
+          `Ваш тикет *#${ticketId}* успешно исправлен и вошел в свежий релиз DMTerm!\n\n` +
+          `📥 *Скачать обновление:*\n👉 ${RELEASES_URL}\n\n` +
+          `Спасибо за помощь в тестировании!`,
+          { parse_mode: 'Markdown', disable_web_page_preview: true }
         ).catch(() => {});
       }
     }
@@ -481,7 +486,7 @@ bot.action(/^build_ticket:(\d+)$/, async (ctx) => {
     exec(`ls -lh ${PROJECT_DIR}/release/*.AppImage`, (lsErr, lsOut) => {
       const fileInfo = lsErr ? 'Сборка завершена, но не удалось найти .AppImage' : lsOut.trim();
       ctx.reply(
-        `🎉 *Релиз успешно собран и тикет #${ticketId} закрыт!*\n\`\`\`\n${fileInfo}\n\`\`\`\nТестировщику отправлено уведомление об исправлении.`,
+        `🎉 *Релиз успешно собран и тикет #${ticketId} закрыт!*\n\`\`\`\n${fileInfo}\n\`\`\`\nТестировщику отправлено уведомление со ссылкой на скачивание.`,
         { parse_mode: 'Markdown' }
       );
     });
@@ -513,8 +518,11 @@ bot.action(/^fixed:(\d+)$/, async (ctx) => {
   if (ticket.chatId) {
     bot.telegram.sendMessage(
       ticket.chatId,
-      `✨ *Информация по тикету #${ticketId}*\n\nЭта проблема уже исправлена в актуальной версии DMTerm (v0.1.10)! Пожалуйста, скачайте свежий релиз и проверьте. Спасибо за помощь!`,
-      { parse_mode: 'Markdown' }
+      `✨ *Информация по тикету #${ticketId}*\n\n` +
+      `Эта проблема уже исправлена в актуальной версии DMTerm!\n\n` +
+      `📥 *Скачать актуальный релиз:*\n👉 ${RELEASES_URL}\n\n` +
+      `Пожалуйста, обновите приложение и проверьте. Спасибо за помощь!`,
+      { parse_mode: 'Markdown', disable_web_page_preview: true }
     ).catch(() => {});
   }
 });
