@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "concurrently -k \"node ./node_modules/vite/bin/vite.js\" \"wait-on http://127.0.0.1:5173 && node ./node_modules/electron/cli.js .\"",
     "build": "node ./node_modules/vite/bin/vite.js build",
-    "release": "npm run build && npm run pack:linux",
+    "release": "npm run build && npm run pack:linux && node scripts/cleanup-releases.mjs",
     "start": "electron .",
     "pack:linux": "node ./node_modules/electron-builder/cli.js --linux AppImage --publish never",
     "pack:win": "node ./node_modules/electron-builder/cli.js --win portable --publish never",
