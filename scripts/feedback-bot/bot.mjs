@@ -387,7 +387,7 @@ bot.command('build', (ctx) => {
   if (ctx.from.id !== config.adminId) return;
   ctx.reply('🔨 *Запускаю сборку DMTerm...* Это займет 1-2 минуты.', { parse_mode: 'Markdown' });
 
-  const buildCmd = `cd ${PROJECT_DIR} && (git pull origin main 2>/dev/null || true) && npm run release`;
+  const buildCmd = `cd ${PROJECT_DIR} && (git pull origin main 2>/dev/null || true) && npm run release:publish`;
   exec(buildCmd, (err, stdout, stderr) => {
     if (err) {
       const errOut = (stderr || stdout || err.message).slice(-1500);
@@ -454,7 +454,7 @@ bot.action(/^build_ticket:(\d+)$/, async (ctx) => {
 
   ctx.reply(`🔨 *Запускаю сборку релиза под тикет #${ticketId}...* Это займет 1-2 минуты.`, { parse_mode: 'Markdown' });
 
-  const buildCmd = `cd ${PROJECT_DIR} && (git pull origin main 2>/dev/null || true) && npm run release`;
+  const buildCmd = `cd ${PROJECT_DIR} && (git pull origin main 2>/dev/null || true) && npm run release:publish`;
   exec(buildCmd, async (err, stdout, stderr) => {
     if (err) {
       const errOut = (stderr || stdout || err.message).slice(-1500);
