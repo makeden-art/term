@@ -121,25 +121,28 @@ async function broadcastToAll(messageText, extra = {}, excludeUserIds = []) {
   }
 }
 
-function getUserKeyboard() {
-  return Markup.keyboard([
+function getUserKeyboard(isAdmin = false) {
+  const rows = [
     ['📢 Общая лента багов', '🚀 Что нового (Релизы)'],
     ['📁 Мои тикеты', '📥 Скачать DMTerm'],
     ['🐞 Как сообщить о баге']
-  ]).resize().persistent();
+  ];
+  if (isAdmin) {
+    rows.push(['👑 Панель администратора']);
+  }
+  return Markup.keyboard(rows).resize().persistent();
 }
 
 function getAdminKeyboard() {
   return Markup.keyboard([
     ['📋 Новые тикеты', '📌 Бэклог задач'],
-    ['📢 Общая лента багов', '🚀 Что нового (Релизы)'],
     ['🤖 Статус ИИ', '🔨 Собрать релиз'],
-    ['📊 Сервер и память']
+    ['📊 Сервер и память', '👤 Меню тестировщика']
   ]).resize().persistent();
 }
 
 function getMainKeyboard(userId) {
-  return userId === config.adminId ? getAdminKeyboard() : getUserKeyboard();
+  return userId === config.adminId ? getAdminKeyboard() : getUserKeyboard(false);
 }
 
 function loadTickets() {
@@ -1144,6 +1147,20 @@ bot.hears('📌 Бэклог задач', showBacklog);
 bot.hears('🤖 Статус ИИ', showAIStatus);
 bot.hears('🔨 Собрать релиз', runBuild);
 bot.hears('📊 Сервер и память', showServerStatus);
+bot.hears('👤 Меню тестировщика', (ctx) => {
+  if (ctx.from.id !== config.adminId) return;
+  ctx.reply(
+    `👤 *Режим тестировщика активирован:*\nВы видите кнопки так, как их видят обычные пользователи.\nДля возврата в админку нажмите «👑 Панель администратора».`,
+    { parse_mode: 'Markdown', ...getUserKeyboard(true) }
+  );
+});
+bot.hears('👑 Панель администратора', (ctx) => {
+  if (ctx.from.id !== config.adminId) return;
+  ctx.reply(
+    `👑 *Панель администратора активирована.*`,
+    { parse_mode: 'Markdown', ...getAdminKeyboard() }
+  );
+});
 
 // Also register aliases commands
 bot.command('feed', showFeed);
@@ -1161,7 +1178,9 @@ const MENU_BUTTONS = [
   '📌 Бэклог задач',
   '🤖 Статус ИИ',
   '🔨 Собрать релиз',
-  '📊 Сервер и память'
+  '📊 Сервер и память',
+  '👤 Меню тестировщика',
+  '👑 Панель администратора'
 ];
 
 // Message handlers
@@ -1211,19 +1230,7 @@ bot.catch((err, ctx) => {
 });
 
 console.log('[bot] Starting Telegram Feedback Bot...');
-bot.telegram.setMyCommands([
-  { command: 'start', description: 'Перезапустить и открыть главное меню' },
-  { command: 'feed', description: '📢 Общая лента всех багов и решений' },
-  { command: 'releases', description: '🚀 Список релизов и исправлений' },
-  { command: 'mytickets', description: '📁 Мои отправленные тикеты' },
-  { command: 'download', description: '📥 Скачать актуальный DMTerm' },
-  { command: 'tickets', description: '📋 Список тикетов (Админ)' },
-  { command: 'fix', description: '🤖 Сгенерировать фикс ИИ (/fix <id>)' },
-  { command: 'model', description: '⚙️ Сменить модель ИИ' },
-  { command: 'aiping', description: '⚡️ Проверить пинг ИИ' },
-  { command: 'build', description: '🔨 Собрать релиз (Админ)' },
-  { command: 'status', description: '📊 Статус сервера (Админ)' }
-]).catch(e => console.warn('[bot] Failed to set commands:', e.message));
+bot.telegram.deleteMyCommands().catch(() => {});
 
 bot.launch(() => {
   console.log('[bot] Telegram Feedback Bot successfully started and polling!');
