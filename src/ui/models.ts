@@ -4,8 +4,9 @@ export type JumpProxyConfig = {
   user?: string;
   identityFile?: string;
   password?: string;
+  keyPassphrase?: string;
   linkedSessionId?: string;
-  authType?: "password" | "key";
+  authType?: "password" | "key" | "agent";
 };
 
 export type LocalForwardConfig = {
@@ -32,7 +33,8 @@ export type Session = {
   localForwards?: string; // ssh -L, comma/newline separated
   jumpProxies?: JumpProxyConfig[];
   localForwardsList?: LocalForwardConfig[];
-  authType?: "password" | "privateKey";
+  authType?: "password" | "privateKey" | "agent";
+  keyPassphrase?: string;
   useTmux?: boolean;
   tmuxSession?: string;
   // For SFTP (MVP). In real life you'd store secrets in OS keychain.

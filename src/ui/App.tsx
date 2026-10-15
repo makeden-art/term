@@ -517,7 +517,8 @@ export function App() {
                 ...s,
                 password: res.secrets?.password || undefined,
                 jumpPassword: res.secrets?.jumpPassword || undefined,
-                privateKey: res.secrets?.privateKey || undefined
+                privateKey: res.secrets?.privateKey || undefined,
+                keyPassphrase: res.secrets?.keyPassphrase || undefined
               }
             : s
         )
@@ -1059,11 +1060,11 @@ export function App() {
     setSessions(next);
     if (nextGroups !== groups) setGroups(nextGroups);
     const touchesSecrets =
-      patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.jumpProxies !== undefined;
+      patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.keyPassphrase !== undefined || patch.jumpProxies !== undefined;
     void persist(next, nextGroups, touchesSecrets ? undefined : { debounceMs: 450 });
 
     // Secrets are stored only in vault (main-process). Update them explicitly.
-    if (vaultUnlocked && (patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.jumpProxies !== undefined)) {
+    if (vaultUnlocked && (patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.keyPassphrase !== undefined || patch.jumpProxies !== undefined)) {
       void window.api.vaultSetSessionSecrets({
         sessionId: activeSession.id,
         targetUserHost: targetUserHost || undefined,
@@ -1071,6 +1072,7 @@ export function App() {
         ...(patch.password !== undefined ? { password: patch.password || "" } : {}),
         ...(patch.jumpPassword !== undefined ? { jumpPassword: patch.jumpPassword || "" } : {}),
         ...(patch.privateKey !== undefined ? { privateKey: patch.privateKey || "" } : {}),
+        ...(patch.keyPassphrase !== undefined ? { keyPassphrase: patch.keyPassphrase || "" } : {}),
         ...(patch.jumpProxies !== undefined ? { jumpPasswords: patch.jumpProxies.map(j => ({ userHost: j.user ? `${j.user}@${j.host}` : j.host, password: j.password || "" })) } : {})
       });
     }
@@ -1193,6 +1195,7 @@ export function App() {
           port: session.port,
           user: session.user,
           identityFile: session.identityFile,
+          keyPassphrase: session.keyPassphrase || session.password,
           forwardX11: session.forwardX11,
           forwardX11Trusted: session.forwardX11Trusted,
           jumpProxy: session.jumpProxy,

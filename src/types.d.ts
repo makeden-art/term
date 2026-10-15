@@ -23,7 +23,7 @@ declare global {
       vaultChangePassword: (req: { oldPassword: string; newPassword: string }) => Promise<{ ok: boolean; error?: string }>;
       vaultGetSessionSecrets: (req: { sessionId: string; targetUserHost?: string; jumpUserHost?: string }) => Promise<{
         ok: boolean;
-        secrets?: { password: string; jumpPassword: string; privateKey: string };
+        secrets?: { password: string; jumpPassword: string; privateKey: string; keyPassphrase?: string };
         error?: string;
       }>;
       vaultSetSessionSecrets: (req: {
@@ -31,6 +31,7 @@ declare global {
         password?: string;
         jumpPassword?: string;
         privateKey?: string;
+        keyPassphrase?: string;
         targetUserHost?: string;
         jumpUserHost?: string;
       }) => Promise<{ ok: boolean; error?: string }>;

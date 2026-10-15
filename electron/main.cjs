@@ -584,11 +584,83 @@ function windowsShellExecutable() {
 }
 
 /**
- * Linux/macOS: оставляем окружение как есть.
+ * Автоматический поиск активного SSH_AUTH_SOCK (ssh-agent, gnome-keyring, gcr, systemd),
+ * если переменная не попала в process.env GUI-приложения Electron.
+ */
+function findSshAuthSock() {
+  if (process.env.SSH_AUTH_SOCK) {
+    try {
+      if (fsSync.existsSync(process.env.SSH_AUTH_SOCK)) return process.env.SSH_AUTH_SOCK;
+    } catch {}
+  }
+  if (process.platform === "win32") {
+    // Windows OpenSSH использует named pipe \\.\pipe\openssh-ssh-agent автоматически
+    return null;
+  }
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  if (uid !== null) {
+    const candidates = [
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "ssh-agent.socket") : null,
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "keyring", "ssh") : null,
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "gcr", "ssh") : null,
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "gnupg", "S.gpg-agent.ssh") : null,
+      `/run/user/${uid}/ssh-agent.socket`,
+      `/run/user/${uid}/keyring/ssh`,
+      `/run/user/${uid}/gcr/ssh`,
+      `/run/user/${uid}/gnupg/S.gpg-agent.ssh`
+    ].filter(Boolean);
+
+    for (const c of candidates) {
+      try {
+        if (fsSync.existsSync(c)) {
+          const st = fsSync.statSync(c);
+          if (st.isSocket()) return c;
+        }
+      } catch {}
+    }
+
+    // Поиск по /tmp/ssh-*/agent.*
+    try {
+      if (fsSync.existsSync("/tmp")) {
+        const dirs = fsSync.readdirSync("/tmp").filter((d) => d.startsWith("ssh-"));
+        let newestSock = null;
+        let newestMtime = 0;
+        for (const d of dirs) {
+          const dirPath = path.join("/tmp", d);
+          try {
+            const files = fsSync.readdirSync(dirPath);
+            for (const f of files) {
+              if (f.startsWith("agent.")) {
+                const sockPath = path.join(dirPath, f);
+                const st = fsSync.statSync(sockPath);
+                if (st.uid === uid && st.isSocket()) {
+                  if (st.mtimeMs > newestMtime) {
+                    newestMtime = st.mtimeMs;
+                    newestSock = sockPath;
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+        if (newestSock) return newestSock;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * Linux/macOS: оставляем окружение как есть, дополняя SSH_AUTH_SOCK при обнаружении агента.
  * Windows: дополняем PATH каталогами System32 / OpenSSH / PowerShell — иначе CreateProcessW error 2 при запуске дочерних процессов из PTY.
  */
 function envForPty() {
   let env = { ...process.env };
+  const sock = findSshAuthSock();
+  if (sock) {
+    env.SSH_AUTH_SOCK = sock;
+    process.env.SSH_AUTH_SOCK = sock;
+  }
   if (process.platform !== "win32") {
     delete env.SSH_ASKPASS;
     delete env.SSH_ASKPASS_REQUIRE;
@@ -1415,18 +1487,23 @@ ipcMain.handle("vault:getSessionSecrets", async (_evt, { sessionId, targetUserHo
           return noPort.includes("@") ? noPort : "";
         })()
       : "");
+
+  const idKey = s?.identityFile ? `key:${path.normalize(s.identityFile)}` : "";
+  const keyPass = sec.keyPassphrase || (idKey ? getCredPassword(idKey) : "") || "";
+
   return {
     ok: true,
     secrets: {
       password: (targetUH ? getCredPassword(targetUH) : "") || "",
       jumpPassword: (jumpUH ? getCredPassword(jumpUH) : "") || "",
       jumpPasswords: jpRecords,
-      privateKey: sec.privateKey || ""
+      privateKey: sec.privateKey || "",
+      keyPassphrase: keyPass
     }
   };
 });
 
-ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, jumpPassword, jumpPasswords, privateKey, targetUserHost, jumpUserHost }) => {
+ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, jumpPassword, jumpPasswords, privateKey, keyPassphrase, targetUserHost, jumpUserHost }) => {
   try {
     if (!vaultUnlocked()) return { ok: false, error: "locked" };
     if (!sessionId) return { ok: false, error: "missing sessionId" };
@@ -1461,7 +1538,21 @@ ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, ju
       if (k) next.privateKey = k;
       else delete next.privateKey;
     }
-    if (!next.privateKey) {
+    if (keyPassphrase !== undefined) {
+      const kp = String(keyPassphrase || "");
+      if (kp) {
+        next.keyPassphrase = kp;
+        if (s?.identityFile) {
+          setCredPassword(`key:${path.normalize(s.identityFile)}`, kp);
+        }
+      } else {
+        delete next.keyPassphrase;
+        if (s?.identityFile) {
+          setCredPassword(`key:${path.normalize(s.identityFile)}`, "");
+        }
+      }
+    }
+    if (!next.privateKey && !next.keyPassphrase) {
       if (vaultState.sessions?.[sessionId]) delete vaultState.sessions[sessionId];
     } else {
       vaultState.sessions[sessionId] = next;
@@ -1520,7 +1611,9 @@ ipcMain.handle("pty:start", async (_evt, req) => {
         args.push("-o", "GSSAPIAuthentication=no");
       }
       if (session.port) args.push("-p", String(session.port));
-      if (session.identityFile) args.push("-i", session.identityFile);
+      if (session.authType !== "agent" && session.identityFile) {
+        args.push("-i", session.identityFile);
+      }
 
       // --- NEW MULTI-JUMP LOGIC ---
       const jumpProxies = Array.isArray(session.jumpProxies) && session.jumpProxies.length > 0 
@@ -1675,7 +1768,7 @@ ipcMain.handle("pty:start", async (_evt, req) => {
   p.onData((data) => {
     // Auto-auth for SSH using vault secrets (after master password unlock).
     try {
-      if (session?.kind === "ssh" && (session.authType || "password") === "password" && session.id && vaultUnlocked()) {
+      if (session?.kind === "ssh" && session.id && vaultUnlocked()) {
         const st = ptyAuto.get(id) || {};
         const text = String(data || "");
         const nextBuf = `${st.buf || ""}${text}`.slice(-4096);
@@ -1688,9 +1781,45 @@ ipcMain.handle("pty:start", async (_evt, req) => {
           p.write("yes\n");
         }
 
-        // Password prompt: act ONLY on explicit "user@host's password:".
         const promptLine = promptLineForSig(nextBuf);
-        if (/(password|passphrase|пароль)\s*:\s*$/i.test(promptLine)) {
+
+        // Check 1: Key passphrase prompt (e.g. "Enter passphrase for key '...':" or "Passphrase for key ...:")
+        const isPassphrase = /(?:passphrase for (?:key )?|пароль для ключа|enter passphrase)/i.test(promptLine);
+        if (isPassphrase && promptLine.endsWith(":")) {
+          const keyMatch = promptLine.match(/(?:passphrase for (?:key )?|пароль для ключа )['"]?([^'":\r\n]+)['"]?\s*:\s*$/i);
+          const rawKeyPath = keyMatch ? keyMatch[1].trim() : (session.identityFile || "");
+          const keySig = rawKeyPath ? `key:${path.normalize(rawKeyPath)}` : (session.identityFile ? `key:${path.normalize(session.identityFile)}` : "");
+          const sec = vaultState.sessions?.[session.id] || {};
+          const passphrase =
+            session.keyPassphrase ||
+            sec.keyPassphrase ||
+            (keySig ? getCredPassword(keySig) : "") ||
+            sec.password ||
+            "";
+
+          const sigKey = keySig || `key:${session.id}`;
+          const sig = promptSig(sigKey, promptLine);
+          const now = Date.now();
+          const lastSig = st.lastPromptSigByKind?.[sigKey] || "";
+          const lastAt = st.lastSentAtByKind?.[sigKey] || 0;
+          const recentlySentSame = lastSig === sig && now - lastAt < 2000;
+          if (passphrase && !recentlySentSame) {
+            st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
+            st.lastSentAtByKind = { ...(st.lastSentAtByKind || {}), [sigKey]: now };
+            st.awaitingPw = false;
+            st.pwBuf = "";
+            st.currentUserHost = "";
+            st.buf = "";
+            ptyAuto.set(id, st);
+            p.write(`${passphrase}\n`);
+            for (const w of BrowserWindow.getAllWindows()) {
+              w.webContents.send("ssh:autoPassword", { ptyId: id, userHost: rawKeyPath || "key" });
+            }
+          } else {
+            ptyAuto.set(id, st);
+          }
+        } else if (/(password|пароль)\s*:\s*$/i.test(promptLine)) {
+          // Check 2: Password prompt: act ONLY on explicit "user@host's password:".
           const userHost = parseUserHostFromPasswordPrompt(promptLine);
           if (!userHost) {
             // If ssh prints just "Password:" without user@host, we do nothing (no guessing).
@@ -1821,13 +1950,14 @@ async function buildSftpTargetAuth(session) {
   const sec = session.id ? getSessionSecrets(session.id) : null;
   const targetUH = normalizeUserHost(session?.user, session?.host);
   const password = session.password || sec?.password || (targetUH ? getCredPassword(targetUH) : "") || "";
+  const keyPassphrase = session.keyPassphrase || sec?.keyPassphrase || "";
   const identityFile = String(session.identityFile || "").trim();
-  if (identityFile) {
+  if (session.authType !== "agent" && identityFile) {
     try {
       const privateKey = await fs.readFile(identityFile, "utf8");
       if (privateKey) {
         auth.privateKey = privateKey;
-        if (password) auth.passphrase = password;
+        if (keyPassphrase || password) auth.passphrase = keyPassphrase || password;
       }
     } catch {
       if (password) auth.password = password;
@@ -1835,8 +1965,9 @@ async function buildSftpTargetAuth(session) {
   } else if (password) {
     auth.password = password;
   }
-  if (process.env.SSH_AUTH_SOCK && fsSync.existsSync(process.env.SSH_AUTH_SOCK)) {
-    auth.agent = process.env.SSH_AUTH_SOCK;
+  const sock = findSshAuthSock();
+  if (sock) {
+    auth.agent = sock;
   }
   if (!auth.username) delete auth.username;
   if (!auth.password) delete auth.password;

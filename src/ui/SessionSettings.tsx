@@ -33,7 +33,7 @@ export function SessionSettings({
   const jumpCount = activeSession.jumpProxies?.length || 0;
   const fwCount = activeSession.localForwardsList?.length || 0;
 
-  const targetMode = activeSession.authType === "privateKey" ? "key" : "password";
+  const targetMode = activeSession.authType === "agent" ? "agent" : activeSession.authType === "privateKey" ? "key" : "password";
   const identityOptions = useMemo(() => {
     const list = [...identityCandidates];
     const add = (p?: string) => {
@@ -146,14 +146,15 @@ export function SessionSettings({
                 onChange={(e) => {
                   const v = e.target.value;
                   updateActive({ 
-                    authType: v === "key" ? "privateKey" : "password",
+                    authType: v === "agent" ? "agent" : v === "key" ? "privateKey" : "password",
                     // Also attempt to set the first identity file if missing
                     identityFile: v === "password" ? undefined : (activeSession.identityFile || identityOptions[0]?.path) 
                   });
                 }}
               >
                 <option value="password">Пароль (Vault)</option>
-                <option value="key">Ключ</option>
+                <option value="agent">SSH Agent (системный агент)</option>
+                <option value="key">Ключ (-i файл)</option>
               </select>
           </div>
           {targetMode === "password" ? (
@@ -175,6 +176,13 @@ export function SessionSettings({
                Сброс ({targetUserHost || "..."})
              </button>
            </div>
+          ) : targetMode === "agent" ? (
+            <div className="field" style={{ gridColumn: "1 / -1", marginTop: 4 }}>
+              <div style={{ padding: "8px 12px", background: "rgba(76, 175, 80, 0.1)", border: "1px solid rgba(76, 175, 80, 0.3)", borderRadius: 6, fontSize: 12, color: "inherit" }}>
+                🟢 <b>SSH Agent</b>: DMTerm автоматически подхватывает системный <code>ssh-agent</code> (<code>SSH_AUTH_SOCK</code>).
+                Если ключ добавлен через <code>ssh-add</code>, подключение будет выполнено без повторного ввода пароля.
+              </div>
+            </div>
           ) : (
             <div className="field">
               <div className="fieldLabelRow tight">
@@ -195,9 +203,9 @@ export function SessionSettings({
               <div style={{ marginTop: 8 }}>
                 <div className="fieldLabelRow tight"><span title="Если ключ зашифрован, пароль используется для SFTP и авто-ответа на prompt">Passphrase ключа (Vault, опционально)</span></div>
                 <input
-                  value={vaultUnlocked ? activeSession.password ?? "" : ""}
-                  onChange={(e) => updateActive({ password: e.target.value })}
-                  placeholder={vaultUnlocked ? "passphrase ключа (для SFTP)" : "разблокируйте хранилище"}
+                  value={vaultUnlocked ? activeSession.keyPassphrase ?? activeSession.password ?? "" : ""}
+                  onChange={(e) => updateActive({ keyPassphrase: e.target.value, password: e.target.value })}
+                  placeholder={vaultUnlocked ? "passphrase ключа (авто-ввод)" : "разблокируйте хранилище"}
                   type="password"
                   disabled={!vaultUnlocked}
                 />
@@ -304,14 +312,15 @@ export function SessionSettings({
               <div className="field">
                 <div className="fieldLabelRow tight"><span>Авторизация</span></div>
                 <select value={authMode} onChange={(e) => {
-                  const v = e.target.value as "password" | "key";
+                  const v = e.target.value as "password" | "key" | "agent";
                   const arr = [...activeSession.jumpProxies!];
                   arr[i].authType = v;
-                  if (v === "password") delete arr[i].identityFile;
+                  if (v !== "key") delete arr[i].identityFile;
                   else arr[i].identityFile = arr[i].identityFile || identityOptions[0]?.path || "";
                   updateActive({ jumpProxies: arr });
                 }}>
                   <option value="password">Пароль (Vault)</option>
+                  <option value="agent">SSH Agent</option>
                   <option value="key">Ключ (-i)</option>
                 </select>
               </div>
