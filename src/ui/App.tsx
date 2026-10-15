@@ -1775,6 +1775,14 @@ export function App() {
     );
   }, [transferSelectedGroups, transferSelectedBranches, transferSelectedSessions]);
 
+  const anyMultiSelected = useMemo(() => {
+    return (
+      Object.values(multiSelectedGroups).some(Boolean) ||
+      Object.values(multiSelectedBranches).some(Boolean) ||
+      Object.values(multiSelectedSessions).some(Boolean)
+    );
+  }, [multiSelectedGroups, multiSelectedBranches, multiSelectedSessions]);
+
   const startTransferMode = () => {
     setTransferMode(true);
     setTransferSelectedGroups({});
@@ -1807,15 +1815,17 @@ export function App() {
     const selectedSessionIds = new Set<string>();
     for (const [id, on] of Object.entries(multiSelectedSessionsRef.current)) if (on) selectedSessionIds.add(id);
     for (const [id, on] of Object.entries(ctrlSelectedSessionsRef.current)) if (on) selectedSessionIds.add(id);
-    for (const [g, on] of Object.entries(multiSelectedGroupsRef.current)) {
-      if (!on) continue;
-      const node = findNodeInForest(groupForest, g);
-      if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
-    }
-    for (const [pk, on] of Object.entries(multiSelectedBranchesRef.current)) {
-      if (!on) continue;
-      const node = findNodeInForest(groupForest, pk);
-      if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
+    if (selectedSessionIds.size === 0) {
+      for (const [g, on] of Object.entries(multiSelectedGroupsRef.current)) {
+        if (!on) continue;
+        const node = findNodeInForest(groupForest, g);
+        if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
+      }
+      for (const [pk, on] of Object.entries(multiSelectedBranchesRef.current)) {
+        if (!on) continue;
+        const node = findNodeInForest(groupForest, pk);
+        if (node) for (const id of collectIdsUnderNode(node)) selectedSessionIds.add(id);
+      }
     }
     const targets = sessions.filter((s) => selectedSessionIds.has(s.id)).filter((s) => s.host);
     if (targets.length === 0) return;
@@ -1870,8 +1880,15 @@ export function App() {
     setCtrlSelectedSessions({});
   };
 
-  const openSelectedAsTabs = async (ids: string[]) => {
-    const targets = sessions.filter((s) => ids.includes(s.id)).filter((s) => s.host);
+  const openSelectedAsTabs = async (ids?: string[]) => {
+    let targetIds = ids;
+    if (!targetIds || targetIds.length === 0) {
+      const selected = new Set<string>();
+      for (const [id, on] of Object.entries(multiSelectedSessionsRef.current)) if (on) selected.add(id);
+      for (const [id, on] of Object.entries(ctrlSelectedSessionsRef.current)) if (on) selected.add(id);
+      targetIds = Array.from(selected);
+    }
+    const targets = sessions.filter((s) => targetIds!.includes(s.id)).filter((s) => s.host);
     if (targets.length === 0) return;
 
     const needsVault = targets.some((s) => (s.authType ?? "password") === "password");
@@ -1883,6 +1900,8 @@ export function App() {
     for (const t of targets) {
       await openSshTabForSession(t);
     }
+    cancelMultiMode();
+    setCtrlSelectedSessions({});
   };
 
   const openSelectedAsMuxRef = useRef(openSelectedAsMux);
@@ -2877,34 +2896,91 @@ export function App() {
           <div className="muted" style={{ fontSize: 11, margin: "0 4px 8px", lineHeight: 1.35 }}>
             Ветка: {formatPathDisplay(groupMenu.pathKey)}
           </div>
-          <button
-            className="btn secondary"
-            style={{ width: "100%", marginBottom: 6 }}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const gm = groupMenu;
-              setGroupMenu(null);
-              void openAllAtPath(gm.pathKey);
-            }}
-          >
-            Открыть
-          </button>
-          <button
-            className="btn"
-            style={{ width: "100%" }}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const gm = groupMenu;
-              setGroupMenu(null);
-              startMultiMode();
-              if (groupForest.some((n) => n.pathKey === gm.pathKey)) setMultiGroupSelected(gm.pathKey, true);
-              else setMultiBranchSelected(gm.pathKey, true);
-            }}
-          >
-            Мульти режим
-          </button>
+          {multiMode && anyMultiSelected ? (
+            <>
+              <button
+                className="btn"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setGroupMenu(null);
+                  void openSelectedAsMux();
+                }}
+              >
+                Запустить Mux ({Object.values(multiSelectedSessions).filter(Boolean).length})
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setGroupMenu(null);
+                  void openSelectedAsTabs();
+                }}
+              >
+                Открыть отдельными вкладками
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  if (groupForest.some((n) => n.pathKey === gm.pathKey)) setMultiGroupSelected(gm.pathKey, true);
+                  else setMultiBranchSelected(gm.pathKey, true);
+                }}
+              >
+                Выбрать всю ветку
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%" }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setGroupMenu(null);
+                  cancelMultiMode();
+                }}
+              >
+                Сбросить выбор
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  void openAllAtPath(gm.pathKey);
+                }}
+              >
+                Открыть
+              </button>
+              <button
+                className="btn"
+                style={{ width: "100%" }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  startMultiMode();
+                  if (groupForest.some((n) => n.pathKey === gm.pathKey)) setMultiGroupSelected(gm.pathKey, true);
+                  else setMultiBranchSelected(gm.pathKey, true);
+                }}
+              >
+                Мульти режим
+              </button>
+            </>
+          )}
         </div>
       ) : null}
       <div className={`sidebarWrapper ${sidebarHidden ? "hidden" : ""}`}>
@@ -3007,8 +3083,26 @@ export function App() {
             </button>
           </div>
           {multiMode ? (
-            <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-              Мульти‑выбор: галочки у групп и веток · Enter — mux (даже если курсор в терминале) · Escape — выход.
+            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6, padding: "8px 0", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
+              <div style={{ fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>Мульти-режим:</span>
+                <b>{Object.values(multiSelectedSessions).filter(Boolean).length} выбрано</b>
+              </div>
+              <div className="row cols2">
+                <button
+                  className="btn"
+                  onClick={() => void openSelectedAsMux()}
+                  disabled={!Object.values(multiSelectedSessions).some(Boolean)}
+                >
+                  Запустить Mux
+                </button>
+                <button
+                  className="btn secondary"
+                  onClick={() => cancelMultiMode()}
+                >
+                  Отмена (Esc)
+                </button>
+              </div>
             </div>
           ) : null}
           <label className="muted" style={{ fontSize: 12, display: "flex", gap: 8, alignItems: "center" }}>

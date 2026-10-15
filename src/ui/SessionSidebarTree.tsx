@@ -148,6 +148,8 @@ function sessionRowFull(
     | "setMultiSelectedSessions"
     | "ctrlSelectedSessions"
     | "setCtrlSelectedSessions"
+    | "setTransferBranchSelected"
+    | "setMultiBranchSelected"
   >,
   dnd: DndUi | null,
   folderPathKey: string
@@ -165,7 +167,9 @@ function sessionRowFull(
     multiSelectedSessions,
     setMultiSelectedSessions,
     ctrlSelectedSessions,
-    setCtrlSelectedSessions
+    setCtrlSelectedSessions,
+    setTransferBranchSelected,
+    setMultiBranchSelected
   } = opts;
   const canDnD = !!dnd;
   const rowDropActive = !!(dnd && dnd.dragOverPathKey === folderPathKey);
@@ -176,11 +180,16 @@ function sessionRowFull(
         <input
           type="checkbox"
           checked={transferMode ? !!transferSelectedSessions[s.id] : !!multiSelectedSessions[s.id]}
-          onChange={(e) =>
-            transferMode
-              ? setTransferSelectedSessions((m) => ({ ...m, [s.id]: e.target.checked }))
-              : setMultiSelectedSessions((m) => ({ ...m, [s.id]: e.target.checked }))
-          }
+          onChange={(e) => {
+            const on = e.target.checked;
+            if (transferMode) {
+              setTransferSelectedSessions((m) => ({ ...m, [s.id]: on }));
+              if (!on) setTransferBranchSelected(folderPathKey, false);
+            } else {
+              setMultiSelectedSessions((m) => ({ ...m, [s.id]: on }));
+              if (!on) setMultiBranchSelected(folderPathKey, false);
+            }
+          }}
           onClick={(e) => e.stopPropagation()}
         />
         <span>{s.name || s.host || "без имени"}</span>
