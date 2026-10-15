@@ -225,7 +225,13 @@ async function finalizeTicket(userId) {
       // Send action card with inline buttons
       const keyboard = Markup.inlineKeyboard([
         [
-          Markup.button.callback('✅ Одобрить в бэклог', `approve:${ticketId}`),
+          Markup.button.callback('✅ Одобрить в бэклог', `approve:${ticketId}`)
+        ],
+        [
+          Markup.button.callback('✨ Уже исправлено', `fixed:${ticketId}`),
+          Markup.button.callback('🔁 Дубликат', `dup:${ticketId}`)
+        ],
+        [
           Markup.button.callback('❌ Отклонить', `reject:${ticketId}`)
         ]
       ]);
@@ -318,6 +324,8 @@ bot.command(['start', 'claim'], (ctx) => {
 
   ctx.reply(
     `👋 *Привет! Это бот сбора обратной связи DMTerm.*\n\n` +
+    `📌 *Актуальная версия для тестирования: v0.1.10*\n` +
+    `_Если вы используете более раннюю версию, пожалуйста, сначала обновитесь!_\n\n` +
     `Опишите проблему, прикрепите скриншоты, видео или файлы логов.\n` +
     `Вы можете отправить несколько сообщений подряд — бот сгруппирует их в единый тикет (ожидание ${config.debounceSeconds} сек или команда /done).\n\n` +
     `После проверки тикет попадет напрямую к разработчикам!`,
@@ -478,6 +486,68 @@ bot.action(/^build_ticket:(\d+)$/, async (ctx) => {
       );
     });
   });
+});
+
+bot.action(/^fixed:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.');
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket) return ctx.answerCbQuery('Тикет не найден.');
+
+  ticket.status = 'ALREADY_FIXED';
+  ticket.closedAt = new Date().toLocaleString('ru-RU');
+  saveTickets(tickets);
+
+  await ctx.answerCbQuery('Помечено как уже исправлено');
+
+  try {
+    await ctx.editMessageText(
+      ctx.callbackQuery.message.text + `\n\n✨ *СТАТУС: УЖЕ ИСПРАВЛЕНО В РЕЛИЗЕ*`,
+      { parse_mode: 'Markdown' }
+    );
+  } catch {}
+
+  if (ticket.chatId) {
+    bot.telegram.sendMessage(
+      ticket.chatId,
+      `✨ *Информация по тикету #${ticketId}*\n\nЭта проблема уже исправлена в актуальной версии DMTerm (v0.1.10)! Пожалуйста, скачайте свежий релиз и проверьте. Спасибо за помощь!`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+  }
+});
+
+bot.action(/^dup:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.');
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket) return ctx.answerCbQuery('Тикет не найден.');
+
+  ticket.status = 'DUPLICATE';
+  ticket.closedAt = new Date().toLocaleString('ru-RU');
+  saveTickets(tickets);
+
+  await ctx.answerCbQuery('Помечено как дубликат');
+
+  try {
+    await ctx.editMessageText(
+      ctx.callbackQuery.message.text + `\n\n🔁 *СТАТУС: ДУБЛИКАТ (УЖЕ В РАБОТЕ)*`,
+      { parse_mode: 'Markdown' }
+    );
+  } catch {}
+
+  if (ticket.chatId) {
+    bot.telegram.sendMessage(
+      ticket.chatId,
+      `🔁 *Информация по тикету #${ticketId}*\n\nСпасибо за внимательность! Этот баг уже был зафиксирован ранее и сейчас находится в работе у команды разработки.`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+  }
 });
 
 bot.action(/^reject:(\d+)$/, async (ctx) => {
