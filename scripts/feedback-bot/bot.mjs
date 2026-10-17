@@ -553,7 +553,8 @@ async function runAiFix(ctx, ticketId) {
     saveTickets(tickets);
 
     const keyboard = Markup.inlineKeyboard([
-      [Markup.button.callback(`🚀 Одобрить и выпустить релиз #${ticketId}`, `apply_ai_fix:${ticketId}`)],
+      [Markup.button.callback(`✅ Применить и запушить в git (без релиза)`, `apply_git:${ticketId}`)],
+      [Markup.button.callback(`🚀 Применить и СРАЗУ выпустить релиз`, `apply_ai_fix:${ticketId}`)],
       [
         Markup.button.callback(`🔄 Сгенерировать заново`, `ai_fix:${ticketId}`),
         Markup.button.callback(`📁 В бэклог`, `approve_manual:${ticketId}`)
@@ -597,6 +598,98 @@ bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
   const ticketId = Number(ctx.match[1]);
   await ctx.answerCbQuery('🤖 Запускаю анализ ИИ...').catch(() => {});
   await runAiFix(ctx, ticketId);
+});
+
+bot.action(/^apply_git:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.').catch(() => {});
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket || !ticket.pendingAiFix) {
+    return ctx.answerCbQuery('Фикс не найден или уже применен.').catch(() => {});
+  }
+
+  await ctx.answerCbQuery('Применяю фикс и пушу в git...').catch(() => {});
+  const fix = ticket.pendingAiFix;
+
+  const statusMsg = await ctx.reply(
+    `⚙️ *Применяю изменения к кодовой базе и проверяю сборку...*`,
+    { parse_mode: 'Markdown' }
+  );
+
+  try {
+    // 1. Apply and test build
+    await aiFixer.applyAndBuild(fix.changes, PROJECT_DIR);
+
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `✅ *Тестовая сборка прошла успешно!*\n📦 Делаю коммит и пушу в git (\`makeden-art/dmterm\`)...`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+
+    // 2. Commit and push code ONLY (no release yet)
+    const { commitMsg } = await aiFixer.commitAndPushFix(ticket, fix.summary, PROJECT_DIR);
+
+    ticket.status = 'READY_FOR_RELEASE';
+    ticket.resolvedAt = new Date().toLocaleString('ru-RU');
+    ticket.resolvedByAI = true;
+    ticket.aiModel = fix.model;
+    delete ticket.pendingAiFix;
+    saveTickets(tickets);
+    syncBacklog(tickets);
+
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback('🔨 Собрать релиз сейчас', 'build_now')]
+    ]);
+
+    // Notify admin
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `🎉 *Фикс тикета #${ticketId} успешно применен и запушен в git!*\n\n` +
+      `💬 *Коммит:* \`${commitMsg}\`\n` +
+      `📁 *Репозиторий:* \`makeden-art/dmterm\` (ветка \`main\`)\n` +
+      `🟢 *Статус:* Готов к релизу (\`READY_FOR_RELEASE\`)\n\n` +
+      `_Вы можете исправить еще несколько тикетов. Когда захотите выпустить обновление для пользователей, нажмите «🔨 Собрать релиз»._`,
+      { parse_mode: 'Markdown', ...keyboard }
+    ).catch(() => {});
+
+    // Notify tester
+    if (ticket.chatId) {
+      bot.telegram.sendMessage(
+        ticket.chatId,
+        `✨ *Отличные новости!*\n\n` +
+        `Ваш тикет *#${ticketId}* был успешно исправлен в исходном коде!\n` +
+        `Изменения приняты в ветку main и войдут в ближайший релиз DMTerm.`,
+        { parse_mode: 'Markdown' }
+      ).catch(() => {});
+    }
+
+    // Broadcast to all users
+    const authorTag = ticket.user?.username ? `@${ticket.user.username}` : (ticket.user?.fullName || 'Тестировщик');
+    broadcastToAll(
+      `✨ *Тикет #${ticketId} исправлен в кодовой базе!*\n` +
+      `👤 *Автор:* ${authorTag}\n` +
+      `📝 *Суть:* ${fix.summary}\n\n` +
+      `Изменения приняты в ветку \`main\` и войдут в ближайший релиз.`,
+      { parse_mode: 'Markdown' },
+      [ticket.userId, config.adminId]
+    ).catch(() => {});
+  } catch (err) {
+    console.error(`[bot] Apply git error for ticket #${ticketId}:`, err);
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `❌ *Ошибка применения фикса:*\n\`\`\`\n${err.message.slice(0, 1000)}\n\`\`\`\nКод автоматически возвращен в исходное состояние (git reset).`,
+      { parse_mode: 'Markdown' }
+    ).catch(() => {});
+  }
 });
 
 bot.action(/^apply_ai_fix:(\d+)$/, async (ctx) => {
@@ -1104,7 +1197,7 @@ async function showFeed(ctx) {
   const last10 = tickets.items.slice(-10).reverse();
   let msg = `📢 *Общая лента багов и задач DMTerm:*\n\n`;
   for (const t of last10) {
-    const icon = t.status === 'RELEASED' ? '🚀 В релизе' : t.status === 'APPROVED' ? '🟢 В бэклоге' : t.status === 'ALREADY_FIXED' ? '✨ Исправлено' : t.status === 'DUPLICATE' ? '🔁 Дубликат' : t.status === 'REJECTED' ? '🔴 Отклонен' : '🟡 На проверке';
+    const icon = t.status === 'RELEASED' ? '🚀 В релизе' : t.status === 'READY_FOR_RELEASE' ? '✨ В git (ждет релиза)' : t.status === 'IN_PROGRESS' ? '⚙️ В разработке' : t.status === 'APPROVED' ? '🟢 В бэклоге' : t.status === 'ALREADY_FIXED' ? '✨ Исправлено' : t.status === 'DUPLICATE' ? '🔁 Дубликат' : t.status === 'REJECTED' ? '🔴 Отклонен' : '🟡 На проверке';
     const author = t.user?.username ? `@${t.user.username}` : (t.user?.fullName || 'Тестировщик');
     msg += `*#${t.id}* [${icon}] от ${author} (${t.createdAt})\n`;
     msg += `_${t.text.slice(0, 100).replace(/\n/g, ' ')}${t.text.length > 100 ? '...' : ''}_\n\n`;
@@ -1142,7 +1235,7 @@ async function showMyTickets(ctx) {
   }
   let msg = `📁 *Ваши тикеты (${my.length}):*\n\n`;
   for (const t of my.slice().reverse()) {
-    const icon = t.status === 'RELEASED' ? '🚀 Исправлено в релизе' : t.status === 'APPROVED' ? '🟢 Одобрено в разработку' : t.status === 'ALREADY_FIXED' ? '✨ Уже было исправлено' : t.status === 'DUPLICATE' ? '🔁 Дубликат' : t.status === 'REJECTED' ? '🔴 Отклонено' : '🟡 На проверке';
+    const icon = t.status === 'RELEASED' ? '🚀 Исправлено в релизе' : t.status === 'READY_FOR_RELEASE' ? '✨ Исправлено в git (войдет в релиз)' : t.status === 'IN_PROGRESS' ? '⚙️ В разработке у ИИ' : t.status === 'APPROVED' ? '🟢 Одобрено в разработку' : t.status === 'ALREADY_FIXED' ? '✨ Уже было исправлено' : t.status === 'DUPLICATE' ? '🔁 Дубликат' : t.status === 'REJECTED' ? '🔴 Отклонено' : '🟡 На проверке';
     msg += `*#${t.id}* — ${icon}\n`;
     msg += `🕒 _${t.createdAt}_\n`;
     msg += `${t.text.slice(0, 100).replace(/\n/g, ' ')}${t.text.length > 100 ? '...' : ''}\n\n`;
@@ -1303,24 +1396,95 @@ async function showAIStatus(ctx) {
   }
 }
 
-function runBuild(ctx) {
+async function runBuild(ctx) {
   if (ctx.from.id !== config.adminId) return;
-  ctx.reply('🔨 *Запускаю сборку DMTerm...* Это займет 1-2 минуты.', { parse_mode: 'Markdown' });
-  const buildCmd = `cd ${PROJECT_DIR} && (git pull origin main 2>/dev/null || true) && npm run release:publish`;
-  exec(buildCmd, (err, stdout, stderr) => {
-    if (err) {
-      const errOut = (stderr || stdout || err.message).slice(-1500);
-      return ctx.reply(`❌ *Сборка завершилась с ошибкой:*\n\`\`\`\n${errOut}\n\`\`\``, { parse_mode: 'Markdown', ...getAdminKeyboard() });
+
+  const tickets = loadTickets();
+  const readyTickets = tickets.items.filter(t => t.status === 'READY_FOR_RELEASE');
+
+  let intro = '🔨 *Запускаю сборку и публикацию релиза DMTerm...*\n_Это займет 1-2 минуты._\n\n';
+  if (readyTickets.length > 0) {
+    intro += `📦 *В этот релиз войдут исправленные задачи (${readyTickets.length} шт.):*\n` +
+      readyTickets.map(t => `• #${t.id}: ${t.text.slice(0, 70)}`).join('\n') + '\n\n';
+  } else {
+    intro += `ℹ️ _Нет тикетов со статусом READY_FOR_RELEASE. Будет собран срез ветки main._\n\n`;
+  }
+
+  const statusMsg = await ctx.reply(intro, { parse_mode: 'Markdown' });
+
+  try {
+    const releaseRes = await aiFixer.publishBatchRelease(PROJECT_DIR);
+
+    const now = new Date().toLocaleString('ru-RU');
+    for (const t of readyTickets) {
+      t.status = 'RELEASED';
+      t.releasedAt = now;
+      t.releaseVersion = releaseRes.newVer;
     }
-    exec(`ls -lh ${PROJECT_DIR}/release/*.AppImage`, (lsErr, lsOut) => {
-      const fileInfo = lsErr ? 'Сборка завершена, но не удалось найти .AppImage' : lsOut.trim();
-      ctx.reply(
-        `🎉 *Сборка DMTerm успешно завершена!*\n\`\`\`\n${fileInfo}\n\`\`\`\nРелиз опубликован на GitHub.`,
-        { parse_mode: 'Markdown', ...getAdminKeyboard() }
-      );
-    });
-  });
+    saveTickets(tickets);
+    syncBacklog(tickets);
+
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `🎉 *Релиз v${releaseRes.newVer} успешно собран и опубликован!*\n\n` +
+      `📦 *Включено тикетов:* ${readyTickets.length}\n` +
+      `💬 *Коммит:* \`${releaseRes.commitMsg}\`\n` +
+      `📥 *Скачать (.AppImage):*\n👉 ${RELEASES_URL}`,
+      { parse_mode: 'Markdown', disable_web_page_preview: true, ...getAdminKeyboard() }
+    ).catch(() => {});
+
+    // Notify authors of resolved tickets
+    for (const t of readyTickets) {
+      if (t.chatId) {
+        bot.telegram.sendMessage(
+          t.chatId,
+          `🚀 *Отличные новости!*\n\nВаш тикет *#${t.id}* вошел в официальный релиз *v${releaseRes.newVer}* DMTerm!\n\n` +
+          `📥 *Скачать обновление (.AppImage):*\n👉 ${RELEASES_URL}\n\nСпасибо за помощь в тестировании!`,
+          { parse_mode: 'Markdown', disable_web_page_preview: true }
+        ).catch(() => {});
+      }
+    }
+
+    // Broadcast to all users
+    if (readyTickets.length > 0) {
+      let bMsg = `🚀 *ВЫШЕЛ НОВЫЙ РЕЛИЗ DMTerm v${releaseRes.newVer}!*\n\n` +
+        `✨ *В релиз вошли исправления (${readyTickets.length}):*\n`;
+      for (const t of readyTickets) {
+        const author = t.user?.username ? `@${t.user.username}` : (t.user?.fullName || 'Тестировщик');
+        bMsg += `• *#${t.id}* (${author}): ${t.text.slice(0, 90)}\n`;
+      }
+      bMsg += `\n📥 *Скачать обновление (.AppImage):*\n👉 ${RELEASES_URL}\n\nСпасибо всем за тестирование!`;
+
+      broadcastToAll(
+        bMsg,
+        { parse_mode: 'Markdown', disable_web_page_preview: true },
+        [config.adminId]
+      ).catch(() => {});
+    } else {
+      broadcastToAll(
+        `🚀 *ВЫШЕЛ НОВЫЙ РЕЛИЗ DMTerm v${releaseRes.newVer}!*\n\n📥 *Скачать обновление (.AppImage):*\n👉 ${RELEASES_URL}`,
+        { parse_mode: 'Markdown', disable_web_page_preview: true },
+        [config.adminId]
+      ).catch(() => {});
+    }
+  } catch (err) {
+    console.error('[bot] Release build error:', err);
+    await bot.telegram.editMessageText(
+      ctx.chat.id,
+      statusMsg.message_id,
+      undefined,
+      `❌ *Ошибка сборки или публикации релиза:*\n\`\`\`\n${(err.stderr || err.stdout || err.message || '').slice(-1500)}\n\`\`\``,
+      { parse_mode: 'Markdown', ...getAdminKeyboard() }
+    ).catch(() => {});
+  }
 }
+
+bot.action('build_now', async (ctx) => {
+  await ctx.answerCbQuery('Запускаю сборку релиза...').catch(() => {});
+  await runBuild(ctx);
+});
 
 function showServerStatus(ctx) {
   if (ctx.from.id !== config.adminId) return;
