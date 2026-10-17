@@ -292,6 +292,26 @@ export function bumpPatchVersion(projectDir) {
   return nextVer;
 }
 
+export async function commitAndPushFix(ticket, summary, projectDir) {
+  const commitMsg = `fix(#${ticket.id}): ${summary.replace(/"/g, "'")}`;
+  await execAsync(`git add -A && git commit -m "${commitMsg}"`, { cwd: projectDir });
+  await execAsync('git push origin main', { cwd: projectDir, timeout: 60000 });
+  return { commitMsg };
+}
+
+export async function publishBatchRelease(projectDir) {
+  const newVer = bumpPatchVersion(projectDir);
+  const commitMsg = `chore(release): v${newVer}`;
+  await execAsync(`git add VERSION package.json && git commit -m "${commitMsg}"`, { cwd: projectDir });
+  await execAsync('git push origin main', { cwd: projectDir, timeout: 60000 });
+  const { stdout, stderr } = await execAsync('npm run release:publish', { cwd: projectDir, timeout: 300000 });
+  return {
+    newVer,
+    commitMsg,
+    log: stdout || stderr
+  };
+}
+
 export async function commitAndRelease(ticket, summary, projectDir) {
   // Bump version
   const newVer = bumpPatchVersion(projectDir);
