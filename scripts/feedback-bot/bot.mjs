@@ -318,10 +318,10 @@ async function finalizeTicket(userId) {
       // Send action card with inline buttons
       const keyboard = Markup.inlineKeyboard([
         [
-          Markup.button.callback('🤖 Сгенерировать фикс Gemini', `ai_fix:${ticketId}`)
+          Markup.button.callback('✅ Одобрить и исправить через ИИ', `approve:${ticketId}`)
         ],
         [
-          Markup.button.callback('✅ Одобрить в бэклог', `approve:${ticketId}`)
+          Markup.button.callback('📁 Одобрить в бэклог (без ИИ)', `approve_manual:${ticketId}`)
         ],
         [
           Markup.button.callback('✨ Уже исправлено', `fixed:${ticketId}`),
@@ -524,18 +524,13 @@ bot.command('build', (ctx) => {
 });
 
 // AI Fix Action Handlers
-bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
-  if (ctx.from.id !== config.adminId) {
-    return ctx.answerCbQuery('У вас нет прав для этого действия.');
-  }
-  const ticketId = Number(ctx.match[1]);
+async function runAiFix(ctx, ticketId) {
   const tickets = loadTickets();
   const ticket = tickets.items.find(t => t.id === ticketId);
-  if (!ticket) return ctx.answerCbQuery('Тикет не найден.');
+  if (!ticket) return;
 
-  await ctx.answerCbQuery('🤖 Gemini анализирует код...');
   const progressMsg = await ctx.reply(
-    `🤖 *Запущен анализ тикета #${ticketId} через Gemini* (\`${config.aiModel}\`)...\n_Сканирую репозиторий и готовлю патч..._`,
+    `🤖 *Запущен анализ тикета #${ticketId} через ИИ* (\`${config.aiModel}\`)...\n_Сканирую репозиторий и подбираю файлы..._`,
     { parse_mode: 'Markdown' }
   );
 
@@ -554,18 +549,23 @@ bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
   try {
     const fix = await aiFixer.analyzeAndProposeFix(ticket, PROJECT_DIR, config, onProgress);
     ticket.pendingAiFix = fix;
+    ticket.status = 'IN_PROGRESS';
     saveTickets(tickets);
 
     const keyboard = Markup.inlineKeyboard([
-      [Markup.button.callback(`🚀 Применить, собрать и выпустить #${ticketId}`, `apply_ai_fix:${ticketId}`)],
-      [Markup.button.callback(`❌ Отклонить фикс`, `dismiss_ai_fix:${ticketId}`)]
+      [Markup.button.callback(`🚀 Одобрить и выпустить релиз #${ticketId}`, `apply_ai_fix:${ticketId}`)],
+      [
+        Markup.button.callback(`🔄 Сгенерировать заново`, `ai_fix:${ticketId}`),
+        Markup.button.callback(`📁 В бэклог`, `approve_manual:${ticketId}`)
+      ],
+      [Markup.button.callback(`↩️ Отозвать тикет`, `revoke:${ticketId}`)]
     ]);
 
     const diffPreview = fix.diffText.length > 2000 ? fix.diffText.slice(0, 2000) + '\n...[дифф обрезан]' : fix.diffText;
 
     const fixMessage =
-      `🤖 *Gemini (${fix.model}) подготовил решение для тикета #${ticketId}:*\n\n` +
-      `📝 *Анализ и суть изменений:*\n${fix.summary}\n\n` +
+      `🤖 *ИИ (${fix.model}) подготовил решение для тикета #${ticketId}:*\n\n` +
+      `📝 *Суть решения:*\n${fix.summary}\n\n` +
       `📁 *Затронутые файлы:*\n${fix.files.map(f => `• \`${f}\``).join('\n')}\n\n` +
       `🔍 *Предложенный патч:*\n\`\`\`diff\n${diffPreview}\n\`\`\``;
 
@@ -575,7 +575,8 @@ bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
     console.error(`[bot] AI fix error for ticket #${ticketId}:`, err);
     const retryKeyboard = Markup.inlineKeyboard([
       [Markup.button.callback('🔄 Попробовать снова', `ai_fix:${ticketId}`)],
-      [Markup.button.callback('✅ Одобрить вручную', `approve:${ticketId}`)]
+      [Markup.button.callback('📁 Оставить в бэклоге', `approve_manual:${ticketId}`)],
+      [Markup.button.callback('↩️ Отозвать тикет', `revoke:${ticketId}`)]
     ]);
     await bot.telegram.editMessageText(
       ctx.chat.id,
@@ -587,6 +588,15 @@ bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
       ctx.reply(`❌ Ошибка анализа ИИ: ${err.message}`, retryKeyboard).catch(() => {});
     });
   }
+}
+
+bot.action(/^ai_fix:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.').catch(() => {});
+  }
+  const ticketId = Number(ctx.match[1]);
+  await ctx.answerCbQuery('🤖 Запускаю анализ ИИ...').catch(() => {});
+  await runAiFix(ctx, ticketId);
 });
 
 bot.action(/^apply_ai_fix:(\d+)$/, async (ctx) => {
@@ -796,31 +806,27 @@ bot.command('aiping', async (ctx) => {
 // Inline action callbacks
 bot.action(/^approve:(\d+)$/, async (ctx) => {
   if (ctx.from.id !== config.adminId) {
-    return ctx.answerCbQuery('У вас нет прав для этого действия.');
+    return ctx.answerCbQuery('У вас нет прав для этого действия.').catch(() => {});
   }
   const ticketId = Number(ctx.match[1]);
   const tickets = loadTickets();
   const ticket = tickets.items.find(t => t.id === ticketId);
 
   if (!ticket) {
-    return ctx.answerCbQuery('Тикет не найден.');
+    return ctx.answerCbQuery('Тикет не найден.').catch(() => {});
   }
 
-  ticket.status = 'APPROVED';
+  ticket.status = 'IN_PROGRESS';
   ticket.approvedAt = new Date().toLocaleString('ru-RU');
   saveTickets(tickets);
   syncBacklog(tickets);
 
-  await ctx.answerCbQuery('Тикет одобрен!');
-
-  const keyboard = Markup.inlineKeyboard([
-    [Markup.button.callback(`🚀 Собрать релиз и закрыть #${ticketId}`, `build_ticket:${ticketId}`)]
-  ]);
+  await ctx.answerCbQuery('✅ Одобрено! Запускаю ИИ...').catch(() => {});
 
   try {
     await ctx.editMessageText(
-      ctx.callbackQuery.message.text + `\n\n✅ *СТАТУС: ОДОБРЕНО И ДОБАВЛЕНО В БЭКЛОГ*`,
-      { parse_mode: 'Markdown', ...keyboard }
+      ctx.callbackQuery.message.text + `\n\n🟢 *СТАТУС: ОДОБРЕНО (ИИ готовит решение...)*`,
+      { parse_mode: 'Markdown' }
     );
   } catch {}
 
@@ -828,7 +834,7 @@ bot.action(/^approve:(\d+)$/, async (ctx) => {
   if (ticket.chatId) {
     bot.telegram.sendMessage(
       ticket.chatId,
-      `🎉 *Отличные новости!*\n\nВаш тикет *#${ticketId}* был одобрен администратором и добавлен в бэклог задач DMTerm.\nСпасибо за помощь в тестировании!`,
+      `🎉 *Отличные новости!*\n\nВаш тикет *#${ticketId}* был одобрен администратором и взят в работу. ИИ готовит решение!`,
       { parse_mode: 'Markdown' }
     ).catch(() => {});
   }
@@ -839,10 +845,96 @@ bot.action(/^approve:(\d+)$/, async (ctx) => {
     `📌 *Тикет #${ticketId} принят в разработку!*\n` +
     `👤 *Автор:* ${authorTag}\n` +
     `📝 *Задача:* ${ticket.text.slice(0, 200)}\n\n` +
-    `🟢 *Статус:* Добавлен в бэклог задач DMTerm`,
+    `🟢 *Статус:* В разработке (ИИ готовит решение)`,
     { parse_mode: 'Markdown' },
     [ticket.userId, config.adminId]
   ).catch(() => {});
+
+  // Immediately run AI fix flow!
+  await runAiFix(ctx, ticketId);
+});
+
+bot.action(/^approve_manual:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.').catch(() => {});
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket) return ctx.answerCbQuery('Тикет не найден.').catch(() => {});
+
+  ticket.status = 'APPROVED';
+  ticket.approvedAt = new Date().toLocaleString('ru-RU');
+  delete ticket.pendingAiFix;
+  saveTickets(tickets);
+  syncBacklog(tickets);
+
+  await ctx.answerCbQuery('Добавлено в бэклог.').catch(() => {});
+
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback(`🤖 Запустить ИИ фикс #${ticketId}`, `ai_fix:${ticketId}`)],
+    [Markup.button.callback(`↩️ Отозвать #${ticketId}`, `revoke:${ticketId}`)]
+  ]);
+
+  try {
+    await ctx.editMessageText(
+      ctx.callbackQuery.message.text + `\n\n📁 *СТАТУС: ДОБАВЛЕНО В БЭКЛОГ (без релиза)*`,
+      { parse_mode: 'Markdown', ...keyboard }
+    );
+  } catch {
+    ctx.reply(`📁 Тикет *#${ticketId}* сохранен в бэклоге.`, { parse_mode: 'Markdown', ...keyboard });
+  }
+});
+
+bot.action(/^revoke:(\d+)$/, async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.').catch(() => {});
+  }
+  const ticketId = Number(ctx.match[1]);
+  const tickets = loadTickets();
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket) return ctx.answerCbQuery('Тикет не найден.').catch(() => {});
+
+  ticket.status = 'PENDING';
+  delete ticket.approvedAt;
+  delete ticket.pendingAiFix;
+  saveTickets(tickets);
+  syncBacklog(tickets);
+
+  await ctx.answerCbQuery(`Тикет #${ticketId} отозван!`).catch(() => {});
+
+  try {
+    await ctx.editMessageText(
+      ctx.callbackQuery.message.text + `\n\n↩️ *СТАТУС: ОТОЗВАНО ИЗ БЭКЛОГА (переведен в «На проверке»)*`,
+      { parse_mode: 'Markdown' }
+    );
+  } catch {
+    ctx.reply(`↩️ Тикет *#${ticketId}* отозван из бэклога и возвращен в статус «На проверке».`, { parse_mode: 'Markdown' });
+  }
+});
+
+bot.action('revoke_all_backlog', async (ctx) => {
+  if (ctx.from.id !== config.adminId) {
+    return ctx.answerCbQuery('У вас нет прав для этого действия.').catch(() => {});
+  }
+  const tickets = loadTickets();
+  const inBacklog = tickets.items.filter(t => t.status === 'APPROVED' || t.status === 'IN_PROGRESS');
+  if (inBacklog.length === 0) {
+    return ctx.answerCbQuery('В бэклоге нет задач для отзыва.').catch(() => {});
+  }
+  for (const t of inBacklog) {
+    t.status = 'PENDING';
+    delete t.approvedAt;
+    delete t.pendingAiFix;
+  }
+  saveTickets(tickets);
+  syncBacklog(tickets);
+
+  await ctx.answerCbQuery(`Отозвано ${inBacklog.length} задач!`).catch(() => {});
+  ctx.reply(
+    `↩️ *Все задачи из бэклога (${inBacklog.length} шт.) успешно отозваны* и возвращены в статус «На проверке»!`,
+    { parse_mode: 'Markdown', ...getAdminKeyboard() }
+  );
 });
 
 bot.action(/^build_ticket:(\d+)$/, async (ctx) => {
@@ -1092,7 +1184,8 @@ function showPendingTickets(ctx) {
   for (const t of pending) {
     const author = t.user?.username ? `@${t.user.username}` : (t.user?.fullName || 'Аноним');
     const keyboard = Markup.inlineKeyboard([
-      [Markup.button.callback('🤖 Фикс Gemini', `ai_fix:${t.id}`), Markup.button.callback('✅ В бэклог', `approve:${t.id}`)],
+      [Markup.button.callback('✅ Одобрить и исправить через ИИ', `approve:${t.id}`)],
+      [Markup.button.callback('📁 В бэклог (без ИИ)', `approve_manual:${t.id}`)],
       [Markup.button.callback('✨ Уже исправлено', `fixed:${t.id}`), Markup.button.callback('🔁 Дубликат', `dup:${t.id}`)],
       [Markup.button.callback('❌ Отклонить', `reject:${t.id}`)]
     ]);
@@ -1105,16 +1198,85 @@ function showPendingTickets(ctx) {
 
 function showBacklog(ctx) {
   const tickets = loadTickets();
-  const approved = tickets.items.filter(t => t.status === 'APPROVED');
+  const approved = tickets.items.filter(t => t.status === 'APPROVED' || t.status === 'IN_PROGRESS');
   const released = tickets.items.filter(t => t.status === 'RELEASED');
+
+  if (ctx.from.id !== config.adminId) {
+    return ctx.reply(
+      `📌 *Текущий бэклог задач DMTerm*\n\n` +
+      `В разработке: *${approved.length}*\n` +
+      `Выпущено в релиз: *${released.length}*\n\n` +
+      (approved.length > 0 ? approved.map(t => `• *#${t.id}*: ${t.text.slice(0, 70)}`).join('\n') : '_Очередь задач пуста._'),
+      { parse_mode: 'Markdown', ...getMainKeyboard(ctx.from.id) }
+    );
+  }
+
+  if (approved.length === 0) {
+    return ctx.reply(
+      `📌 *Бэклог задач пуст.*\nВыпущено в релиз: *${released.length}* тикетов.`,
+      getAdminKeyboard()
+    );
+  }
+
   ctx.reply(
-    `📌 *Текущий бэклог задач DMTerm*\n\n` +
-    `В разработке: *${approved.length}*\n` +
-    `Выпущено в релиз: *${released.length}*\n\n` +
-    (approved.length > 0 ? approved.map(t => `• *#${t.id}*: ${t.text.slice(0, 70)}`).join('\n') : '_Очередь задач пуста._'),
-    { parse_mode: 'Markdown', ...getMainKeyboard(ctx.from.id) }
+    `📌 *Управление бэклогом задач (${approved.length} в очереди):*\nВы можете запустить ИИ-исправление, отозвать задачу обратно на рассмотрение или отклонить:`,
+    { parse_mode: 'Markdown' }
   );
+
+  for (const t of approved) {
+    const author = t.user?.username ? `@${t.user.username}` : (t.user?.fullName || 'Тестировщик');
+    const keyboard = Markup.inlineKeyboard([
+      [
+        Markup.button.callback(`🤖 Запустить ИИ #${t.id}`, `ai_fix:${t.id}`),
+        Markup.button.callback(`↩️ Отозвать #${t.id}`, `revoke:${t.id}`)
+      ],
+      [
+        Markup.button.callback(`❌ Отклонить #${t.id}`, `reject:${t.id}`)
+      ]
+    ]);
+    ctx.reply(
+      `*Тикет #${t.id}* от ${author} (${t.approvedAt || t.createdAt}):\n\`\`\`\n${t.text}\n\`\`\``,
+      { parse_mode: 'Markdown', ...keyboard }
+    );
+  }
+
+  const allActionsKeyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('↩️ Отозвать ВСЕ задачи из бэклога', 'revoke_all_backlog')]
+  ]);
+  ctx.reply('⚙️ *Массовые действия над бэклогом:*', { parse_mode: 'Markdown', ...allActionsKeyboard });
 }
+
+bot.command('revoke', async (ctx) => {
+  if (ctx.from.id !== config.adminId) return;
+  const arg = ctx.message.text.split(/\s+/)[1]?.trim();
+  const tickets = loadTickets();
+
+  if (arg === 'all') {
+    const inBacklog = tickets.items.filter(t => t.status === 'APPROVED' || t.status === 'IN_PROGRESS');
+    for (const t of inBacklog) {
+      t.status = 'PENDING';
+      delete t.approvedAt;
+      delete t.pendingAiFix;
+    }
+    saveTickets(tickets);
+    syncBacklog(tickets);
+    return ctx.reply(`↩️ Все задачи из бэклога (${inBacklog.length} шт.) отозваны в статус «На проверке».`, getAdminKeyboard());
+  }
+
+  const ticketId = Number(arg);
+  if (!ticketId) {
+    return ctx.reply('Использование: `/revoke <id>` (например `/revoke 5`) или `/revoke all`', { parse_mode: 'Markdown' });
+  }
+  const ticket = tickets.items.find(t => t.id === ticketId);
+  if (!ticket) return ctx.reply(`Тикет #${ticketId} не найден.`);
+
+  ticket.status = 'PENDING';
+  delete ticket.approvedAt;
+  delete ticket.pendingAiFix;
+  saveTickets(tickets);
+  syncBacklog(tickets);
+  ctx.reply(`↩️ Тикет *#${ticketId}* отозван из бэклога и возвращен в статус «На проверке».`, { parse_mode: 'Markdown' });
+});
 
 async function showAIStatus(ctx) {
   if (ctx.from.id !== config.adminId) return;

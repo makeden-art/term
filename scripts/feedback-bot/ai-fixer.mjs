@@ -8,34 +8,52 @@ const execAsync = promisify(exec);
 export async function callAI(messages, config, modelOverride = null) {
   const baseUrl = (config.aiBaseUrl || 'http://192.168.88.14:8045/v1').replace(/\/+$/, '');
   const apiKey = config.aiApiKey || 'sk-ec6c5bbf52f840f9b353da7295a4b7d9';
-  const model = modelOverride || config.aiModel || 'gemini-3.8-flash-tiered';
+  const preferredModel = modelOverride || config.aiModel || 'gemini-3.8-flash-tiered';
 
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      tool_choice: 'none',
-      max_tokens: 3000,
-      temperature: 0.2
-    })
-  });
+  const candidateModels = [
+    preferredModel,
+    'gemini-3.5-flash-high',
+    'claude-sonnet-4-6-thinking'
+  ].filter((v, i, a) => a.indexOf(v) === i);
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`AI API error ${res.status}: ${errText}`);
+  let lastError = null;
+  for (const model of candidateModels) {
+    try {
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          tools: [],
+          max_tokens: 8000,
+          temperature: 0.2
+        })
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`AI API error ${res.status}: ${errText}`);
+      }
+
+      const data = await res.json();
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) {
+        throw new Error(`AI API returned empty response: ${JSON.stringify(data)}`);
+      }
+      if (content.includes('The model could not complete a tool call')) {
+        throw new Error(`AI model tool call error: ${content}`);
+      }
+      return { content, model: data.model || model };
+    } catch (err) {
+      console.warn(`[ai-fixer] Model ${model} failed (${err.message}). Trying fallback model...`);
+      lastError = err;
+    }
   }
-
-  const data = await res.json();
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error(`AI API returned empty response: ${JSON.stringify(data)}`);
-  }
-  return { content, model: data.model || model };
+  throw lastError;
 }
 
 export function getProjectFiles(projectDir) {
