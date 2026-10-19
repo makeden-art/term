@@ -29,6 +29,7 @@ export function SessionSettings({
   identityCandidates: { path: string; name: string }[];
   chooseIdentity: (kind: "target" | string) => Promise<void>;
   sessionSettingsRef: React.RefObject<HTMLDivElement>;
+  onOpenLogs?: () => void;
 }) {
   const jumpCount = activeSession.jumpProxies?.length || 0;
   const fwCount = activeSession.localForwardsList?.length || 0;
@@ -60,6 +61,20 @@ export function SessionSettings({
         <div className="muted" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, color: isExpanded ? "var(--muted)" : "rgba(255,255,255,0.7)" }}>
           <span style={{ fontSize: 14 }}>{isExpanded ? "▾" : "▴"}</span> Настройки активной сессии ({activeSession.kind || "ssh"})
         </div>
+        {onOpenLogs && (
+          <button
+            type="button"
+            className="btn secondary"
+            style={{ fontSize: 11, padding: "2px 8px" }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenLogs();
+            }}
+            title="Открыть защищённый журнал сессий для этого сервера"
+          >
+            📜 Логи сессии
+          </button>
+        )}
       </div>
       
       {isExpanded && (

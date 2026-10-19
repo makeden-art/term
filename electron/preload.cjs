@@ -49,6 +49,10 @@ contextBridge.exposeInMainWorld("api", {
   sftpUpload: (req) => ipcRenderer.invoke("sftp:upload", req),
   localList: (req) => ipcRenderer.invoke("local:list", req),
   sftpDownloadDirect: (req) => ipcRenderer.invoke("sftp:downloadDirect", req),
-  sftpUploadDirect: (req) => ipcRenderer.invoke("sftp:uploadDirect", req)
+  sftpUploadDirect: (req) => ipcRenderer.invoke("sftp:uploadDirect", req),
+  logsList: (req) => ipcRenderer.invoke("logs:list", req),
+  logsRead: (req) => ipcRenderer.invoke("logs:read", req),
+  logsDelete: (req) => ipcRenderer.invoke("logs:delete", req),
+  logsClear: (req) => ipcRenderer.invoke("logs:clear", req)
 });
 
