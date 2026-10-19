@@ -20,6 +20,7 @@ import { useSessionContext } from "./SessionContext";
 import { SessionSettings } from "./SessionSettings";
 import { getFlatTree, updateSplitRatioByPath } from "./layoutTree";
 import { WorkspacesBlock } from "./WorkspacesBlock";
+import { SessionLogsModal } from "./SessionLogsModal";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -126,6 +127,8 @@ export function App() {
   const [identityCandidates, setIdentityCandidates] = useState<{ path: string; name: string }[]>([]);
   const [focusedPaneId, setFocusedPaneId] = useState<string | null>(null);
   const terminalWrapRef = useRef<HTMLDivElement>(null);
+  const [showLogsModal, setShowLogsModal] = useState<boolean>(false);
+  const [logsModalSessionId, setLogsModalSessionId] = useState<string | undefined>(undefined);
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>(() => {
     try {
@@ -3876,6 +3879,10 @@ export function App() {
             identityCandidates={identityCandidates}
             chooseIdentity={chooseIdentity}
             sessionSettingsRef={sessionSettingsRef}
+            onOpenLogs={() => {
+              setLogsModalSessionId(activeSession?.id);
+              setShowLogsModal(true);
+            }}
           />
         ) : null}
         <SftpPanel
@@ -3943,6 +3950,17 @@ export function App() {
         >
           SFTP
         </button>
+        <button 
+          type="button" 
+          className={`rightDockHandle ${showLogsModal ? "open" : ""}`}
+          onClick={() => {
+            setLogsModalSessionId(activeSession?.id);
+            setShowLogsModal(true);
+          }}
+          title="Защищённый журнал сессий (AES-256)"
+        >
+          Логи
+        </button>
       </div>
       <CommandsPanel
         open={showCommandsPanel}
@@ -3962,6 +3980,12 @@ export function App() {
           setCommandEditorOpen(true);
         }}
         onDelete={(c) => setSavedCommands((prev) => prev.filter((x) => x.id !== c.id))}
+      />
+      <SessionLogsModal
+        open={showLogsModal}
+        initialSessionId={logsModalSessionId}
+        sessions={sessions}
+        onClose={() => setShowLogsModal(false)}
       />
     </div>
   );

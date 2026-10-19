@@ -238,12 +238,72 @@ const ptys = new Map();
 const ptyAuto = new Map();
 /** @type {Map<string, any>} */
 const ptySession = new Map();
+/** @type {Map<string, { id: string, sessionId: string, sessionName: string, host: string, user: string, startTime: number, chunks: string[] }>} */
+const ptyLogs = new Map();
+
+function stripAnsi(str) {
+  return String(str || "").replace(
+    /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g,
+    ""
+  );
+}
+
+function getSessionLogsDir() {
+  const p = path.join(app.getPath("userData"), "protected_session_logs");
+  if (!fsSync.existsSync(p)) {
+    fsSync.mkdirSync(p, { recursive: true });
+  }
+  return p;
+}
+
+function getLogEncryptionKey() {
+  if (vaultState.key) return vaultState.key;
+  const seed = path.join(app.getPath("userData"), "dmterm_log_secret_v1");
+  return crypto.createHash("sha256").update(seed).digest();
+}
+
+async function saveEncryptedSessionLog(logData) {
+  try {
+    const logsDir = getSessionLogsDir();
+    const filePath = path.join(logsDir, `${logData.id}.dmterm_log`);
+    const key = getLogEncryptionKey();
+    const encrypted = aesGcmEncrypt(key, JSON.stringify(logData));
+    await fs.writeFile(filePath, JSON.stringify(encrypted), "utf8");
+  } catch (e) {
+    console.error("saveEncryptedSessionLog error:", e);
+  }
+}
 
 function teardownPty(id) {
   const existed = ptys.has(id);
   ptys.delete(id);
   ptyAuto.delete(id);
   ptySession.delete(id);
+
+  const al = ptyLogs.get(id);
+  if (al) {
+    ptyLogs.delete(id);
+    if (al.chunks.length > 0) {
+      const endTime = Date.now();
+      const raw = al.chunks.join("");
+      const clean = stripAnsi(raw);
+      const lines = clean.split("\n");
+      const logData = {
+        id: al.id,
+        sessionId: al.sessionId,
+        sessionName: al.sessionName,
+        host: al.host,
+        user: al.user,
+        startTime: al.startTime,
+        endTime,
+        durationSec: Math.max(1, Math.round((endTime - al.startTime) / 1000)),
+        linesCount: lines.length,
+        text: clean
+      };
+      void saveEncryptedSessionLog(logData);
+    }
+  }
+
   if (!existed) return;
   for (const w of BrowserWindow.getAllWindows()) {
     w.webContents.send("pty:exit", { id });
@@ -252,15 +312,18 @@ function teardownPty(id) {
 
 /** Kill every PTY so ssh/cmd/powershell trees do not survive after the app exits (Windows in particular). */
 function disposeAllPtyProcesses() {
-  for (const p of ptys.values()) {
+  for (const [id, p] of ptys.entries()) {
     try {
       p.kill();
     } catch {}
+    teardownPty(id);
   }
   ptys.clear();
   ptyAuto.clear();
   ptySession.clear();
+  ptyLogs.clear();
 }
+
 
 function configPath() {
   return path.join(app.getPath("userData"), "dmterm.config.json");
@@ -1765,7 +1828,31 @@ ipcMain.handle("pty:start", async (_evt, req) => {
   ptyAuto.set(id, {});
   ptySession.set(id, session || null);
 
+  const logSessionId = session?.id || "local";
+  const logSessionName = session?.name || session?.host || (session?.kind === "local" ? "Локальный терминал" : "Сессия");
+  const logHost = session?.host || "localhost";
+  const logUser = session?.user || "";
+  const logStartTime = Date.now();
+
+  ptyLogs.set(id, {
+    id: `${logSessionId}_${logStartTime}`,
+    sessionId: logSessionId,
+    sessionName: logSessionName,
+    host: logHost,
+    user: logUser,
+    startTime: logStartTime,
+    chunks: []
+  });
+
   p.onData((data) => {
+    const al = ptyLogs.get(id);
+    if (al) {
+      al.chunks.push(data);
+      if (al.chunks.length > 25000) {
+        al.chunks.shift();
+      }
+    }
+
     // Auto-auth for SSH using vault secrets (after master password unlock).
     try {
       if (session?.kind === "ssh" && session.id && vaultUnlocked()) {
@@ -2278,5 +2365,110 @@ ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remot
     }
   }
 });
+
+ipcMain.handle("logs:list", async (_evt, req) => {
+  try {
+    const logsDir = getSessionLogsDir();
+    const files = await fs.readdir(logsDir);
+    const targetSessionId = req?.sessionId;
+    const result = [];
+    const key = getLogEncryptionKey();
+
+    for (const file of files) {
+      if (!file.endsWith(".dmterm_log")) continue;
+      try {
+        const filePath = path.join(logsDir, file);
+        const stat = await fs.stat(filePath);
+        const raw = await fs.readFile(filePath, "utf8");
+        const encrypted = JSON.parse(raw);
+        const decrypted = aesGcmDecrypt(key, encrypted);
+        const log = JSON.parse(decrypted);
+
+        if (targetSessionId && log.sessionId !== targetSessionId) {
+          continue;
+        }
+
+        result.push({
+          id: log.id,
+          sessionId: log.sessionId,
+          sessionName: log.sessionName,
+          host: log.host,
+          user: log.user,
+          startTime: log.startTime,
+          endTime: log.endTime,
+          durationSec: log.durationSec,
+          linesCount: log.linesCount,
+          sizeBytes: stat.size
+        });
+      } catch {
+        // Skip unreadable or corrupt file
+      }
+    }
+
+    result.sort((a, b) => b.startTime - a.startTime);
+    return { ok: true, logs: result };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("logs:read", async (_evt, { logId }) => {
+  try {
+    if (!logId) return { ok: false, error: "Missing logId" };
+    const logsDir = getSessionLogsDir();
+    const filePath = path.join(logsDir, `${logId}.dmterm_log`);
+    const key = getLogEncryptionKey();
+    const raw = await fs.readFile(filePath, "utf8");
+    const encrypted = JSON.parse(raw);
+    const decrypted = aesGcmDecrypt(key, encrypted);
+    const log = JSON.parse(decrypted);
+    return { ok: true, log };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("logs:delete", async (_evt, { logId }) => {
+  try {
+    if (!logId) return { ok: false, error: "Missing logId" };
+    const logsDir = getSessionLogsDir();
+    const filePath = path.join(logsDir, `${logId}.dmterm_log`);
+    await fs.unlink(filePath);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("logs:clear", async (_evt, req) => {
+  try {
+    const logsDir = getSessionLogsDir();
+    const files = await fs.readdir(logsDir);
+    const targetSessionId = req?.sessionId;
+    const key = getLogEncryptionKey();
+
+    for (const file of files) {
+      if (!file.endsWith(".dmterm_log")) continue;
+      const filePath = path.join(logsDir, file);
+      if (!targetSessionId) {
+        await fs.unlink(filePath);
+      } else {
+        try {
+          const raw = await fs.readFile(filePath, "utf8");
+          const encrypted = JSON.parse(raw);
+          const decrypted = aesGcmDecrypt(key, encrypted);
+          const log = JSON.parse(decrypted);
+          if (log.sessionId === targetSessionId) {
+            await fs.unlink(filePath);
+          }
+        } catch {}
+      }
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
 
 
