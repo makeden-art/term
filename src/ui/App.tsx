@@ -1,5 +1,5 @@
 import { Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { SavedCommand, Session, Tab, SplitNode, TabPane } from "./models";
+import type { SavedCommand, Session, Tab, SplitNode, TabPane, Workspace } from "./models";
 import {
   buildGroupForest,
   collectIdsUnderNode,
@@ -19,6 +19,7 @@ import { CommandsPanel } from "./CommandsPanel";
 import { useSessionContext } from "./SessionContext";
 import { SessionSettings } from "./SessionSettings";
 import { getFlatTree, updateSplitRatioByPath } from "./layoutTree";
+import { WorkspacesBlock } from "./WorkspacesBlock";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -125,6 +126,23 @@ export function App() {
   const [identityCandidates, setIdentityCandidates] = useState<{ path: string; name: string }[]>([]);
   const [focusedPaneId, setFocusedPaneId] = useState<string | null>(null);
   const terminalWrapRef = useRef<HTMLDivElement>(null);
+
+  const [workspaces, setWorkspaces] = useState<Workspace[]>(() => {
+    try {
+      const raw = localStorage.getItem("dmterm:workspaces");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dmterm:workspaces", JSON.stringify(workspaces));
+    } catch {}
+  }, [workspaces]);
 
   const isTabBroadcast = activeTab?.broadcast ?? (activeTab?.layout === "mux");
   const toggleBroadcast = useCallback(() => {
@@ -1332,6 +1350,101 @@ export function App() {
     setTabs((t) => [tab, ...t]);
     setActiveTabId(tab.id);
   };
+
+  const handleSaveWorkspace = useCallback((ws: Workspace) => {
+    setWorkspaces((prev) => {
+      const idx = prev.findIndex((w) => w.id === ws.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = ws;
+        return copy;
+      }
+      return [ws, ...prev];
+    });
+    setToast(`Рабочее пространство «${ws.name}» сохранено`);
+    window.setTimeout(() => setToast(""), 1200);
+  }, []);
+
+  const handleDeleteWorkspace = useCallback((id: string) => {
+    setWorkspaces((prev) => prev.filter((w) => w.id !== id));
+  }, []);
+
+  const handleOpenWorkspace = useCallback(async (ws: Workspace) => {
+    const targetSessions = ws.sessionIds
+      .map((id) => sessions.find((s) => s.id === id))
+      .filter(Boolean) as Session[];
+    if (targetSessions.length === 0) {
+      setToast("В этом рабочем пространстве нет доступных серверов");
+      return;
+    }
+
+    const needsVault = targetSessions.some((s) => (s.authType ?? "password") === "password");
+    if (needsVault) {
+      const ok = await ensureVaultUnlocked();
+      if (!ok) return;
+    }
+
+    setToast(`Подключение к рабочему пространству «${ws.name}»…`);
+
+    const panes: Tab["panes"] = [];
+    for (const s of targetSessions) {
+      const tmuxSession = s.useTmux
+        ? (String(s.tmuxSession || "").trim() || defaultTmuxNameFor(s))
+        : "";
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await window.api.ptyStart({
+          cols: 120,
+          rows: 30,
+          session: {
+            kind: "ssh",
+            id: s.id,
+            authType: s.authType ?? "password",
+            host: s.host,
+            port: s.port,
+            user: s.user,
+            identityFile: s.identityFile,
+            keyPassphrase: s.keyPassphrase || s.password,
+            forwardX11: s.forwardX11,
+            forwardX11Trusted: s.forwardX11Trusted,
+            jumpProxy: s.jumpProxy,
+            jumpIdentityFile: s.jumpIdentityFile,
+            jumpProxies: s.jumpProxies?.map(j => {
+              if (j.linkedSessionId) {
+                const ls = sessions.find(x => x.id === j.linkedSessionId);
+                if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
+              }
+              return j;
+            }),
+            localForwards: s.localForwards,
+            localForwardsList: s.localForwardsList,
+            useTmux: !!s.useTmux,
+            tmuxSession
+          }
+        });
+        panes.push({ ptyId: res.id, title: s.name || s.host, sessionId: s.id });
+      } catch (e: any) {
+        console.error(`Failed to start session ${s.id}:`, e);
+      }
+    }
+
+    if (panes.length === 0) {
+      setToast("Не удалось подключиться к серверам");
+      return;
+    }
+
+    const newTab: Tab = {
+      id: newId(),
+      title: ws.name,
+      layout: ws.layout || "split",
+      panes
+    };
+    setTabs((t) => [newTab, ...t]);
+    setActiveTabId(newTab.id);
+    setToast(`Рабочее пространство «${ws.name}» открыто!`);
+    window.setTimeout(() => setToast(""), 1200);
+  }, [sessions, ensureVaultUnlocked]);
+
 
   // Persist open tabs so we can restore them on next launch.
   useEffect(() => {
@@ -3293,6 +3406,15 @@ export function App() {
             </div>
           ) : null}
           </div>
+
+        <WorkspacesBlock
+          workspaces={workspaces}
+          sessions={sessions}
+          activeTab={activeTab}
+          onOpenWorkspace={handleOpenWorkspace}
+          onSaveWorkspace={handleSaveWorkspace}
+          onDeleteWorkspace={handleDeleteWorkspace}
+        />
 
         <FullSessionSidebarTree {...sidebarTreeProps} />
 

@@ -67,3 +67,13 @@ export type Tab = {
 /** Сохранённые команды для вставки в терминал (локально). */
 export type SavedCommand = { id: string; title: string; body: string; group?: string };
 
+/** Сохранённое рабочее пространство (набор серверов для совместного открытия). */
+export type Workspace = {
+  id: string;
+  name: string;
+  description?: string;
+  sessionIds: string[];
+  layout?: "split" | "mux";
+};
+
+

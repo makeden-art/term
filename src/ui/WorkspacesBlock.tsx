@@ -1,0 +1,407 @@
+import { memo, useMemo, useState } from "react";
+import type { Session, Tab, Workspace } from "./models";
+
+export interface WorkspacesBlockProps {
+  workspaces: Workspace[];
+  sessions: Session[];
+  activeTab: Tab | null;
+  onOpenWorkspace: (ws: Workspace) => void | Promise<void>;
+  onSaveWorkspace: (ws: Workspace) => void;
+  onDeleteWorkspace: (id: string) => void;
+}
+
+export const WorkspacesBlock = memo(function WorkspacesBlock({
+  workspaces,
+  sessions,
+  activeTab,
+  onOpenWorkspace,
+  onSaveWorkspace,
+  onDeleteWorkspace
+}: WorkspacesBlockProps) {
+  const [collapsed, setCollapsed] = useState<boolean>(false);
+  const [modalOpen, setModalOpen] = useState<boolean>(false);
+  const [editingWs, setEditingWs] = useState<Workspace | null>(null);
+
+  // Form state inside modal
+  const [name, setName] = useState<string>("");
+  const [description, setDescription] = useState<string>("");
+  const [selectedSessionIds, setSelectedSessionIds] = useState<Record<string, boolean>>({});
+  const [layout, setLayout] = useState<"split" | "mux">("split");
+  const [searchFilter, setSearchFilter] = useState<string>("");
+
+  const sessionMap = useMemo(() => {
+    return new Map<string, Session>(sessions.map((s) => [s.id, s]));
+  }, [sessions]);
+
+  const openCreateModal = () => {
+    setEditingWs(null);
+    setName("");
+    setDescription("");
+    setLayout("split");
+    setSearchFilter("");
+
+    // If active tab has panes with sessions, pre-select them!
+    const activeSessionIds: Record<string, boolean> = {};
+    if (activeTab?.panes) {
+      for (const p of activeTab.panes) {
+        if (p.sessionId) {
+          activeSessionIds[p.sessionId] = true;
+        }
+      }
+    }
+    setSelectedSessionIds(activeSessionIds);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (ws: Workspace) => {
+    setEditingWs(ws);
+    setName(ws.name);
+    setDescription(ws.description || "");
+    setLayout(ws.layout || "split");
+    setSearchFilter("");
+    const sel: Record<string, boolean> = {};
+    for (const sid of ws.sessionIds) {
+      sel[sid] = true;
+    }
+    setSelectedSessionIds(sel);
+    setModalOpen(true);
+  };
+
+  const handleSave = () => {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    const sessionIds = Object.keys(selectedSessionIds).filter((id) => selectedSessionIds[id]);
+    if (sessionIds.length === 0) return;
+
+    const ws: Workspace = {
+      id: editingWs?.id || `ws-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      name: trimmedName,
+      description: description.trim(),
+      sessionIds,
+      layout
+    };
+    onSaveWorkspace(ws);
+    setModalOpen(false);
+  };
+
+  const filteredSessions = useMemo(() => {
+    const q = searchFilter.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((s) => {
+      const n = (s.name || "").toLowerCase();
+      const h = (s.host || "").toLowerCase();
+      const u = (s.user || "").toLowerCase();
+      const g = (s.group || "").toLowerCase();
+      return n.includes(q) || h.includes(q) || u.includes(q) || g.includes(q);
+    });
+  }, [sessions, searchFilter]);
+
+  return (
+    <>
+      <div className="card row" style={{ marginBottom: 8 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            cursor: "pointer",
+            userSelect: "none"
+          }}
+          onClick={() => setCollapsed((v) => !v)}
+        >
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span className="icon" style={{ fontSize: 11 }}>
+              {collapsed ? "▸" : "▾"}
+            </span>
+            <span style={{ fontSize: 13, fontWeight: 600 }}>🗂️ Рабочие пространства</span>
+            <span className="miniBadge" style={{ fontSize: 10, padding: "1px 6px" }}>
+              {workspaces.length}
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: 4 }} onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="iconBtn"
+              style={{ padding: "2px 6px", fontSize: 12 }}
+              onClick={openCreateModal}
+              title="Создать новое рабочее пространство"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        {!collapsed && (
+          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+            {workspaces.length === 0 ? (
+              <div className="muted" style={{ fontSize: 11, padding: "4px 2px" }}>
+                Нет сохранённых пространств. Нажмите <b>+</b> для создания набора серверов.
+              </div>
+            ) : (
+              workspaces.map((ws) => {
+                const count = ws.sessionIds.length;
+                const names = ws.sessionIds
+                  .map((id) => sessionMap.get(id)?.name || sessionMap.get(id)?.host)
+                  .filter(Boolean)
+                  .slice(0, 3)
+                  .join(", ");
+                const previewText = count > 3 ? `${names}… (+${count - 3})` : names;
+
+                return (
+                  <div
+                    key={ws.id}
+                    className="sessionItem"
+                    style={{
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 6
+                    }}
+                    onDoubleClick={() => void onOpenWorkspace(ws)}
+                    title="Двойной клик: подключиться ко всем серверам"
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontWeight: 500,
+                          fontSize: 12
+                        }}
+                      >
+                        <span>🗂️</span>
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {ws.name}
+                        </span>
+                      </div>
+                      <div
+                        className="muted"
+                        style={{
+                          fontSize: 10,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          marginTop: 2
+                        }}
+                      >
+                        {count} {count === 1 ? "сервер" : count < 5 ? "сервера" : "серверов"}: {previewText}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 3, flex: "0 0 auto" }}>
+                      <button
+                        type="button"
+                        className="iconBtn"
+                        style={{ padding: "3px 6px", fontSize: 11 }}
+                        onClick={() => void onOpenWorkspace(ws)}
+                        title="Подключиться ко всем серверам"
+                      >
+                        ▶
+                      </button>
+                      <button
+                        type="button"
+                        className="iconBtn"
+                        style={{ padding: "3px 6px", fontSize: 11 }}
+                        onClick={() => openEditModal(ws)}
+                        title="Редактировать"
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        type="button"
+                        className="iconBtn"
+                        style={{ padding: "3px 6px", fontSize: 11 }}
+                        onClick={() => {
+                          if (window.confirm(`Удалить рабочее пространство «${ws.name}»?`)) {
+                            onDeleteWorkspace(ws.id);
+                          }
+                        }}
+                        title="Удалить"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modal: Create / Edit Workspace */}
+      {modalOpen && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 10000,
+            background: "rgba(0,0,0,0.65)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16
+          }}
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            className="card"
+            style={{
+              width: "100%",
+              maxWidth: 520,
+              maxHeight: "85vh",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              padding: 18,
+              boxShadow: "0 12px 36px rgba(0,0,0,0.6)"
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ fontSize: 15, fontWeight: 600 }}>
+                {editingWs ? "Редактировать рабочее пространство" : "Новое рабочее пространство (Workspace)"}
+              </div>
+              <button
+                type="button"
+                className="iconBtn"
+                onClick={() => setModalOpen(false)}
+                style={{ fontSize: 16, padding: "2px 8px" }}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="field">
+              <label>Название пространства</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="например, Production Cluster или Monitoring Stack"
+                autoFocus
+              />
+            </div>
+
+            <div className="field">
+              <label>Расположение терминалов</label>
+              <select value={layout} onChange={(e) => setLayout(e.target.value as "split" | "mux")}>
+                <option value="split">Сплит (разделение по сетке / горизонтали)</option>
+                <option value="mux">Мультиплекс (стек с разделителями)</option>
+              </select>
+            </div>
+
+            <div className="field" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                <label style={{ margin: 0 }}>
+                  Выберите серверы ({Object.values(selectedSessionIds).filter(Boolean).length} выбрано)
+                </label>
+                <div style={{ display: "flex", gap: 8, fontSize: 11 }}>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ padding: "2px 6px", fontSize: 10 }}
+                    onClick={() => {
+                      const sel: Record<string, boolean> = {};
+                      for (const s of sessions) sel[s.id] = true;
+                      setSelectedSessionIds(sel);
+                    }}
+                  >
+                    Выбрать все
+                  </button>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ padding: "2px 6px", fontSize: 10 }}
+                    onClick={() => setSelectedSessionIds({})}
+                  >
+                    Снять все
+                  </button>
+                </div>
+              </div>
+
+              <input
+                style={{ marginBottom: 8, fontSize: 12, padding: "4px 8px" }}
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                placeholder="Быстрый поиск серверов..."
+              />
+
+              <div
+                style={{
+                  flex: 1,
+                  overflowY: "auto",
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  background: "rgba(0,0,0,0.15)",
+                  maxHeight: 220,
+                  padding: 6
+                }}
+              >
+                {filteredSessions.length === 0 ? (
+                  <div className="muted" style={{ padding: 10, textAlign: "center", fontSize: 12 }}>
+                    Серверы не найдены
+                  </div>
+                ) : (
+                  filteredSessions.map((s) => {
+                    const isChecked = !!selectedSessionIds[s.id];
+                    return (
+                      <label
+                        key={s.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "5px 8px",
+                          borderRadius: 4,
+                          cursor: "pointer",
+                          userSelect: "none",
+                          background: isChecked ? "rgba(78, 161, 255, 0.12)" : "transparent",
+                          marginBottom: 2
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            const val = e.target.checked;
+                            setSelectedSessionIds((m) => ({ ...m, [s.id]: val }));
+                          }}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 500 }}>
+                            {s.name || `${s.user ? s.user + "@" : ""}${s.host}`}
+                          </div>
+                          <div className="muted" style={{ fontSize: 10 }}>
+                            {s.user ? `${s.user}@` : ""}{s.host}{s.port ? `:${s.port}` : ""}{s.group ? ` • [${s.group}]` : ""}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+              <button type="button" className="btn secondary" onClick={() => setModalOpen(false)}>
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={handleSave}
+                disabled={!name.trim() || Object.values(selectedSessionIds).filter(Boolean).length === 0}
+              >
+                {editingWs ? "Сохранить изменения" : "Создать Workspace"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+});
