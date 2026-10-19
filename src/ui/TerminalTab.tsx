@@ -178,6 +178,7 @@ export const TerminalTab = memo(function TerminalTab({
       if (resizeTimer != null) window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
       el.removeEventListener("contextmenu", onContextMenu);
+      el.removeEventListener("mousedown", onMouseDown, true);
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
