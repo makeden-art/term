@@ -14,7 +14,8 @@ export function SessionSettings({
   setToast,
   identityCandidates,
   chooseIdentity,
-  sessionSettingsRef
+  sessionSettingsRef,
+  onOpenLogs
 }: {
   isExpanded: boolean;
   onToggle: () => void;
