@@ -116,12 +116,22 @@ async function main() {
   const existingAsset = (release.assets || []).find(a => a.name === appImageName);
   if (existingAsset) {
     console.log(`[publish] Asset ${appImageName} already uploaded: ${existingAsset.browser_download_url}`);
-    return;
+  } else {
+    console.log(`[publish] Uploading ${appImageName} (${(fs.statSync(appImagePath).size / (1024 * 1024)).toFixed(1)} MB)...`);
+    const asset = await uploadFile(release.upload_url, appImagePath, appImageName);
+    console.log(`[publish] Successfully uploaded! URL: ${asset.browser_download_url || 'OK'}`);
   }
 
-  console.log(`[publish] Uploading ${appImageName} (${(fs.statSync(appImagePath).size / (1024 * 1024)).toFixed(1)} MB)...`);
-  const asset = await uploadFile(release.upload_url, appImagePath, appImageName);
-  console.log(`[publish] Successfully uploaded! URL: ${asset.browser_download_url || 'OK'}`);
+  // Also upload generic DMTerm.AppImage for permanent one-line curl download
+  const genericName = 'DMTerm.AppImage';
+  const existingGeneric = (release.assets || []).find(a => a.name === genericName);
+  if (existingGeneric) {
+    console.log(`[publish] Asset ${genericName} already uploaded: ${existingGeneric.browser_download_url}`);
+  } else {
+    console.log(`[publish] Uploading generic ${genericName}...`);
+    const genAsset = await uploadFile(release.upload_url, appImagePath, genericName);
+    console.log(`[publish] Successfully uploaded generic! URL: ${genAsset.browser_download_url || 'OK'}`);
+  }
 }
 
 main().catch(err => {
