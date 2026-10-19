@@ -18,6 +18,7 @@ import { SftpPanel } from "./SftpPanel";
 import { CommandsPanel } from "./CommandsPanel";
 import { useSessionContext } from "./SessionContext";
 import { SessionSettings } from "./SessionSettings";
+import { getFlatTree, updateSplitRatioByPath } from "./layoutTree";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -122,6 +123,101 @@ export function App() {
   const [topMenuOpen, setTopMenuOpen] = useState<null | "file" | "edit" | "view" | "window" | "help">(null);
   const [topMenuPos, setTopMenuPos] = useState<null | { x: number; y: number }>(null);
   const [identityCandidates, setIdentityCandidates] = useState<{ path: string; name: string }[]>([]);
+  const [focusedPaneId, setFocusedPaneId] = useState<string | null>(null);
+  const terminalWrapRef = useRef<HTMLDivElement>(null);
+
+  const isTabBroadcast = activeTab?.broadcast ?? (activeTab?.layout === "mux");
+  const toggleBroadcast = useCallback(() => {
+    if (!activeTabId) return;
+    setTabs((prevTabs) =>
+      prevTabs.map((t) => {
+        if (t.id !== activeTabId) return t;
+        const current = t.broadcast ?? (t.layout === "mux");
+        return { ...t, broadcast: !current };
+      })
+    );
+  }, [activeTabId]);
+
+  const isTabFocusMode = !!(
+    focusedPaneId &&
+    activeTab?.panes?.some((p) => p.ptyId === focusedPaneId)
+  );
+  const toggleFocusMode = useCallback(() => {
+    if (isTabFocusMode) {
+      setFocusedPaneId(null);
+    } else {
+      const focusTarget =
+        splitFocusedPtyIdRef.current ||
+        splitFocusedPtyId ||
+        activeTab?.panes?.[0]?.ptyId ||
+        null;
+      setFocusedPaneId(focusTarget);
+    }
+  }, [isTabFocusMode, splitFocusedPtyId, activeTab]);
+
+  const onResizeHandleMouseDown = useCallback(
+    (
+      e: React.MouseEvent,
+      handle: {
+        path: string;
+        direction: "horizontal" | "vertical";
+        containerLeft: number;
+        containerWidth: number;
+        containerTop: number;
+        containerHeight: number;
+      }
+    ) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const wrapEl = terminalWrapRef.current;
+      if (!wrapEl) return;
+      const rect = wrapEl.getBoundingClientRect();
+      const isH = handle.direction === "horizontal";
+      const subStartPx = isH
+        ? rect.left + (handle.containerLeft / 100) * rect.width
+        : rect.top + (handle.containerTop / 100) * rect.height;
+      const subSizePx = isH
+        ? (handle.containerWidth / 100) * rect.width
+        : (handle.containerHeight / 100) * rect.height;
+
+      if (subSizePx <= 0) return;
+
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = isH ? "col-resize" : "row-resize";
+      document.body.style.userSelect = "none";
+
+      const onMouseMove = (ev: MouseEvent) => {
+        const clientPos = isH ? ev.clientX : ev.clientY;
+        const ratio = (clientPos - subStartPx) / subSizePx;
+        const clamped = Math.max(0.08, Math.min(0.92, ratio));
+        setTabs((prevTabs) =>
+          prevTabs.map((t) => {
+            if (t.id !== activeTabId) return t;
+            const currentTree = t.layoutTree || getFlatTree(t.panes);
+            if (!currentTree) return t;
+            return {
+              ...t,
+              layoutTree: updateSplitRatioByPath(currentTree, handle.path, clamped)
+            };
+          })
+        );
+      };
+
+      const onMouseUp = () => {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("mouseup", onMouseUp);
+        window.dispatchEvent(new Event("resize"));
+      };
+
+      window.addEventListener("mousemove", onMouseMove);
+      window.addEventListener("mouseup", onMouseUp);
+    },
+    [activeTabId]
+  );
+
 
   type PersistedTab =
     | { kind: "ssh"; sessionIds: string[] }
@@ -1603,16 +1699,6 @@ export function App() {
             a: (childA || root.a) as SplitNode | { type: "pane"; ptyId: string },
             b: (childB || root.b) as SplitNode | { type: "pane"; ptyId: string }
          };
-      };
-
-      // Ensure activeTab has a layout tree
-      const getFlatTree = (panes: TabPane[]): Tab["layoutTree"] => {
-        if (panes.length === 0) return undefined;
-        let root: Tab["layoutTree"] = { type: "pane", ptyId: panes[0].ptyId };
-        for (let i = 1; i < panes.length; i++) {
-           root = { type: "split", direction: "horizontal", ratio: i / (i + 1), a: root, b: { type: "pane", ptyId: panes[i].ptyId } };
-        }
-        return root;
       };
 
       const baseTree = toTab.layoutTree || getFlatTree(toTab.panes);
@@ -3319,88 +3405,118 @@ export function App() {
       </div>
 
       <main className="main">
-        <div className={`tabs ${dragTabId ? "dragging" : ""}`}>
-          {tabs.length === 0 ? (
-            <div className="muted" style={{ padding: "8px 10px" }}>
-              Откройте SSH вкладку слева
-            </div>
-          ) : null}
-          {tabs.map((t) => (
-            <div
-              key={t.id}
-              className={`tab ${t.id === activeTabId ? "active" : ""} ${
-                dragOver?.targetId === t.id && (dragOver.intent === "split" || dragOver.intent === "merge") ? "dropSplit" : ""
-              } ${dragOver?.targetId === t.id && dragOver.intent === "before" ? "dropBefore" : ""} ${
-                dragOver?.targetId === t.id && dragOver.intent === "after" ? "dropAfter" : ""
-              }`}
-              onClick={(e) => {
-                if (e.ctrlKey || e.metaKey) {
-                  setSelectedTabIds((m) => ({ ...m, [t.id]: !m[t.id] }));
-                  return;
-                }
-                setSelectedTabIds({});
-                setActiveTabId(t.id);
-              }}
-              onMouseDown={(e) => {
-                // Middle click closes tab (browser-like). Prevents autoscroll.
-                if (e.button === 1) {
-                  e.preventDefault();
-                  if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
-                }
-              }}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
-                }
-              }}
-              draggable
-              onDragStart={(e) => onTabDragStart(e, t.id)}
-              onDragEnd={onTabDragEnd}
-              onDragOver={(e) => onTabDragOver(e, t.id)}
-              onDrop={(e) => onTabDrop(e, t.id)}
-            >
-              <TabTitleLabel tab={t} />
-              {(t.panes || []).length > 1 ? (
-                <button
-                  type="button"
-                  className="tabSplitDirectionToggle"
-                  title={getTabSplitDirection(t.layoutTree) === "horizontal" ? "Сменить на вертикальное расположение (сверху/снизу)" : "Сменить на горизонтальное расположение (слева/справа)"}
+        <div className="tabsContainer">
+          <div className={`tabs ${dragTabId ? "dragging" : ""}`}>
+            {tabs.length === 0 ? (
+              <div className="muted" style={{ padding: "8px 10px" }}>
+                Откройте SSH вкладку слева
+              </div>
+            ) : null}
+            {tabs.map((t) => (
+              <div
+                key={t.id}
+                className={`tab ${t.id === activeTabId ? "active" : ""} ${
+                  dragOver?.targetId === t.id && (dragOver.intent === "split" || dragOver.intent === "merge") ? "dropSplit" : ""
+                } ${dragOver?.targetId === t.id && dragOver.intent === "before" ? "dropBefore" : ""} ${
+                  dragOver?.targetId === t.id && dragOver.intent === "after" ? "dropAfter" : ""
+                }`}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    setSelectedTabIds((m) => ({ ...m, [t.id]: !m[t.id] }));
+                    return;
+                  }
+                  setSelectedTabIds({});
+                  setActiveTabId(t.id);
+                }}
+                onMouseDown={(e) => {
+                  // Middle click closes tab (browser-like). Prevents autoscroll.
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
+                  }
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
+                  }
+                }}
+                draggable
+                onDragStart={(e) => onTabDragStart(e, t.id)}
+                onDragEnd={onTabDragEnd}
+                onDragOver={(e) => onTabDragOver(e, t.id)}
+                onDrop={(e) => onTabDrop(e, t.id)}
+              >
+                <TabTitleLabel tab={t} />
+                {(t.panes || []).length > 1 ? (
+                  <button
+                    type="button"
+                    className="tabSplitDirectionToggle"
+                    title={getTabSplitDirection(t.layoutTree) === "horizontal" ? "Сменить на вертикальное расположение (сверху/снизу)" : "Сменить на горизонтальное расположение (слева/справа)"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      flipTabSplitDirection(t.id);
+                    }}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      color: "inherit",
+                      opacity: 0.65,
+                      padding: "0 3px",
+                      cursor: "pointer",
+                      fontSize: 12,
+                      display: "inline-flex",
+                      alignItems: "center"
+                    }}
+                  >
+                    {getTabSplitDirection(t.layoutTree) === "horizontal" ? "◫" : "⊟"}
+                  </button>
+                ) : null}
+                <span
+                  className="x"
                   onClick={(e) => {
                     e.stopPropagation();
-                    flipTabSplitDirection(t.id);
+                    if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
                   }}
-                  style={{
-                    background: "transparent",
-                    border: "none",
-                    color: "inherit",
-                    opacity: 0.65,
-                    padding: "0 3px",
-                    cursor: "pointer",
-                    fontSize: 12,
-                    display: "inline-flex",
-                    alignItems: "center"
-                  }}
+                  title="Закрыть"
                 >
-                  {getTabSplitDirection(t.layoutTree) === "horizontal" ? "◫" : "⊟"}
+                  ×
+                </span>
+              </div>
+            ))}
+          </div>
+          {activeTabId && (
+            <div className="tabBarActions">
+              {(activeTab?.panes?.length || 0) > 1 && (
+                <button
+                  type="button"
+                  className={`tabActionBtn ${isTabFocusMode ? "active" : ""}`}
+                  onClick={toggleFocusMode}
+                  title={isTabFocusMode ? "Восстановить разделение экранов" : "Развернуть активный терминал на весь экран (Фокус)"}
+                >
+                  <span>{isTabFocusMode ? "◫" : "⤢"}</span>
+                  <span>{isTabFocusMode ? "Разделить" : "Фокус"}</span>
                 </button>
-              ) : null}
-              <span
-                className="x"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
-                }}
-                title="Закрыть"
+              )}
+              <button
+                type="button"
+                className={`tabActionBtn ${isTabBroadcast ? "broadcastActive" : ""}`}
+                onClick={toggleBroadcast}
+                title={
+                  isTabBroadcast
+                    ? "Синхронный ввод включен во все терминалы вкладки (кликните для отключения)"
+                    : "Включить синхронный ввод (одновременный ввод во все терминалы)"
+                }
               >
-                ×
-              </span>
+                <span>{isTabBroadcast ? "🔊" : "🔇"}</span>
+                <span>{isTabBroadcast ? "Синхр. ввод: ВКЛ" : "Синхр. ввод"}</span>
+              </button>
             </div>
-          ))}
+          )}
         </div>
 
         <div className={`workspace ${showSftp || showCommandsPanel ? "" : "oneCol"}`}>
-          <div className="terminalWrap">
+          <div className="terminalWrap" ref={terminalWrapRef}>
             {(() => {
               // Render all PTYs in stable order so xterm buffers survive merge/unmerge.
               const all = tabs.flatMap((t) => t.panes || []);
@@ -3412,7 +3528,6 @@ export function App() {
                 return true;
               });
 
-              const tabById = new Map<string, Tab>(tabs.map((t) => [t.id, t]));
               const visibleSlots: Record<
                 string,
                 {
@@ -3452,7 +3567,6 @@ export function App() {
               const activeIds = activePanes.map((p) => p.ptyId).filter(Boolean);
               const layout: Tab["layout"] = active?.layout || "mux";
 
-
               const focusId = (() => {
                 const r = splitFocusedPtyIdRef.current;
                 if (r && activeIds.includes(r)) return r;
@@ -3462,44 +3576,91 @@ export function App() {
 
               const defaultWriteTargets = activePanes.filter(p => !p.ignoreBroadcast).map(p => p.ptyId);
 
-              const renderTree = (node: Tab["layoutTree"], left: number, width: number, top: number, height: number) => {
+              const handles: Array<{
+                path: string;
+                direction: "horizontal" | "vertical";
+                left: number;
+                top: number;
+                width: number;
+                height: number;
+                containerLeft: number;
+                containerWidth: number;
+                containerTop: number;
+                containerHeight: number;
+              }> = [];
+
+              const renderTree = (
+                node: Tab["layoutTree"],
+                left: number,
+                width: number,
+                top: number,
+                height: number,
+                path: string = ""
+              ) => {
                 if (!node) return;
                 if (node.type === "pane") {
-                    const writeTargets = layout === "mux" && !activePanes.find(p => p.ptyId === node.ptyId)?.ignoreBroadcast ? defaultWriteTargets : [node.ptyId];
-                    setSlot(node.ptyId, left, width, top, height, writeTargets, node.ptyId === focusId);
+                  const ptyPane = activePanes.find(p => p.ptyId === node.ptyId);
+                  const writeTargets =
+                    isTabBroadcast && !ptyPane?.ignoreBroadcast
+                      ? defaultWriteTargets
+                      : [node.ptyId];
+                  setSlot(node.ptyId, left, width, top, height, writeTargets, node.ptyId === focusId);
                 } else if (node.type === "split") {
-                    if (node.direction === "horizontal") {
-                        renderTree(node.a, left, width * node.ratio, top, height);
-                        renderTree(node.b, left + width * node.ratio, width * (1 - node.ratio), top, height);
-                    } else {
-                        renderTree(node.a, left, width, top, height * node.ratio);
-                        renderTree(node.b, left, width, top + height * node.ratio, height * (1 - node.ratio));
-                    }
+                  const ratio = typeof node.ratio === "number" && !isNaN(node.ratio) ? node.ratio : 0.5;
+                  if (node.direction === "horizontal") {
+                    const leftWidth = width * ratio;
+                    const rightWidth = width * (1 - ratio);
+                    const splitPos = left + leftWidth;
+                    renderTree(node.a, left, leftWidth, top, height, path + "a");
+                    renderTree(node.b, splitPos, rightWidth, top, height, path + "b");
+                    handles.push({
+                      path,
+                      direction: "horizontal",
+                      left: splitPos,
+                      top,
+                      width: 0,
+                      height,
+                      containerLeft: left,
+                      containerWidth: width,
+                      containerTop: top,
+                      containerHeight: height
+                    });
+                  } else {
+                    const topHeight = height * ratio;
+                    const botHeight = height * (1 - ratio);
+                    const splitPos = top + topHeight;
+                    renderTree(node.a, left, width, top, topHeight, path + "a");
+                    renderTree(node.b, left, width, splitPos, botHeight, path + "b");
+                    handles.push({
+                      path,
+                      direction: "vertical",
+                      left,
+                      top: splitPos,
+                      width,
+                      height: 0,
+                      containerLeft: left,
+                      containerWidth: width,
+                      containerTop: top,
+                      containerHeight: height
+                    });
+                  }
                 }
               };
 
-              if (active?.layoutTree && activeIds.length > 0) {
-                 renderTree(active.layoutTree, 0, 100, 0, 100);
-              } else if (layout === "split" && activeIds.length > 0) {
-                // Legacy split
-                const leftIds = activeIds.filter((_, i) => i % 2 === 0);
-                const rightIds = activeIds.filter((_, i) => i % 2 === 1);
-                const lN = Math.max(1, leftIds.length);
-                const rN = Math.max(1, rightIds.length);
-                leftIds.forEach((id, idx) => {
-                  setSlot(id, 0, 50, (idx * 100) / lN, 100 / lN, [id], id === focusId);
-                });
-                rightIds.forEach((id, idx) => {
-                  setSlot(id, 50, 50, (idx * 100) / rN, 100 / rN, [id], id === focusId);
-                });
-              } else if (activeIds.length > 0) {
-                // Legacy mux
-                const n = Math.max(1, activeIds.length);
-                activeIds.forEach((id, idx) => {
-                  setSlot(id, 0, 100, (idx * 100) / n, 100 / n, defaultWriteTargets, idx === 0, {
-                    muxDividerBottom: idx < n - 1
-                  });
-                });
+              if (isTabFocusMode && focusedPaneId) {
+                const ptyPane = activePanes.find(p => p.ptyId === focusedPaneId);
+                const writeTargets =
+                  isTabBroadcast && !ptyPane?.ignoreBroadcast
+                    ? defaultWriteTargets
+                    : [focusedPaneId];
+                setSlot(focusedPaneId, 0, 100, 0, 100, writeTargets, true);
+              } else if (active?.layoutTree && activeIds.length > 0) {
+                renderTree(active.layoutTree, 0, 100, 0, 100);
+              } else if (activeIds.length > 1) {
+                const flat = getFlatTree(activePanes);
+                renderTree(flat, 0, 100, 0, 100);
+              } else if (activeIds.length === 1) {
+                setSlot(activeIds[0], 0, 100, 0, 100, [activeIds[0]], true);
               }
 
               return (
@@ -3512,7 +3673,7 @@ export function App() {
                     const top = slot?.top ?? "0%";
                     const height = slot?.height ?? "0%";
                     const muxDiv = visible && layout === "mux" && slot?.muxDividerBottom;
-                    const cls = `terminalSlot ${visible ? "" : "hidden"}`;
+                    const cls = `terminalSlot ${visible ? "" : "hidden"} ${slot?.active ? "activeSlot" : ""}`;
                     const isDragTarget = paneDragOver?.ptyId === p.ptyId;
                     
                     return (
@@ -3549,12 +3710,27 @@ export function App() {
                           active={slot?.active ?? false}
                           visible={visible}
                           focusRequestNonce={terminalFocusNonce}
-                          onActivated={layout === "split" ? () => activateSplitPane(p.ptyId) : undefined}
+                          onActivated={() => activateSplitPane(p.ptyId)}
                           onClosePane={() => closePane(activeTabId!, p.ptyId)}
                           onCloseGroup={() => forceCloseTab(activeTabId!)}
                         />
                         {muxDiv ? <div className="muxPaneDividerLine" aria-hidden /> : null}
                       </div>
+                    );
+                  })}
+                  {!isTabFocusMode && handles.map((h) => {
+                    const isH = h.direction === "horizontal";
+                    return (
+                      <div
+                        key={`handle:${h.path}`}
+                        className={`splitResizeHandle ${h.direction}`}
+                        style={
+                          isH
+                            ? { left: `${h.left}%`, top: `${h.top}%`, height: `${h.height}%` }
+                            : { left: `${h.left}%`, top: `${h.top}%`, width: `${h.width}%` }
+                        }
+                        onMouseDown={(e) => onResizeHandleMouseDown(e, h)}
+                      />
                     );
                   })}
                 </>

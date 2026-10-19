@@ -61,6 +61,7 @@ export type Tab = {
   layout?: "mux" | "split";
   layoutTree?: SplitNode | { type: "pane"; ptyId: string };
   panes: TabPane[];
+  broadcast?: boolean;
 };
 
 /** Сохранённые команды для вставки в терминал (локально). */
