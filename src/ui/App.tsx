@@ -3515,7 +3515,7 @@ export function App() {
           )}
         </div>
 
-        <div className={`workspace ${showSftp || showCommandsPanel ? "" : "oneCol"}`}>
+        <div className={`workspace ${showCommandsPanel ? "" : "oneCol"}`}>
           <div className="terminalWrap" ref={terminalWrapRef}>
             {(() => {
               // Render all PTYs in stable order so xterm buffers survive merge/unmerge.
@@ -3756,6 +3756,12 @@ export function App() {
             sessionSettingsRef={sessionSettingsRef}
           />
         ) : null}
+        <SftpPanel
+          session={activeSession}
+          sessions={sessions}
+          open={showSftp}
+          onClose={() => setShowSftp(false)}
+        />
       </main>
       <div className="rightDockHandles">
         <button
@@ -3816,7 +3822,6 @@ export function App() {
           SFTP
         </button>
       </div>
-      <SftpPanel session={activeSession} open={showSftp} onClose={() => setShowSftp(false)} />
       <CommandsPanel
         open={showCommandsPanel}
         commands={savedCommands}

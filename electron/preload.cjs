@@ -46,6 +46,9 @@ contextBridge.exposeInMainWorld("api", {
   sshPickIdentityFile: () => ipcRenderer.invoke("ssh:pickIdentityFile"),
   sftpList: (req) => ipcRenderer.invoke("sftp:list", req),
   sftpDownload: (req) => ipcRenderer.invoke("sftp:download", req),
-  sftpUpload: (req) => ipcRenderer.invoke("sftp:upload", req)
+  sftpUpload: (req) => ipcRenderer.invoke("sftp:upload", req),
+  localList: (req) => ipcRenderer.invoke("local:list", req),
+  sftpDownloadDirect: (req) => ipcRenderer.invoke("sftp:downloadDirect", req),
+  sftpUploadDirect: (req) => ipcRenderer.invoke("sftp:uploadDirect", req)
 });
 

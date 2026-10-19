@@ -62,6 +62,9 @@ declare global {
       sftpList: (req: { session: Session; remotePath: string }) => Promise<any>;
       sftpDownload: (req: { session: Session; remotePath: string; filename?: string }) => Promise<any>;
       sftpUpload: (req: { session: Session; remoteDir: string }) => Promise<any>;
+      localList: (req?: { localPath?: string }) => Promise<{ ok: boolean; currentPath?: string; items?: { name: string; type: string; size: number; modifyTime: number }[]; error?: string }>;
+      sftpDownloadDirect: (req: { session: Session; remotePath: string; localDestDir: string; filename: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
+      sftpUploadDirect: (req: { session: Session; localFilePath: string; remoteDir: string }) => Promise<{ ok: boolean; remotePath?: string; error?: string }>;
     };
   }
 }

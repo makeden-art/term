@@ -1141,6 +1141,7 @@ select {
 }
 
 .main {
+  position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
   grid-column: 2;
@@ -1497,6 +1498,163 @@ select {
   position: absolute;
   inset: 0;
   z-index: 0;
+}
+
+.sftpDualPane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg, #0d1117);
+  box-sizing: border-box;
+  padding: 12px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.sftpTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.sftpTopTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sftpTransferToast {
+  margin-left: 12px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #6eb8ff;
+  background: rgba(78, 161, 255, 0.15);
+  border: 1px solid rgba(78, 161, 255, 0.3);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+
+.sftpPanesGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+.sftpPaneCard {
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.sftpPaneHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.sftpPaneTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sftpPanePathRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sftpPathInput {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: monospace;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.sftpTableWrapper {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.sftpTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.sftpTable th {
+  position: sticky;
+  top: 0;
+  background: rgba(20, 25, 35, 0.96);
+  backdrop-filter: blur(4px);
+  padding: 6px 10px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  z-index: 1;
+}
+
+.sftpTable td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.sftpTableRow {
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.sftpTableRow:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.sftpTableRow.selected {
+  background: rgba(78, 161, 255, 0.2);
+  color: #fff;
+}
+
+.sftpPaneFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.15);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+  flex: 0 0 auto;
 }
 
 .sftp {
@@ -1913,4 +2071,51 @@ select {
 [data-theme="light"] .splitResizeHandle.vertical::after {
   border-color: rgba(0, 0, 0, 0.2);
 }
+
+[data-theme="light"] .sftpDualPane {
+  background: #f8fafc;
+}
+
+[data-theme="light"] .sftpPaneCard {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+[data-theme="light"] .sftpPaneHeader {
+  background: rgba(0, 0, 0, 0.02);
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .sftpPathInput {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.15);
+  color: #0f172a;
+}
+
+[data-theme="light"] .sftpTable th {
+  background: rgba(241, 245, 249, 0.96);
+  border-bottom-color: rgba(0, 0, 0, 0.1);
+  color: #475569;
+}
+
+[data-theme="light"] .sftpTable td {
+  border-bottom-color: rgba(0, 0, 0, 0.05);
+  color: #1e293b;
+}
+
+[data-theme="light"] .sftpTableRow:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+[data-theme="light"] .sftpTableRow.selected {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+[data-theme="light"] .sftpPaneFooter {
+  background: rgba(0, 0, 0, 0.03);
+  border-top-color: rgba(0, 0, 0, 0.08);
+  color: #64748b;
+}
+
 
