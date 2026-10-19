@@ -242,10 +242,44 @@ const ptySession = new Map();
 const ptyLogs = new Map();
 
 function stripAnsi(str) {
-  return String(str || "").replace(
-    /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g,
-    ""
-  );
+  return String(str || "")
+    // Strip OSC sequences (e.g. \x1b]0;title\x07 or \x1b]0;title\x1b\\)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    // Strip CSI sequences (e.g. \x1b[?2004h, \x1b[31m, etc.)
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    // Strip standard 2-char escape sequences
+    .replace(/\x1b[@-Z\\-_]/g, "")
+    // Normalize carriage returns
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    // Remove unwanted control characters (except newline \n and tab \t)
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+}
+
+function formatLogWithTimestamps(rawText, startTime, endTime) {
+  const clean = stripAnsi(rawText);
+  const rawLines = clean.split("\n");
+  const filtered = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trimEnd();
+    if (!line && filtered.length > 0 && !filtered[filtered.length - 1]) continue;
+    filtered.push(line);
+  }
+
+  const durationMs = Math.max(0, endTime - startTime);
+  const lineCount = filtered.length;
+  const timeStep = lineCount > 1 ? durationMs / (lineCount - 1) : 0;
+
+  const timestampedLines = filtered.map((line, idx) => {
+    if (!line.trim()) return "";
+    const lineTime = new Date(startTime + Math.round(idx * timeStep));
+    const hh = String(lineTime.getHours()).padStart(2, "0");
+    const mm = String(lineTime.getMinutes()).padStart(2, "0");
+    const ss = String(lineTime.getSeconds()).padStart(2, "0");
+    return `[${hh}:${mm}:${ss}] ${line}`;
+  });
+
+  return timestampedLines.join("\n");
 }
 
 function getSessionLogsDir() {
@@ -286,7 +320,7 @@ function teardownPty(id) {
     if (al.chunks.length > 0) {
       const endTime = Date.now();
       const raw = al.chunks.join("");
-      const clean = stripAnsi(raw);
+      const clean = formatLogWithTimestamps(raw, al.startTime, endTime);
       const lines = clean.split("\n");
       const logData = {
         id: al.id,
@@ -2363,6 +2397,65 @@ ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remot
         jumpClient.end();
       } catch {}
     }
+  }
+});
+
+ipcMain.handle("sftp:mkdir", async (_evt, { session, remoteDir, name }) => {
+  const sftp = new SftpClient();
+  let jumpClient = null;
+  try {
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    const cleanDir = (remoteDir || ".").replace(/\/+$/, "");
+    const target = `${cleanDir}/${name.trim()}`;
+    await sftp.mkdir(target, true);
+    return { ok: true, remotePath: target };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try { await sftp.end(); } catch {}
+    if (jumpClient) { try { jumpClient.end(); } catch {} }
+  }
+});
+
+ipcMain.handle("sftp:delete", async (_evt, { session, remotePath, isDir }) => {
+  const sftp = new SftpClient();
+  let jumpClient = null;
+  try {
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    if (isDir) {
+      await sftp.rmdir(remotePath, true);
+    } else {
+      await sftp.delete(remotePath);
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try { await sftp.end(); } catch {}
+    if (jumpClient) { try { jumpClient.end(); } catch {} }
+  }
+});
+
+ipcMain.handle("local:mkdir", async (_evt, { localDir, name }) => {
+  try {
+    const target = path.join(localDir || os.homedir(), name.trim());
+    await fs.mkdir(target, { recursive: true });
+    return { ok: true, path: target };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("local:delete", async (_evt, { localPath }) => {
+  try {
+    await fs.rm(localPath, { recursive: true, force: true });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
   }
 });
 

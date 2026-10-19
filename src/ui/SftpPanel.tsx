@@ -57,6 +57,19 @@ export function SftpPanel({
     }
   }, [session?.id, sessions]);
 
+  const [serverSearch, setServerSearch] = useState<string>("");
+
+  const filteredSessions = useMemo(() => {
+    const q = serverSearch.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((s) => {
+      const n = (s.name || "").toLowerCase();
+      const h = (s.host || "").toLowerCase();
+      const u = (s.user || "").toLowerCase();
+      return n.includes(q) || h.includes(q) || u.includes(q);
+    });
+  }, [sessions, serverSearch]);
+
   const effectiveSession = useMemo(() => {
     return sessions.find((s) => s.id === selectedSessionId) || session;
   }, [sessions, selectedSessionId, session]);
@@ -237,6 +250,88 @@ export function SftpPanel({
     }
   };
 
+  const mkdirLocal = async () => {
+    const name = window.prompt("Имя новой локальной папки:");
+    if (!name || !name.trim()) return;
+    try {
+      const res = await window.api.localMkdir({ localDir: localPath, name: name.trim() });
+      if (res?.ok) {
+        setTransferMessage(`Папка «${name.trim()}» создана`);
+        void refreshLocal(localPath);
+      } else {
+        setTransferMessage(`Ошибка: ${res?.error || "Не удалось создать"}`);
+      }
+    } catch (e: any) {
+      setTransferMessage(`Ошибка: ${e.message}`);
+    }
+  };
+
+  const deleteLocal = async (name?: string) => {
+    const target = name || selectedLocalName;
+    if (!target) return;
+    if (!window.confirm(`Удалить «${target}» на локальном компьютере?`)) return;
+    const sep = localPath.includes("\\") ? "\\" : "/";
+    const fullPath = localPath.endsWith(sep) ? `${localPath}${target}` : `${localPath}${sep}${target}`;
+    try {
+      const res = await window.api.localDelete({ localPath: fullPath });
+      if (res?.ok) {
+        setTransferMessage(`Удалено: ${target}`);
+        setSelectedLocalName(null);
+        void refreshLocal(localPath);
+      } else {
+        setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
+      }
+    } catch (e: any) {
+      setTransferMessage(`Ошибка: ${e.message}`);
+    }
+  };
+
+  const mkdirRemote = async () => {
+    if (!effectiveSession?.host) return;
+    const name = window.prompt("Имя новой папки на сервере:");
+    if (!name || !name.trim()) return;
+    try {
+      const res = await window.api.sftpMkdir({
+        session: { ...effectiveSession, password: undefined, privateKey: undefined },
+        remoteDir: remotePath,
+        name: name.trim()
+      });
+      if (res?.ok) {
+        setTransferMessage(`Папка «${name.trim()}» создана на сервере`);
+        void refreshRemote(remotePath);
+      } else {
+        setTransferMessage(`Ошибка: ${res?.error || "Не удалось создать"}`);
+      }
+    } catch (e: any) {
+      setTransferMessage(`Ошибка: ${e.message}`);
+    }
+  };
+
+  const deleteRemote = async (name?: string) => {
+    const target = name || selectedRemoteName;
+    if (!target || !effectiveSession?.host) return;
+    const item = remoteItems.find((it) => it.name === target);
+    const isDir = item?.type === "d";
+    if (!window.confirm(`Удалить «${target}» на удалённом сервере?`)) return;
+    const fullPath = joinRemotePath(remotePath, target);
+    try {
+      const res = await window.api.sftpDelete({
+        session: { ...effectiveSession, password: undefined, privateKey: undefined },
+        remotePath: fullPath,
+        isDir
+      });
+      if (res?.ok) {
+        setTransferMessage(`Удалено на сервере: ${target}`);
+        setSelectedRemoteName(null);
+        void refreshRemote(remotePath);
+      } else {
+        setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
+      }
+    } catch (e: any) {
+      setTransferMessage(`Ошибка: ${e.message}`);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -269,14 +364,42 @@ export function SftpPanel({
       {/* 50/50 Dual Panes Grid */}
       <div className="sftpPanesGrid">
         {/* Left Pane: Local Computer */}
-        <div className="sftpPaneCard">
+        <div
+          className="sftpPaneCard"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("application/dmterm-sftp")) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            try {
+              const raw = e.dataTransfer.getData("application/dmterm-sftp");
+              if (!raw) return;
+              const data = JSON.parse(raw);
+              if (data?.from === "remote" && data?.name) {
+                void downloadDirect(data.name);
+              }
+            } catch {}
+          }}
+        >
           <div className="sftpPaneHeader">
             <div className="sftpPaneTitleRow">
               <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
                 <span>💻</span>
                 <span>Локальный компьютер</span>
               </div>
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  style={{ padding: "3px 8px", fontSize: 11 }}
+                  onClick={() => void mkdirLocal()}
+                  title="Создать новую папку на локальном компьютере"
+                >
+                  + Папка
+                </button>
                 <button
                   type="button"
                   className="btn secondary"
@@ -351,8 +474,22 @@ export function SftpPanel({
                       <tr
                         key={`local:${it.name}`}
                         className={`sftpTableRow ${isSelected ? "selected" : ""}`}
+                        draggable={true}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            "application/dmterm-sftp",
+                            JSON.stringify({ from: "local", name: it.name, isDir })
+                          );
+                        }}
                         onClick={() => setSelectedLocalName(it.name)}
                         onDoubleClick={() => void openLocalItem(it)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setSelectedLocalName(it.name);
+                          if (window.confirm(`Удалить «${it.name}» на локальном компьютере?`)) {
+                            void deleteLocal(it.name);
+                          }
+                        }}
                       >
                         <td style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                           <span>{isDir ? "📁" : "📄"}</span>
@@ -370,27 +507,74 @@ export function SftpPanel({
 
           <div className="sftpPaneFooter">
             <span>{localStatus}</span>
-            {selectedLocalName && (
-              <button
-                type="button"
-                className="tabActionBtn active"
-                style={{ fontSize: 11, padding: "3px 10px" }}
-                onClick={() => void uploadDirect()}
-                disabled={!effectiveSession?.host}
-                title="Загрузить выбранный файл в текущий каталог сервера"
-              >
-                <span>➔ Загрузить на сервер</span>
-              </button>
-            )}
+            <div style={{ display: "flex", gap: 6 }}>
+              {selectedLocalName && (
+                <>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ fontSize: 11, padding: "3px 8px", color: "#ff7b72" }}
+                    onClick={() => void deleteLocal()}
+                    title="Удалить выбранный локальный файл или папку"
+                  >
+                    🗑 Удалить
+                  </button>
+                  <button
+                    type="button"
+                    className="tabActionBtn active"
+                    style={{ fontSize: 11, padding: "3px 10px" }}
+                    onClick={() => void uploadDirect()}
+                    disabled={!effectiveSession?.host}
+                    title="Загрузить выбранный файл в текущий каталог сервера (или перетащите мышью)"
+                  >
+                    <span>➔ Загрузить на сервер</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Right Pane: Remote SFTP Server */}
-        <div className="sftpPaneCard">
+        <div
+          className="sftpPaneCard"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("application/dmterm-sftp")) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            try {
+              const raw = e.dataTransfer.getData("application/dmterm-sftp");
+              if (!raw) return;
+              const data = JSON.parse(raw);
+              if (data?.from === "local" && data?.name) {
+                void uploadDirect(data.name);
+              }
+            } catch {}
+          }}
+        >
           <div className="sftpPaneHeader">
-            <div className="sftpPaneTitleRow">
+            <div className="sftpPaneTitleRow" style={{ gap: 8 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
                 <span>🌐</span>
+                <input
+                  placeholder="Поиск сервера..."
+                  value={serverSearch}
+                  onChange={(e) => setServerSearch(e.target.value)}
+                  style={{
+                    width: 110,
+                    fontSize: 11,
+                    padding: "3px 6px",
+                    borderRadius: 4,
+                    border: "1px solid var(--border)",
+                    background: "#161b22",
+                    color: "#f0f6fc"
+                  }}
+                  title="Быстрый поиск серверов в списке"
+                />
                 <select
                   style={{
                     flex: 1,
@@ -399,21 +583,34 @@ export function SftpPanel({
                     padding: "3px 6px",
                     borderRadius: 6,
                     border: "1px solid var(--border)",
-                    background: "rgba(0,0,0,0.15)",
-                    color: "inherit"
+                    background: "#161b22",
+                    color: "#f0f6fc",
+                    cursor: "pointer"
                   }}
                   value={selectedSessionId}
                   onChange={(e) => setSelectedSessionId(e.target.value)}
                 >
-                  <option value="">-- Выберите сервер для SFTP --</option>
-                  {sessions.map((s) => (
-                    <option key={s.id} value={s.id}>
+                  <option value="" style={{ background: "#161b22", color: "#f0f6fc" }}>
+                    -- Выберите сервер для SFTP --
+                  </option>
+                  {filteredSessions.map((s) => (
+                    <option key={s.id} value={s.id} style={{ background: "#161b22", color: "#f0f6fc" }}>
                       {s.name || `${s.user ? s.user + "@" : ""}${s.host}`} ({s.host})
                     </option>
                   ))}
                 </select>
               </div>
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  style={{ padding: "3px 8px", fontSize: 11 }}
+                  onClick={() => void mkdirRemote()}
+                  disabled={!effectiveSession?.host}
+                  title="Создать новую папку на сервере"
+                >
+                  + Папка
+                </button>
                 <button
                   type="button"
                   className="btn secondary"
@@ -499,8 +696,22 @@ export function SftpPanel({
                       <tr
                         key={`remote:${it.name}`}
                         className={`sftpTableRow ${isSelected ? "selected" : ""}`}
+                        draggable={true}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            "application/dmterm-sftp",
+                            JSON.stringify({ from: "remote", name: it.name, isDir })
+                          );
+                        }}
                         onClick={() => setSelectedRemoteName(it.name)}
                         onDoubleClick={() => void openRemoteItem(it)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setSelectedRemoteName(it.name);
+                          if (window.confirm(`Удалить «${it.name}» на удалённом сервере?`)) {
+                            void deleteRemote(it.name);
+                          }
+                        }}
                       >
                         <td style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                           <span>{isDir ? "📁" : "📄"}</span>
@@ -518,18 +729,32 @@ export function SftpPanel({
 
           <div className="sftpPaneFooter">
             <span>{remoteStatus}</span>
-            {selectedRemoteName && (
-              <button
-                type="button"
-                className="tabActionBtn active"
-                style={{ fontSize: 11, padding: "3px 10px" }}
-                onClick={() => void downloadDirect()}
-                disabled={!effectiveSession?.host}
-                title="Скачать выбранный файл в текущий каталог компьютера"
-              >
-                <span>⬅ Скачать на компьютер</span>
-              </button>
-            )}
+            <div style={{ display: "flex", gap: 6 }}>
+              {selectedRemoteName && (
+                <>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ fontSize: 11, padding: "3px 8px", color: "#ff7b72" }}
+                    onClick={() => void deleteRemote()}
+                    disabled={!effectiveSession?.host}
+                    title="Удалить выбранный удалённый файл или папку"
+                  >
+                    🗑 Удалить
+                  </button>
+                  <button
+                    type="button"
+                    className="tabActionBtn active"
+                    style={{ fontSize: 11, padding: "3px 10px" }}
+                    onClick={() => void downloadDirect()}
+                    disabled={!effectiveSession?.host}
+                    title="Скачать выбранный файл в текущий каталог компьютера (или перетащите мышью)"
+                  >
+                    <span>⬅ Скачать на компьютер</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>

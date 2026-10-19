@@ -58,6 +58,7 @@ export function SessionLogsModal({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [inLogSearch, setInLogSearch] = useState<string>("");
   const [toast, setToast] = useState<string>("");
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   useEffect(() => {
     if (initialSessionId) {
@@ -185,25 +186,27 @@ export function SessionLogsModal({
         inset: 0,
         zIndex: 10000,
         background: "rgba(0,0,0,0.65)",
-        backdropFilter: "blur(5px)",
+        backdropFilter: isFullscreen ? "none" : "blur(5px)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: 16
+        padding: isFullscreen ? 0 : 16
       }}
       onClick={onClose}
     >
       <div
         className="card"
         style={{
-          width: "92vw",
-          maxWidth: 980,
-          height: "86vh",
+          width: isFullscreen ? "100vw" : "92vw",
+          maxWidth: isFullscreen ? "100vw" : 980,
+          height: isFullscreen ? "100vh" : "86vh",
+          maxHeight: isFullscreen ? "100vh" : undefined,
+          borderRadius: isFullscreen ? 0 : undefined,
           display: "flex",
           flexDirection: "column",
           gap: 10,
           padding: 16,
-          boxShadow: "0 16px 40px rgba(0,0,0,0.7)",
+          boxShadow: isFullscreen ? "none" : "0 16px 40px rgba(0,0,0,0.7)",
           background: "var(--bg, #0d1117)",
           color: "var(--text)"
         }}
@@ -235,9 +238,20 @@ export function SessionLogsModal({
               </span>
             )}
           </div>
-          <button type="button" className="iconBtn" onClick={onClose} style={{ fontSize: 18, padding: "2px 8px" }}>
-            ×
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              type="button"
+              className="iconBtn"
+              onClick={() => setIsFullscreen((v) => !v)}
+              title={isFullscreen ? "Восстановить размер окна" : "Развернуть во весь экран"}
+              style={{ fontSize: 14, padding: "2px 8px" }}
+            >
+              {isFullscreen ? "🗗" : "⛶"}
+            </button>
+            <button type="button" className="iconBtn" onClick={onClose} style={{ fontSize: 18, padding: "2px 8px" }}>
+              ×
+            </button>
+          </div>
         </div>
 
         {/* Filter Bar */}
