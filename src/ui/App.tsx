@@ -541,6 +541,31 @@ export function App() {
     return () => window.clearInterval(id);
   }, [screenLockMinutes, vaultExists]);
 
+  const lockScreenNow = async () => {
+    try {
+      setVaultModal(null);
+      setVaultPw1("");
+      setVaultPw2("");
+      setIdleLockError(undefined);
+      await window.api.vaultLock();
+      vaultUnlockedRef.current = false;
+      setVaultUnlocked(false);
+      setSessions((prev) =>
+        prev.map((s) => {
+          const next = { ...s };
+          delete (next as any).password;
+          delete (next as any).jumpPassword;
+          delete (next as any).privateKey;
+          return next;
+        })
+      );
+      idleLockOpenRef.current = true;
+      setIdleLockOpen(true);
+    } catch {
+      /* ignore */
+    }
+  };
+
   useEffect(() => {
     if (!idleLockOpen) return;
     window.setTimeout(() => {
@@ -1566,47 +1591,106 @@ export function App() {
     return { ...root, a, b };
   };
 
+  const getTabLayoutInfo = (tab: Tab): { mode: "horizontal" | "vertical" | "grid"; label: string; icon: string } => {
+    const panes = tab.panes || [];
+    if (panes.length < 2) return { mode: "horizontal", label: "Горизонтальное", icon: "◫" };
+    const tree = tab.layoutTree;
+    const isGrid = tree?.type === "split" &&
+      tree.direction === "vertical" &&
+      tree.a?.type === "split" &&
+      tree.a.direction === "horizontal" &&
+      tree.b?.type === "split" &&
+      tree.b.direction === "horizontal";
+    if (isGrid) {
+      return { mode: "grid", label: "Сетка 2х2 (клик: переключить на горизонтальное)", icon: "⊞" };
+    }
+    const dir = tree?.type === "split" ? tree.direction : "horizontal";
+    if (dir === "horizontal") {
+      return { mode: "horizontal", label: "Горизонтальное (клик: переключить на вертикальное)", icon: "◫" };
+    }
+    return {
+      mode: "vertical",
+      label: panes.length === 4 ? "Вертикальное (клик: переключить на сетку 2х2)" : "Вертикальное (клик: переключить на горизонтальное)",
+      icon: "⊟"
+    };
+  };
+
   const getTabSplitDirection = (tree?: Tab["layoutTree"]): "horizontal" | "vertical" => {
     if (!tree || tree.type === "pane") return "horizontal";
     return tree.direction;
   };
 
-  const flipTabSplitDirection = (tabId: string) => {
+  const cycleTabLayout = (tabId: string) => {
     setTabs((prev) =>
       prev.map((t) => {
         if (t.id !== tabId) return t;
-        const flipTree = (node: Tab["layoutTree"]): Tab["layoutTree"] => {
-          if (!node || node.type === "pane") return node;
-          return {
-            ...node,
-            direction: node.direction === "horizontal" ? "vertical" : "horizontal",
-            a: flipTree(node.a)!,
-            b: flipTree(node.b)!
-          };
-        };
+        const panes = t.panes || [];
+        if (panes.length < 2) return t;
 
-        if (t.layoutTree) {
-          return { ...t, layoutTree: flipTree(t.layoutTree) };
-        }
-
-        if ((t.panes || []).length > 1) {
-          let root: Tab["layoutTree"] = { type: "pane", ptyId: t.panes[0].ptyId };
-          for (let i = 1; i < t.panes.length; i++) {
+        const makeFlat = (dir: "horizontal" | "vertical"): Tab["layoutTree"] => {
+          let root: Tab["layoutTree"] = { type: "pane", ptyId: panes[0].ptyId };
+          for (let i = 1; i < panes.length; i++) {
             root = {
               type: "split",
-              direction: "vertical",
+              direction: dir,
               ratio: i / (i + 1),
               a: root,
-              b: { type: "pane", ptyId: t.panes[i].ptyId }
+              b: { type: "pane", ptyId: panes[i].ptyId }
             };
           }
-          return { ...t, layoutTree: root };
+          return root;
+        };
+
+        const tree = t.layoutTree;
+        const isGrid = tree?.type === "split" &&
+          tree.direction === "vertical" &&
+          tree.a?.type === "split" &&
+          tree.a.direction === "horizontal" &&
+          tree.b?.type === "split" &&
+          tree.b.direction === "horizontal";
+
+        if (panes.length === 4) {
+          if (isGrid) {
+            return { ...t, layoutTree: makeFlat("horizontal") };
+          }
+          const dir = tree?.type === "split" ? tree.direction : "horizontal";
+          if (dir === "horizontal") {
+            return { ...t, layoutTree: makeFlat("vertical") };
+          }
+          // 4 panes: switch from vertical to 2x2 grid
+          const topRow: Tab["layoutTree"] = {
+            type: "split",
+            direction: "horizontal",
+            ratio: 0.5,
+            a: { type: "pane", ptyId: panes[0].ptyId },
+            b: { type: "pane", ptyId: panes[1].ptyId }
+          };
+          const botRow: Tab["layoutTree"] = {
+            type: "split",
+            direction: "horizontal",
+            ratio: 0.5,
+            a: { type: "pane", ptyId: panes[2].ptyId },
+            b: { type: "pane", ptyId: panes[3].ptyId }
+          };
+          return {
+            ...t,
+            layoutTree: {
+              type: "split",
+              direction: "vertical",
+              ratio: 0.5,
+              a: topRow,
+              b: botRow
+            }
+          };
         }
 
-        return t;
+        const dir = tree?.type === "split" ? tree.direction : "horizontal";
+        return { ...t, layoutTree: makeFlat(dir === "horizontal" ? "vertical" : "horizontal") };
       })
     );
   };
+
+  const flipTabSplitDirection = cycleTabLayout;
 
   const closePane = async (tabId: string, ptyId: string) => {
     void window.api.ptyKill({ id: ptyId });
@@ -1648,6 +1732,116 @@ export function App() {
     const next = tabs.filter((x) => x.id !== tabId);
     setTabs(next);
     if (activeTabId === tabId) setActiveTabId(next[0]?.id || "");
+  };
+
+  useEffect(() => {
+    const unsub = window.api.onPtyExit?.(({ id }) => {
+      setTabs((prev) => {
+        const tab = prev.find((t) => (t.panes || []).some((p) => p.ptyId === id));
+        if (!tab) return prev;
+        const remainingPanes = (tab.panes || []).filter((p) => p.ptyId !== id);
+        if (remainingPanes.length === 0) {
+          const next = prev.filter((t) => t.id !== tab.id);
+          setActiveTabId((cur) => (cur === tab.id ? next[0]?.id || "" : cur));
+          return next;
+        }
+        const newTree = removePaneFromTree(tab.layoutTree, id);
+        const newTitle = remainingPanes.length === 1 ? remainingPanes[0].title : remainingPanes.map((p) => p.title).join(", ");
+        const nextTab = { ...tab, title: newTitle, panes: remainingPanes, layoutTree: newTree === "del" ? undefined : newTree };
+        return prev.map((t) => (t.id === tab.id ? nextTab : t));
+      });
+    });
+    return () => unsub?.();
+  }, []);
+
+  const splitActiveTabWithSession = async (
+    sessionId: string,
+    side: "horizontal" | "vertical",
+    targetPtyId?: string
+  ) => {
+    if (!activeTabId) return;
+    const toTab = tabs.find((t) => t.id === activeTabId);
+    if (!toTab) return;
+
+    let res: { id: string };
+    let paneTitle = "Terminal";
+    if (sessionId === "local") {
+      res = await window.api.ptyStart({ cols: 120, rows: 30 });
+      paneTitle = "Local";
+    } else {
+      const s = sessions.find((x) => x.id === sessionId);
+      if (!s) return;
+      if ((s.authType ?? "password") === "password") {
+        const ok = await ensureVaultUnlocked();
+        if (!ok) return;
+      }
+      res = await window.api.ptyStart({
+        cols: 120,
+        rows: 30,
+        session: {
+          kind: "ssh",
+          id: s.id,
+          authType: s.authType ?? "password",
+          host: s.host,
+          port: s.port,
+          user: s.user,
+          identityFile: s.identityFile,
+          keyPassphrase: s.keyPassphrase || s.password,
+          forwardX11: s.forwardX11,
+          forwardX11Trusted: s.forwardX11Trusted,
+          jumpProxy: s.jumpProxy,
+          jumpIdentityFile: s.jumpIdentityFile,
+          jumpProxies: s.jumpProxies?.map((j) => {
+            if (j.linkedSessionId) {
+              const ls = sessions.find((x) => x.id === j.linkedSessionId);
+              if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
+            }
+            return j;
+          }),
+          localForwards: s.localForwards,
+          localForwardsList: s.localForwardsList,
+          useTmux: !!s.useTmux,
+          tmuxSession: s.useTmux ? (String(s.tmuxSession || "").trim() || defaultTmuxNameFor(s)) : ""
+        }
+      });
+      paneTitle = s.name || s.host;
+    }
+
+    const newPane = { ptyId: res.id, title: paneTitle, sessionId: sessionId === "local" ? undefined : sessionId };
+    const insertPtyId = targetPtyId || toTab.panes?.[toTab.panes.length - 1]?.ptyId || res.id;
+
+    setTabs((prev) => {
+      const cur = prev.find((t) => t.id === activeTabId);
+      if (!cur) return prev;
+      const updatedPanes = [...(cur.panes || []), newPane];
+      const newPaneNode: Tab["layoutTree"] = { type: "pane", ptyId: res.id };
+
+      const insertInTree = (root: Tab["layoutTree"]): Tab["layoutTree"] => {
+        if (!root) return newPaneNode;
+        if (root.type === "pane") {
+          if (root.ptyId === insertPtyId || !targetPtyId) {
+            return {
+              type: "split",
+              direction: side,
+              ratio: 0.5,
+              a: root,
+              b: newPaneNode
+            };
+          }
+          return root;
+        }
+        return {
+          ...root,
+          a: insertInTree(root.a)!,
+          b: insertInTree(root.b)!
+        };
+      };
+
+      const baseTree = cur.layoutTree || getFlatTree(cur.panes);
+      const newTree = baseTree ? insertInTree(baseTree) : newPaneNode;
+      const newTitle = updatedPanes.map((p) => p.title).join(", ");
+      return prev.map((t) => (t.id === activeTabId ? { ...t, title: newTitle, panes: updatedPanes, layoutTree: newTree } : t));
+    });
   };
 
   const restoreClosedTab = async () => {
@@ -2222,7 +2416,8 @@ export function App() {
       version: 1,
       exportedAt: new Date().toISOString(),
       groups: exportGroups,
-      sessions: exportSessions
+      sessions: exportSessions,
+      workspaces: workspaces || []
     };
 
     const res = await window.api.transferExport({
@@ -2230,6 +2425,38 @@ export function App() {
       defaultName: `dmterm-export-${new Date().toISOString().slice(0, 10)}.json`
     });
     if (res?.ok) cancelTransferMode();
+  };
+
+  const exportAllConfig = async () => {
+    const exportSessions = sessions.map((s) => {
+      const out: any = { ...s };
+      delete out.password;
+      delete out.privateKey;
+      delete out.jumpPassword;
+      return out;
+    });
+
+    const exportGroups = [...new Set(exportSessions.map((s) => (s.group || "").trim() || "Без группы"))]
+      .filter((g) => g !== "Без группы")
+      .sort((a, b) => a.localeCompare(b, "ru"));
+
+    const payload = {
+      kind: "dmterm-export",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      groups: exportGroups,
+      sessions: exportSessions,
+      workspaces: workspaces || []
+    };
+
+    const res = await window.api.transferExport({
+      data: payload,
+      defaultName: `dmterm-export-${new Date().toISOString().slice(0, 10)}.json`
+    });
+    if (res?.ok) {
+      setToast("Конфигурация успешно экспортирована");
+      window.setTimeout(() => setToast(""), 2200);
+    }
   };
 
   const mapImportedRawSession = (s: any, existingIds: Set<string>, makeId: () => string): Session => {
@@ -2283,6 +2510,18 @@ export function App() {
 
     if (!exportKind && sessionList.length === 0 && groupFromData.length === 0) {
       return { ok: false, reason: "no_sessions" };
+    }
+
+    if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
+      setWorkspaces((prev) => {
+        const existingWsIds = new Set(prev.map((w) => w.id));
+        const newWs = data.workspaces.filter((w: any) => w && w.id && !existingWsIds.has(w.id));
+        const combined = [...prev, ...newWs];
+        try {
+          localStorage.setItem("dmterm:workspaces", JSON.stringify(combined));
+        } catch {}
+        return combined;
+      });
     }
 
     const existingIds = new Set(sessions.map((s) => s.id));
@@ -2513,18 +2752,50 @@ export function App() {
                 className="topMenuItem"
                 onClick={() => {
                   setTopMenuOpen(null);
+                  void exportAllConfig();
+                }}
+              >
+                Экспорт конфигурации (JSON)…
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
                   void doImport();
                 }}
               >
-                Импорт из файла…
+                Импорт конфигурации (JSON)…
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("app:quit"))}>
-                Quit
+                Выход
               </button>
             </>
           ) : topMenuOpen === "edit" ? (
             <>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  setMasterChangeError(undefined);
+                  setMasterChangeOld("");
+                  setMasterChangeNew1("");
+                  setMasterChangeNew2("");
+                  setChangeMasterOpen(true);
+                }}
+              >
+                Сменить мастер-ключ…
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  void lockScreenNow();
+                }}
+              >
+                Заблокировать экран сейчас
+              </button>
+              <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:undo"))}>
                 Undo
               </button>
@@ -3281,39 +3552,43 @@ export function App() {
           </div>
         ) : null}
 
-        <div className="card row">
-          <div className="row cols2">
-            <button className="btn" onClick={() => void openSshTab()} disabled={!activeSession?.host}>
-              SSH в вкладке
-            </button>
-            <button className="btn" onClick={() => void openLocalTab()}>
-              Local
-            </button>
-          </div>
-          {multiMode ? (
-            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6, padding: "8px 0", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
-              <div style={{ fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span>Мульти-режим:</span>
-                <b>{Object.values(multiSelectedSessions).filter(Boolean).length} выбрано</b>
-              </div>
-              <div className="row cols2">
-                <button
-                  className="btn"
-                  onClick={() => void openSelectedAsMux()}
-                  disabled={!Object.values(multiSelectedSessions).some(Boolean)}
-                >
-                  Запустить Mux
-                </button>
-                <button
-                  className="btn secondary"
-                  onClick={() => cancelMultiMode()}
-                >
-                  Отмена (Esc)
-                </button>
-              </div>
+        <div
+          className="localConnectionCard"
+          draggable
+          onDragStart={(e) => {
+            try {
+              e.dataTransfer.setData("application/x-dmterm-session", "local");
+              e.dataTransfer.setData("text/plain", "local");
+            } catch {}
+          }}
+          onClick={() => void openLocalTab()}
+          style={{
+            margin: "6px 8px 10px 8px",
+            padding: "8px 10px",
+            background: "rgba(255,255,255,0.04)",
+            border: "1px solid rgba(255,255,255,0.08)",
+            borderRadius: 6,
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            userSelect: "none"
+          }}
+          title="Клик: открыть локальный терминал · Перетащите в терминал для сплита"
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 16 }}>💻</span>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13, color: "var(--foreground, #e6eaf2)" }}>Локальный терминал</div>
+              <div className="muted" style={{ fontSize: 11 }}>Local shell {localTmuxUi ? "(tmux)" : ""}</div>
             </div>
-          ) : null}
-          <label className="muted" style={{ fontSize: 12, display: "flex", gap: 8, alignItems: "center" }}>
+          </div>
+          <label
+            className="muted"
+            style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }}
+            onClick={(e) => e.stopPropagation()}
+            title="Local tmux (dmterm_local)"
+          >
             <input
               type="checkbox"
               checked={localTmuxUi}
@@ -3325,90 +3600,49 @@ export function App() {
                 window.setTimeout(() => setToast(""), 900);
               }}
             />
-            Local tmux (сессия: <b style={{ color: "rgba(230,234,242,0.92)" }}>dmterm_local</b>)
+            tmux
           </label>
-          <div className="row cols2" style={{ marginTop: 8, alignItems: "center" }}>
-            <button className="btn secondary" onClick={removeActiveSession} disabled={!activeSession}>
-              Удалить
-            </button>
-            <label
-              className="muted"
-              style={{ fontSize: 12, display: "flex", gap: 6, alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap" }}
-              title="После простоя (системный таймер бездействия) интерфейс скрывается за вводом мастер‑пароля; SSH/tmux сессии остаются открыты. Работает только если создано хранилище. 0 — откл."
-            >
-              Лок экрана
-              <input
-                type="number"
-                min={0}
-                max={999}
-                step={1}
-                value={screenLockMinutes}
-                onChange={(e) => {
-                  const v = Number.parseInt(e.target.value, 10);
-                  setScreenLockMinutes(Number.isFinite(v) ? Math.max(0, Math.min(999, v)) : 0);
-                }}
-                style={{
-                  width: 52,
-                  padding: "4px 6px",
-                  borderRadius: 8,
-                  border: "1px solid rgba(255,255,255,0.12)",
-                  background: "rgba(0,0,0,0.2)",
-                  color: "inherit"
-                }}
-              />
-              <span style={{ whiteSpace: "nowrap" }}>мин (0 — выкл.)</span>
-            </label>
-          </div>
-          {vaultExists && vaultUnlocked && !idleLockOpen ? (
-            <div style={{ marginTop: 8 }}>
+        </div>
+
+        {multiMode ? (
+          <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
+            <div style={{ fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <span>Мульти-режим:</span>
+              <b>{Object.values(multiSelectedSessions).filter(Boolean).length} выбрано</b>
+            </div>
+            <div className="row cols2">
               <button
-                type="button"
-                className="btn secondary"
-                style={{ width: "100%" }}
-                onClick={() => {
-                  setMasterChangeError(undefined);
-                  setMasterChangeOld("");
-                  setMasterChangeNew1("");
-                  setMasterChangeNew2("");
-                  setChangeMasterOpen(true);
-                }}
+                className="btn"
+                onClick={() => void openSelectedAsMux()}
+                disabled={!Object.values(multiSelectedSessions).some(Boolean)}
               >
-                Сменить мастер‑ключ…
+                Запустить Mux
+              </button>
+              <button
+                className="btn secondary"
+                onClick={() => cancelMultiMode()}
+              >
+                Отмена (Esc)
               </button>
             </div>
-          ) : null}
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-            {!transferMode ? (
-              <>
-                <button className="btn secondary" onClick={startTransferMode}>
-                  Выгрузить…
-                </button>
-                <button
-                  type="button"
-                  className="btn secondary"
-                  title="JSON экспорта DMTerm или OpenSSH ~/.ssh/config"
-                  onClick={() => void doImport()}
-                >
-                  Загрузить…
-                </button>
-              </>
-            ) : (
-              <>
-                <button className="btn secondary" onClick={cancelTransferMode}>
-                  Отмена
-                </button>
-                <button className="btn" onClick={() => void doExportSelected()} disabled={!anyTransferSelected}>
-                  Выгрузить выбранное
-                </button>
-              </>
-            )}
           </div>
-          {transferMode ? (
-            <div className="muted" style={{ fontSize: 12 }}>
+        ) : null}
+
+        {transferMode ? (
+          <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
+            <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
               Отметьте группы, ветки и хосты галочками.
             </div>
-          ) : null}
+            <div className="row cols2">
+              <button className="btn secondary" onClick={cancelTransferMode}>
+                Отмена
+              </button>
+              <button className="btn" onClick={() => void doExportSelected()} disabled={!anyTransferSelected}>
+                Выгрузить
+              </button>
+            </div>
           </div>
+        ) : null}
 
         <WorkspacesBlock
           workspaces={workspaces}
@@ -3573,30 +3807,33 @@ export function App() {
                 onDrop={(e) => onTabDrop(e, t.id)}
               >
                 <TabTitleLabel tab={t} />
-                {(t.panes || []).length > 1 ? (
-                  <button
-                    type="button"
-                    className="tabSplitDirectionToggle"
-                    title={getTabSplitDirection(t.layoutTree) === "horizontal" ? "Сменить на вертикальное расположение (сверху/снизу)" : "Сменить на горизонтальное расположение (слева/справа)"}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      flipTabSplitDirection(t.id);
-                    }}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      color: "inherit",
-                      opacity: 0.65,
-                      padding: "0 3px",
-                      cursor: "pointer",
-                      fontSize: 12,
-                      display: "inline-flex",
-                      alignItems: "center"
-                    }}
-                  >
-                    {getTabSplitDirection(t.layoutTree) === "horizontal" ? "◫" : "⊟"}
-                  </button>
-                ) : null}
+                {(t.panes || []).length > 1 ? (() => {
+                  const info = getTabLayoutInfo(t);
+                  return (
+                    <button
+                      type="button"
+                      className="tabSplitDirectionToggle"
+                      title={info.label}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cycleTabLayout(t.id);
+                      }}
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        color: "inherit",
+                        opacity: 0.65,
+                        padding: "0 3px",
+                        cursor: "pointer",
+                        fontSize: 12,
+                        display: "inline-flex",
+                        alignItems: "center"
+                      }}
+                    >
+                      {info.icon}
+                    </button>
+                  );
+                })() : null}
                 <span
                   className="x"
                   onClick={(e) => {
@@ -3613,15 +3850,60 @@ export function App() {
           {activeTabId && (
             <div className="tabBarActions">
               {(activeTab?.panes?.length || 0) > 1 && (
-                <button
-                  type="button"
-                  className={`tabActionBtn ${isTabFocusMode ? "active" : ""}`}
-                  onClick={toggleFocusMode}
-                  title={isTabFocusMode ? "Восстановить разделение экранов" : "Развернуть активный терминал на весь экран (Фокус)"}
-                >
-                  <span>{isTabFocusMode ? "◫" : "⤢"}</span>
-                  <span>{isTabFocusMode ? "Разделить" : "Фокус"}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={`tabActionBtn ${isTabFocusMode ? "active" : ""}`}
+                    onClick={toggleFocusMode}
+                    title={isTabFocusMode ? "Восстановить разделение экранов" : "Развернуть активный терминал на весь экран (Фокус)"}
+                  >
+                    <span>{isTabFocusMode ? "◫" : "⤢"}</span>
+                    <span>{isTabFocusMode ? "Разделить" : "Фокус"}</span>
+                  </button>
+                  {isTabFocusMode && (() => {
+                    const activePanes = activeTab?.panes || [];
+                    const curPtyId = focusedPaneId || splitFocusedPtyId || activePanes[0]?.ptyId;
+                    const curIndex = Math.max(0, activePanes.findIndex((p) => p.ptyId === curPtyId));
+                    const curPane = activePanes[curIndex];
+                    const total = activePanes.length;
+                    return (
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "rgba(255,255,255,0.06)", borderRadius: 4, padding: "1px 6px" }}>
+                        <button
+                          type="button"
+                          className="btn icon"
+                          style={{ padding: "0 4px", fontSize: 10, lineHeight: "18px", height: 18 }}
+                          title="Предыдущий экран"
+                          onClick={() => {
+                            const prevIdx = (curIndex - 1 + total) % total;
+                            setFocusedPaneId(activePanes[prevIdx].ptyId);
+                            activateSplitPane(activePanes[prevIdx].ptyId);
+                          }}
+                        >
+                          ◀
+                        </button>
+                        <span
+                          style={{ fontSize: 11, fontWeight: 500, padding: "0 4px", maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                          title={curPane?.title || "Сессия"}
+                        >
+                          {curPane?.title || "Сессия"} ({curIndex + 1}/{total})
+                        </span>
+                        <button
+                          type="button"
+                          className="btn icon"
+                          style={{ padding: "0 4px", fontSize: 10, lineHeight: "18px", height: 18 }}
+                          title="Следующий экран"
+                          onClick={() => {
+                            const nextIdx = (curIndex + 1) % total;
+                            setFocusedPaneId(activePanes[nextIdx].ptyId);
+                            activateSplitPane(activePanes[nextIdx].ptyId);
+                          }}
+                        >
+                          ▶
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </>
               )}
               <button
                 type="button"
@@ -3838,6 +4120,7 @@ export function App() {
                           onActivated={() => activateSplitPane(p.ptyId)}
                           onClosePane={() => closePane(activeTabId!, p.ptyId)}
                           onCloseGroup={() => forceCloseTab(activeTabId!)}
+                          onDropSession={(sessionId, side) => void splitActiveTabWithSession(sessionId, side, p.ptyId)}
                         />
                         {muxDiv ? <div className="muxPaneDividerLine" aria-hidden /> : null}
                       </div>

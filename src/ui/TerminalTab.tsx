@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { DMTERM_SESSION_DRAG_MIME } from "./SessionSidebarTree";
 
 type Props = {
   ptyId: string;
@@ -16,6 +17,7 @@ type Props = {
   onToggleIgnoreBroadcast?: () => void;
   onClosePane?: () => void;
   onCloseGroup?: () => void;
+  onDropSession?: (sessionId: string, side: "horizontal" | "vertical") => void;
   appTheme?: "dark" | "light";
 };
 
@@ -34,9 +36,12 @@ export const TerminalTab = memo(function TerminalTab({
   onToggleIgnoreBroadcast,
   onClosePane,
   onCloseGroup,
+  onDropSession,
   appTheme
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const [dropSide, setDropSide] = useState<"right" | "bottom" | null>(null);
   const onActivatedRef = useRef(onActivated);
   onActivatedRef.current = onActivated;
   const termRef = useRef<Terminal | null>(null);
@@ -279,7 +284,67 @@ export const TerminalTab = memo(function TerminalTab({
   }, [ptyId]);
 
   return (
-    <div className="terminalPaneWrapper" style={{ position: "relative", width: "100%", height: "100%", display: visible ? "block" : "none", background: theme.background }}>
+    <div
+      ref={wrapperRef}
+      className="terminalPaneWrapper"
+      style={{ position: "relative", width: "100%", height: "100%", display: visible ? "block" : "none", background: theme.background }}
+      onDragOver={(e) => {
+        if (!onDropSession) return;
+        if (!e.dataTransfer.types.includes(DMTERM_SESSION_DRAG_MIME) && !e.dataTransfer.types.includes("text/plain")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!wrapperRef.current) return;
+        const rect = wrapperRef.current.getBoundingClientRect();
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+        if (relY > 0.5 && relY > relX) {
+          setDropSide("bottom");
+        } else {
+          setDropSide("right");
+        }
+      }}
+      onDragLeave={() => {
+        setDropSide(null);
+      }}
+      onDrop={(e) => {
+        if (!onDropSession) return;
+        e.preventDefault();
+        const currentSide = dropSide || "right";
+        setDropSide(null);
+        let sessionId = e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME);
+        if (!sessionId) {
+          sessionId = e.dataTransfer.getData("text/plain");
+        }
+        if (sessionId) {
+          onDropSession(sessionId, currentSide === "bottom" ? "vertical" : "horizontal");
+        }
+      }}
+    >
+      {dropSide && (
+        <div
+          style={{
+            position: "absolute",
+            zIndex: 30,
+            pointerEvents: "none",
+            top: dropSide === "bottom" ? "50%" : 0,
+            left: dropSide === "right" ? "50%" : 0,
+            width: dropSide === "right" ? "50%" : "100%",
+            height: dropSide === "bottom" ? "50%" : "100%",
+            background: "rgba(78, 161, 255, 0.2)",
+            border: "2px dashed #4ea1ff",
+            borderRadius: 6,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "#4ea1ff",
+            fontWeight: "bold",
+            fontSize: 14,
+            backdropFilter: "blur(2px)"
+          }}
+        >
+          {dropSide === "bottom" ? "Разделить снизу" : "Разделить справа"}
+        </div>
+      )}
       <button 
         type="button" 
         className="btn icon"

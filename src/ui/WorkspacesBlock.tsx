@@ -353,31 +353,51 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                         key={s.id}
                         style={{
                           display: "flex",
+                          flexDirection: "row",
                           alignItems: "center",
-                          gap: 8,
-                          padding: "5px 8px",
-                          borderRadius: 4,
+                          gap: 10,
+                          padding: "6px 10px",
+                          borderRadius: 6,
                           cursor: "pointer",
                           userSelect: "none",
-                          background: isChecked ? "rgba(78, 161, 255, 0.12)" : "transparent",
-                          marginBottom: 2
+                          background: isChecked ? "rgba(78, 161, 255, 0.15)" : "transparent",
+                          marginBottom: 4,
+                          width: "100%",
+                          boxSizing: "border-box"
                         }}
                       >
                         <input
                           type="checkbox"
                           checked={isChecked}
+                          style={{
+                            margin: 0,
+                            padding: 0,
+                            width: 14,
+                            height: 14,
+                            flexShrink: 0,
+                            cursor: "pointer",
+                            accentColor: "var(--accent)"
+                          }}
                           onChange={(e) => {
                             const val = e.target.checked;
                             setSelectedSessionIds((m) => ({ ...m, [s.id]: val }));
                           }}
                         />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 12, fontWeight: 500 }}>
-                            {s.name || `${s.user ? s.user + "@" : ""}${s.host}`}
+                        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                          <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {s.name ? (
+                              <span>
+                                {s.name} <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>({s.user ? `${s.user}@` : ""}{s.host}{s.port ? `:${s.port}` : ""})</span>
+                              </span>
+                            ) : (
+                              `${s.user ? s.user + "@" : ""}${s.host}${s.port ? `:${s.port}` : ""}`
+                            )}
                           </div>
-                          <div className="muted" style={{ fontSize: 10 }}>
-                            {s.user ? `${s.user}@` : ""}{s.host}{s.port ? `:${s.port}` : ""}{s.group ? ` • [${s.group}]` : ""}
-                          </div>
+                          {s.group && (
+                            <div className="muted" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              📁 {s.group}
+                            </div>
+                          )}
                         </div>
                       </label>
                     );

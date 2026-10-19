@@ -65,6 +65,10 @@ declare global {
       localList: (req?: { localPath?: string }) => Promise<{ ok: boolean; currentPath?: string; items?: { name: string; type: string; size: number; modifyTime: number }[]; error?: string }>;
       sftpDownloadDirect: (req: { session: Session; remotePath: string; localDestDir: string; filename: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
       sftpUploadDirect: (req: { session: Session; localFilePath: string; remoteDir: string }) => Promise<{ ok: boolean; remotePath?: string; error?: string }>;
+      sftpMkdir: (req: { session: Session; remoteDir: string; name: string }) => Promise<{ ok: boolean; remotePath?: string; error?: string }>;
+      sftpDelete: (req: { session: Session; remotePath: string; isDir?: boolean }) => Promise<{ ok: boolean; error?: string }>;
+      localMkdir: (req: { localDir: string; name: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
+      localDelete: (req: { localPath: string }) => Promise<{ ok: boolean; error?: string }>;
       logsList: (req?: { sessionId?: string }) => Promise<{
         ok: boolean;
         logs?: Array<{
