@@ -2194,3 +2194,89 @@ ipcMain.handle("sftp:upload", async (_evt, { session, remoteDir }) => {
   }
 });
 
+ipcMain.handle("local:list", async (_evt, req) => {
+  try {
+    const rawPath = req?.localPath;
+    const targetDir = rawPath ? path.resolve(rawPath) : os.homedir();
+    const entries = await fs.readdir(targetDir, { withFileTypes: true });
+    const items = [];
+    for (const entry of entries) {
+      try {
+        const fullPath = path.join(targetDir, entry.name);
+        let stat = null;
+        try {
+          stat = await fs.stat(fullPath);
+        } catch {
+          // Skip inaccessible entries
+        }
+        items.push({
+          name: entry.name,
+          type: entry.isDirectory() ? "d" : "f",
+          size: stat ? stat.size : 0,
+          modifyTime: stat ? stat.mtimeMs : 0
+        });
+      } catch {}
+    }
+    items.sort((a, b) => {
+      if (a.type === "d" && b.type !== "d") return -1;
+      if (a.type !== "d" && b.type === "d") return 1;
+      return a.name.localeCompare(b.name);
+    });
+    return { ok: true, currentPath: targetDir, items };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localDestDir, filename }) => {
+  const sftp = new SftpClient();
+  /** @type {import("ssh2").Client | null} */
+  let jumpClient = null;
+  try {
+    const dest = path.join(localDestDir, filename);
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    await sftp.fastGet(remotePath, dest);
+    return { ok: true, path: dest };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try {
+      await sftp.end();
+    } catch {}
+    if (jumpClient) {
+      try {
+        jumpClient.end();
+      } catch {}
+    }
+  }
+});
+
+ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remoteDir }) => {
+  const sftp = new SftpClient();
+  /** @type {import("ssh2").Client | null} */
+  let jumpClient = null;
+  try {
+    const base = path.basename(localFilePath);
+    const target = remoteDir.endsWith("/") ? `${remoteDir}${base}` : `${remoteDir}/${base}`;
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    await sftp.fastPut(localFilePath, target);
+    return { ok: true, remotePath: target };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try {
+      await sftp.end();
+    } catch {}
+    if (jumpClient) {
+      try {
+        jumpClient.end();
+      } catch {}
+    }
+  }
+});
+
+
