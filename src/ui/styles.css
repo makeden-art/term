@@ -1237,6 +1237,65 @@ select {
   background: rgba(255, 255, 255, 0.08);
 }
 
+.tabsContainer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.15);
+  padding-right: 8px;
+}
+
+.tabsContainer .tabs {
+  border-bottom: none;
+  background: transparent;
+  flex: 1;
+  min-width: 0;
+}
+
+.tabBarActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.tabActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted, #9aa4b2);
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.tabActionBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.tabActionBtn.active {
+  background: rgba(78, 161, 255, 0.2);
+  color: #6eb8ff;
+  border-color: rgba(78, 161, 255, 0.5);
+  box-shadow: 0 0 8px rgba(78, 161, 255, 0.25);
+}
+
+.tabActionBtn.broadcastActive {
+  background: rgba(255, 80, 80, 0.2);
+  color: #ff8888;
+  border-color: rgba(255, 80, 80, 0.5);
+  box-shadow: 0 0 8px rgba(255, 80, 80, 0.25);
+}
+
 .workspace {
   position: relative;
   display: grid;
@@ -1342,6 +1401,56 @@ select {
   border-radius: 6px;
   overflow: hidden;
   box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.5);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.terminalSlot.activeSlot .terminalPaneWrapper {
+  border-color: rgba(255, 255, 255, 0.7);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4), 0 0 12px rgba(100, 180, 255, 0.25);
+}
+
+.splitResizeHandle {
+  position: absolute;
+  z-index: 1000;
+  touch-action: none;
+  user-select: none;
+}
+
+.splitResizeHandle.horizontal {
+  cursor: col-resize;
+  width: 10px;
+  margin-left: -5px;
+}
+
+.splitResizeHandle.vertical {
+  cursor: row-resize;
+  height: 10px;
+  margin-top: -5px;
+}
+
+.splitResizeHandle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transition: background 0.15s ease;
+}
+
+.splitResizeHandle.horizontal::after {
+  left: 4px;
+  right: 4px;
+  border-left: 2px dashed rgba(255, 255, 255, 0.2);
+}
+
+.splitResizeHandle.vertical::after {
+  top: 4px;
+  bottom: 4px;
+  border-top: 2px dashed rgba(255, 255, 255, 0.2);
+}
+
+.splitResizeHandle:hover::after,
+.splitResizeHandle.dragging::after {
+  background: rgba(78, 161, 255, 0.4);
+  border: none;
 }
 
 /* Real DOM node so the line draws above xterm canvas (pseudo-elements can stay underneath). */
@@ -1766,3 +1875,42 @@ select {
   background: rgba(0, 0, 0, 0.03) !important;
   border-color: rgba(0, 0, 0, 0.08) !important;
 }
+
+[data-theme="light"] .tabsContainer {
+  background: rgba(0, 0, 0, 0.04);
+  border-bottom-color: rgba(0, 0, 0, 0.12);
+}
+
+[data-theme="light"] .tabActionBtn {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #4b5563;
+}
+
+[data-theme="light"] .tabActionBtn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: #111827;
+}
+
+[data-theme="light"] .tabActionBtn.active {
+  background: rgba(30, 100, 220, 0.15);
+  color: #1d4ed8;
+  border-color: rgba(30, 100, 220, 0.4);
+}
+
+[data-theme="light"] .tabActionBtn.broadcastActive {
+  background: rgba(220, 38, 38, 0.15);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.4);
+}
+
+[data-theme="light"] .terminalSlot.activeSlot .terminalPaneWrapper {
+  border-color: rgba(30, 100, 220, 0.9);
+  box-shadow: 0 0 0 1px rgba(30, 100, 220, 0.5), 0 0 10px rgba(30, 100, 220, 0.2);
+}
+
+[data-theme="light"] .splitResizeHandle.horizontal::after,
+[data-theme="light"] .splitResizeHandle.vertical::after {
+  border-color: rgba(0, 0, 0, 0.2);
+}
+
