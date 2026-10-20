@@ -131,6 +131,31 @@ export function App() {
   const [deleteBranchInput, setDeleteBranchInput] = useState<string>("");
   const [screenLockModalOpen, setScreenLockModalOpen] = useState(false);
   const [screenLockDraftMin, setScreenLockDraftMin] = useState<number>(0);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredSessions = useMemo(() => {
+    if (!normalizedSearch) return sessions;
+    return sessions.filter((s) => {
+      const n = (s.name || "").toLowerCase();
+      const h = (s.host || "").toLowerCase();
+      const u = (s.user || "").toLowerCase();
+      const g = (s.group || "").toLowerCase();
+      return n.includes(normalizedSearch) || h.includes(normalizedSearch) || u.includes(normalizedSearch) || g.includes(normalizedSearch);
+    });
+  }, [sessions, normalizedSearch]);
+
+  const filteredWorkspaces = useMemo(() => {
+    if (!normalizedSearch) return workspaces;
+    return workspaces.filter((w) => {
+      const nameMatch = (w.name || "").toLowerCase().includes(normalizedSearch);
+      const sessionMatch = (w.sessionIds || []).some((id) =>
+        filteredSessions.some((s) => s.id === id)
+      );
+      return nameMatch || sessionMatch;
+    });
+  }, [workspaces, filteredSessions, normalizedSearch]);
+
   const [savedIdentities, setSavedIdentities] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem("dmterm:identities");
@@ -1831,19 +1856,21 @@ export function App() {
       if (Array.isArray(p) && p.length > 0) sessionId = String(p[0]);
       else if (typeof p === "string") sessionId = p;
     } catch {}
-    if (!activeTabId) return;
-    const toTab = tabs.find((t) => t.id === activeTabId);
-    if (!toTab) return;
 
-    // Check if sessionId is an existing tab from top tabs bar (Ticket #33 / #42)
-    const existingTab = tabs.find((t) => t.id === sessionId);
-    if (existingTab && existingTab.id !== activeTabId) {
-      const panesToAdd = existingTab.panes || [];
-      const subTree = existingTab.layoutTree || getFlatTree(existingTab.panes);
+    const targetTab = (targetPtyId ? tabs.find((t) => t.panes?.some((p) => p.ptyId === targetPtyId)) : null) ||
+      tabs.find((t) => t.id === activeTabId) ||
+      tabs[0];
+    if (!targetTab) return;
+
+    // Check if sessionId is an existing tab from top tabs bar
+    const sourceTab = tabs.find((t) => t.id === sessionId);
+    if (sourceTab && sourceTab.id !== targetTab.id) {
+      const panesToAdd = sourceTab.panes || [];
+      const subTree = sourceTab.layoutTree || getFlatTree(sourceTab.panes);
       setTabs((prev) => {
-        const cur = prev.find((t) => t.id === activeTabId);
+        const cur = prev.find((t) => t.id === targetTab.id);
         if (!cur) return prev;
-        const remainingTabs = prev.filter((t) => t.id !== existingTab.id);
+        const remainingTabs = prev.filter((t) => t.id !== sourceTab.id);
         const updatedPanes = [...(cur.panes || []), ...panesToAdd];
         const newTitle = updatedPanes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
         const baseTree = cur.layoutTree || getFlatTree(cur.panes);
@@ -1886,9 +1913,10 @@ export function App() {
           };
         }
         return remainingTabs.map((t) =>
-          t.id === activeTabId ? { ...t, layout: t.layout || "split", title: newTitle, panes: updatedPanes, layoutTree: newTree } : t
+          t.id === targetTab.id ? { ...t, layout: t.layout || "split", title: newTitle, panes: updatedPanes, layoutTree: newTree } : t
         );
       });
+      setActiveTabId(targetTab.id);
       return;
     }
 
@@ -1916,6 +1944,7 @@ export function App() {
           user: s.user,
           identityFile: s.identityFile,
           keyPassphrase: s.keyPassphrase || s.password,
+          password: s.password,
           forwardX11: s.forwardX11,
           forwardX11Trusted: s.forwardX11Trusted,
           jumpProxy: s.jumpProxy,
@@ -1937,10 +1966,10 @@ export function App() {
     }
 
     const newPane = { ptyId: res.id, title: paneTitle, sessionId: sessionId === "local" ? undefined : sessionId };
-    const insertPtyId = targetPtyId || toTab.panes?.[toTab.panes.length - 1]?.ptyId || res.id;
+    const insertPtyId = targetPtyId || targetTab.panes?.[targetTab.panes.length - 1]?.ptyId || res.id;
 
     setTabs((prev) => {
-      const cur = prev.find((t) => t.id === activeTabId);
+      const cur = prev.find((t) => t.id === targetTab.id);
       if (!cur) return prev;
       const updatedPanes = [...(cur.panes || []), newPane];
       const newPaneNode: Tab["layoutTree"] = { type: "pane", ptyId: res.id };
@@ -1984,8 +2013,9 @@ export function App() {
         };
       }
       const newTitle = updatedPanes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
-      return prev.map((t) => (t.id === activeTabId ? { ...t, layout: t.layout || "split", title: newTitle, panes: updatedPanes, layoutTree: newTree } : t));
+      return prev.map((t) => (t.id === targetTab.id ? { ...t, layout: t.layout || "split", title: newTitle, panes: updatedPanes, layoutTree: newTree } : t));
     });
+    setActiveTabId(targetTab.id);
   };
 
   const restoreClosedTab = async () => {
@@ -2047,15 +2077,17 @@ export function App() {
     const rect = el.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const ratio = rect.width ? x / rect.width : 0.5;
-    if (ratio < 0.25) return "before" as const;
-    if (ratio > 0.75) return "after" as const;
-    // Center area: split by default. Merge only if drag started with Ctrl/Cmd.
-    return dragWantsMerge ? ("merge" as const) : ("split" as const);
+    if (e.ctrlKey || e.metaKey || dragWantsMerge) {
+      return dragWantsMerge ? ("merge" as const) : ("split" as const);
+    }
+    if (ratio < 0.5) return "before" as const;
+    return "after" as const;
   };
 
   const onTabDragOver = (e: React.DragEvent, tabId: string) => {
     e.preventDefault();
-    if (!dragTabId || dragTabId === tabId) return;
+    e.dataTransfer.dropEffect = "move";
+    if (dragTabId && dragTabId === tabId) return;
     const intent = tabIntentFromEvent(e);
     setDragOver({ targetId: tabId, intent });
   };
@@ -2161,7 +2193,7 @@ export function App() {
     setDragOver(null);
   };
 
-  const groupForest = useMemo(() => buildGroupForest(sessions, groups), [sessions, groups]);
+  const groupForest = useMemo(() => buildGroupForest(filteredSessions, groups), [filteredSessions, groups]);
 
   const setGroupSelected = useCallback(
     (topPathKey: string, on: boolean) => {
@@ -2540,6 +2572,9 @@ export function App() {
     if (res?.ok) {
       setToast("Конфигурация успешно экспортирована");
       window.setTimeout(() => setToast(""), 2200);
+    } else if (res?.error && res.error !== "cancelled") {
+      setToast(`Ошибка экспорта: ${res.error}`);
+      window.setTimeout(() => setToast(""), 3500);
     }
   };
 
@@ -2770,8 +2805,9 @@ export function App() {
 
   const sidebarTreeProps = useMemo(
     () => ({
-      sessions,
+      sessions: filteredSessions,
       groupForest,
+      searchQuery: normalizedSearch,
       activeSessionId,
       setActiveSessionId,
       openSshTabForSession,
@@ -3751,10 +3787,25 @@ export function App() {
         <aside className={`sidebar ${sidebarCollapsed ? "compact" : ""}`}>
         <div className="brand">
           <h1>DMTerm</h1>
-          <div className="brandAside">
-            <span className="muted" style={{ fontSize: 12 }}>
-              SSH tabs + SFTP
-            </span>
+          <div className="brandSearchWrap">
+            <input
+              type="text"
+              className="brandSearchInput"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Поиск..."
+              title="Поиск по серверам, группам и рабочим пространствам"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                className="brandSearchClear"
+                onClick={() => setSearchQuery("")}
+                title="Очистить"
+              >
+                ✕
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -3945,8 +3996,8 @@ export function App() {
             ) : null}
 
             <WorkspacesBlock
-              workspaces={workspaces}
-              sessions={sessions}
+              workspaces={filteredWorkspaces}
+              sessions={filteredSessions}
               activeTab={activeTab}
               onOpenWorkspace={handleOpenWorkspace}
               onSaveWorkspace={handleSaveWorkspace}

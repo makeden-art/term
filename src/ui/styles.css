@@ -2119,3 +2119,45 @@ select {
 }
 
 
+
+
+.brandSearchWrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.brandSearchInput {
+  width: 100%;
+  padding: 4px 22px 4px 8px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.brandSearchInput:focus {
+  border-color: #4ea1ff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.brandSearchClear {
+  position: absolute;
+  right: 4px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.brandSearchClear:hover {
+  color: var(--text);
+}
