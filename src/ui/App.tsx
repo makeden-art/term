@@ -133,29 +133,6 @@ export function App() {
   const [screenLockDraftMin, setScreenLockDraftMin] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const normalizedSearch = searchQuery.trim().toLowerCase();
-  const filteredSessions = useMemo(() => {
-    if (!normalizedSearch) return sessions;
-    return sessions.filter((s) => {
-      const n = (s.name || "").toLowerCase();
-      const h = (s.host || "").toLowerCase();
-      const u = (s.user || "").toLowerCase();
-      const g = (s.group || "").toLowerCase();
-      return n.includes(normalizedSearch) || h.includes(normalizedSearch) || u.includes(normalizedSearch) || g.includes(normalizedSearch);
-    });
-  }, [sessions, normalizedSearch]);
-
-  const filteredWorkspaces = useMemo(() => {
-    if (!normalizedSearch) return workspaces;
-    return workspaces.filter((w) => {
-      const nameMatch = (w.name || "").toLowerCase().includes(normalizedSearch);
-      const sessionMatch = (w.sessionIds || []).some((id) =>
-        filteredSessions.some((s) => s.id === id)
-      );
-      return nameMatch || sessionMatch;
-    });
-  }, [workspaces, filteredSessions, normalizedSearch]);
-
   const [savedIdentities, setSavedIdentities] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem("dmterm:identities");
@@ -204,6 +181,29 @@ export function App() {
       localStorage.setItem("dmterm:workspaces", JSON.stringify(workspaces));
     } catch {}
   }, [workspaces]);
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredSessions = useMemo(() => {
+    if (!normalizedSearch) return sessions;
+    return sessions.filter((s) => {
+      const n = (s.name || "").toLowerCase();
+      const h = (s.host || "").toLowerCase();
+      const u = (s.user || "").toLowerCase();
+      const g = (s.group || "").toLowerCase();
+      return n.includes(normalizedSearch) || h.includes(normalizedSearch) || u.includes(normalizedSearch) || g.includes(normalizedSearch);
+    });
+  }, [sessions, normalizedSearch]);
+
+  const filteredWorkspaces = useMemo(() => {
+    if (!normalizedSearch) return workspaces;
+    return workspaces.filter((w) => {
+      const nameMatch = (w.name || "").toLowerCase().includes(normalizedSearch);
+      const sessionMatch = (w.sessionIds || []).some((id) =>
+        filteredSessions.some((s) => s.id === id)
+      );
+      return nameMatch || sessionMatch;
+    });
+  }, [workspaces, filteredSessions, normalizedSearch]);
 
   const isTabBroadcast = activeTab?.broadcast ?? (activeTab?.layout === "mux");
   const toggleBroadcast = useCallback(() => {
