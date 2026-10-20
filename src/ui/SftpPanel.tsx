@@ -6,6 +6,7 @@ type FileItem = {
   type: string; // 'd' for directory, 'f' / '-' for file, 'l' for symlink
   size: number;
   modifyTime: number;
+  rightsStr?: string;
 };
 
 function formatBytes(bytes: number): string {
@@ -140,8 +141,9 @@ export function SftpPanel({
         setRemoteStatus(formatSftpError(res?.error));
         return;
       }
-      setRemotePath(pathToList);
-      setRemotePathInput(pathToList);
+      const actualPath = res.currentPath || pathToList;
+      setRemotePath(actualPath);
+      setRemotePathInput(actualPath);
       setRemoteItems(res.items || []);
       setRemoteStatus(`Подключено: ${res.items?.length ?? 0} объектов`);
       setSelectedRemoteName(null);
@@ -200,9 +202,10 @@ export function SftpPanel({
   };
 
   const goRemoteUp = async () => {
+    if (!remotePath || remotePath === "/" || remotePath === ".") return;
     const parts = remotePath.split("/").filter(Boolean);
     parts.pop();
-    const newPath = parts.length ? `/${parts.join("/")}` : ".";
+    const newPath = parts.length === 0 ? "/" : `/${parts.join("/")}`;
     await refreshRemote(newPath);
   };
 
@@ -517,9 +520,16 @@ export function SftpPanel({
                           }
                         }}
                       >
-                        <td style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                          <span>{isDir ? "📁" : "📄"}</span>
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{it.name}</span>
+                        <td style={{ minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <span>{isDir ? "📁" : "📄"}</span>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", fontWeight: isDir ? 500 : 400 }}>{it.name}</span>
+                          </div>
+                          {it.rightsStr ? (
+                            <div style={{ fontSize: 10, color: "var(--muted, #8b949e)", paddingLeft: 22, fontFamily: "monospace", letterSpacing: 0.5 }}>
+                              {it.rightsStr}
+                            </div>
+                          ) : null}
                         </td>
                         <td>{isDir ? "—" : formatBytes(it.size)}</td>
                         <td>{formatDate(it.modifyTime)}</td>
@@ -739,9 +749,16 @@ export function SftpPanel({
                           }
                         }}
                       >
-                        <td style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                          <span>{isDir ? "📁" : "📄"}</span>
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{it.name}</span>
+                        <td style={{ minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <span>{isDir ? "📁" : "📄"}</span>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", fontWeight: isDir ? 500 : 400 }}>{it.name}</span>
+                          </div>
+                          {it.rightsStr ? (
+                            <div style={{ fontSize: 10, color: "var(--muted, #8b949e)", paddingLeft: 22, fontFamily: "monospace", letterSpacing: 0.5 }}>
+                              {it.rightsStr}
+                            </div>
+                          ) : null}
                         </td>
                         <td>{isDir ? "—" : formatBytes(it.size)}</td>
                         <td>{formatDate(it.modifyTime * 1000)}</td>

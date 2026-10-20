@@ -292,6 +292,7 @@ export const TerminalTab = memo(function TerminalTab({
         if (!onDropSession) return;
         if (!e.dataTransfer.types.includes(DMTERM_SESSION_DRAG_MIME) && !e.dataTransfer.types.includes("text/plain")) return;
         e.preventDefault();
+        e.stopPropagation();
         e.dataTransfer.dropEffect = "copy";
         if (!wrapperRef.current) return;
         const rect = wrapperRef.current.getBoundingClientRect();
@@ -303,12 +304,14 @@ export const TerminalTab = memo(function TerminalTab({
           setDropSide("right");
         }
       }}
-      onDragLeave={() => {
+      onDragLeave={(e) => {
+        e.stopPropagation();
         setDropSide(null);
       }}
       onDrop={(e) => {
         if (!onDropSession) return;
         e.preventDefault();
+        e.stopPropagation();
         const currentSide = dropSide || "right";
         setDropSide(null);
         let rawSessionId = e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.getData("text/plain");
@@ -353,24 +356,7 @@ export const TerminalTab = memo(function TerminalTab({
           {dropSide === "bottom" ? "Разделить снизу" : "Разделить справа"}
         </div>
       )}
-      <button 
-        type="button" 
-        className="btn icon"
-        style={{ 
-          position: "absolute", right: 28, top: 8, zIndex: 10, 
-          background: ignoreBroadcast ? "rgba(255,50,50,0.2)" : (isLight ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.05)"),
-          color: ignoreBroadcast ? "#ff8888" : (isLight ? "rgba(0,0,0,0.5)" : "rgba(255,255,255,0.5)"),
-          backdropFilter: "blur(4px)",
-          padding: "2px 6px",
-          border: "1px solid",
-          borderColor: ignoreBroadcast ? "rgba(255,50,50,0.3)" : (isLight ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.1)"),
-          borderRadius: 4
-        }}
-        onClick={(e) => { e.stopPropagation(); onToggleIgnoreBroadcast?.(); }}
-        title={ignoreBroadcast ? "Игнорирует синхронный ввод (Muted)" : "Синхронный ввод включен"}
-      >
-        {ignoreBroadcast ? "🔇" : "🔊"}
-      </button>
+
       <button 
         type="button" 
         className="btn icon"

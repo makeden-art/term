@@ -2272,15 +2272,35 @@ ipcMain.handle("sftp:list", async (_evt, { session, remotePath }) => {
     const bundle = await buildSftpConnectBundle(session);
     jumpClient = bundle.jumpClient;
     await sftp.connect(bundle.connectCfg);
-    const list = await sftp.list(remotePath || ".");
+    const targetPath = remotePath || ".";
+    let realPath = targetPath;
+    try {
+      realPath = await sftp.realPath(targetPath);
+    } catch {
+      realPath = targetPath;
+    }
+    const list = await sftp.list(realPath);
     return {
       ok: true,
-      items: list.map((x) => ({
-        name: x.name,
-        type: x.type, // '-' or 'd' or 'l'
-        size: x.size,
-        modifyTime: x.modifyTime
-      }))
+      currentPath: realPath,
+      items: list.map((x) => {
+        let rightsStr = "";
+        if (x.rights) {
+          const u = x.rights.user || "---";
+          const g = x.rights.group || "---";
+          const o = x.rights.other || "---";
+          rightsStr = (x.type === "d" ? "d" : "-") + u + g + o;
+        } else if (x.longname) {
+          rightsStr = x.longname.split(/\s+/)[0] || "";
+        }
+        return {
+          name: x.name,
+          type: x.type, // '-' or 'd' or 'l'
+          size: x.size,
+          modifyTime: x.modifyTime,
+          rightsStr
+        };
+      })
     };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
@@ -2372,11 +2392,22 @@ ipcMain.handle("local:list", async (_evt, req) => {
         } catch {
           // Skip inaccessible entries
         }
+        let rightsStr = "";
+        if (stat) {
+          const m = stat.mode;
+          const isDir = entry.isDirectory();
+          const prefix = isDir ? 'd' : '-';
+          const u = (m & 0o400 ? 'r' : '-') + (m & 0o200 ? 'w' : '-') + (m & 0o100 ? 'x' : '-');
+          const g = (m & 0o040 ? 'r' : '-') + (m & 0o020 ? 'w' : '-') + (m & 0o010 ? 'x' : '-');
+          const o = (m & 0o004 ? 'r' : '-') + (m & 0o002 ? 'w' : '-') + (m & 0o001 ? 'x' : '-');
+          rightsStr = prefix + u + g + o;
+        }
         items.push({
           name: entry.name,
           type: entry.isDirectory() ? "d" : "f",
           size: stat ? stat.size : 0,
-          modifyTime: stat ? stat.mtimeMs : 0
+          modifyTime: stat ? stat.mtimeMs : 0,
+          rightsStr
         });
       } catch {}
     }
