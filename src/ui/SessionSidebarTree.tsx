@@ -64,7 +64,7 @@ function useSessionTreeDnD(shared: SidebarShared): DndUi | null {
       const payload = JSON.stringify(idsToDrag);
       e.dataTransfer.setData(DMTERM_SESSION_DRAG_MIME, payload);
       e.dataTransfer.setData("text/plain", payload);
-      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.effectAllowed = "all";
     },
     [shared.ctrlSelectedSessions]
   );
@@ -800,7 +800,7 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
             draggable={!shared.transferMode && !shared.multiMode}
             onDragStart={(e) => {
               e.dataTransfer.setData("application/x-dmterm-group", top.pathKey);
-              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.effectAllowed = "all";
             }}
             onClick={() => {
               if (dnd?.ignoreNextGroupClick()) return;

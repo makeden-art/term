@@ -1848,7 +1848,9 @@ export function App() {
   const splitActiveTabWithSession = async (
     rawSessionId: string,
     side: "horizontal" | "vertical",
-    targetPtyId?: string
+    targetPtyId?: string,
+    explicitTargetTabId?: string,
+    insertBefore: boolean = false
   ) => {
     let sessionId = String(rawSessionId || "").trim();
     try {
@@ -1857,10 +1859,22 @@ export function App() {
       else if (typeof p === "string") sessionId = p;
     } catch {}
 
-    const targetTab = (targetPtyId ? tabs.find((t) => t.panes?.some((p) => p.ptyId === targetPtyId)) : null) ||
+    const targetTab = (explicitTargetTabId ? tabs.find((t) => t.id === explicitTargetTabId) : null) ||
+      (targetPtyId ? tabs.find((t) => t.panes?.some((p) => p.ptyId === targetPtyId)) : null) ||
       tabs.find((t) => t.id === activeTabId) ||
       tabs[0];
-    if (!targetTab) return;
+    if (!targetTab) {
+      if (sessionId === "local") {
+        await openLocalTab();
+      } else {
+        const s = sessions.find((x) => x.id === sessionId);
+        if (s) {
+          setActiveSessionId(s.id);
+          await openSshTabForSession(s);
+        }
+      }
+      return;
+    }
 
     // Check if sessionId is an existing tab from top tabs bar
     const sourceTab = tabs.find((t) => t.id === sessionId);
@@ -1871,7 +1885,7 @@ export function App() {
         const cur = prev.find((t) => t.id === targetTab.id);
         if (!cur) return prev;
         const remainingTabs = prev.filter((t) => t.id !== sourceTab.id);
-        const updatedPanes = [...(cur.panes || []), ...panesToAdd];
+        const updatedPanes = insertBefore ? [...panesToAdd, ...(cur.panes || [])] : [...(cur.panes || []), ...panesToAdd];
         const newTitle = updatedPanes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
         const baseTree = cur.layoutTree || getFlatTree(cur.panes);
 
@@ -1971,7 +1985,7 @@ export function App() {
     setTabs((prev) => {
       const cur = prev.find((t) => t.id === targetTab.id);
       if (!cur) return prev;
-      const updatedPanes = [...(cur.panes || []), newPane];
+      const updatedPanes = insertBefore ? [newPane, ...(cur.panes || [])] : [...(cur.panes || []), newPane];
       const newPaneNode: Tab["layoutTree"] = { type: "pane", ptyId: res.id };
 
       let inserted = false;
@@ -1987,8 +2001,8 @@ export function App() {
               type: "split",
               direction: side,
               ratio: 0.5,
-              a: root,
-              b: newPaneNode
+              a: insertBefore ? newPaneNode : root,
+              b: insertBefore ? root : newPaneNode
             };
           }
           return root;
@@ -2042,14 +2056,17 @@ export function App() {
 
 
 
-  const moveTab = (fromId: string, toIndex: number) => {
+  const moveTab = (fromId: string, targetId: string, place: "before" | "after") => {
     setTabs((prev) => {
       const fromIdx = prev.findIndex((t) => t.id === fromId);
-      if (fromIdx < 0) return prev;
+      const targetIdx = prev.findIndex((t) => t.id === targetId);
+      if (fromIdx < 0 || targetIdx < 0 || fromIdx === targetIdx) return prev;
       const next = prev.slice();
       const [item] = next.splice(fromIdx, 1);
-      const idx = Math.max(0, Math.min(next.length, toIndex));
-      next.splice(idx, 0, item);
+      const newTargetIdx = next.findIndex((t) => t.id === targetId);
+      if (newTargetIdx < 0) return prev;
+      const insertIdx = place === "before" ? newTargetIdx : newTargetIdx + 1;
+      next.splice(insertIdx, 0, item);
       return next;
     });
   };
@@ -2059,7 +2076,7 @@ export function App() {
     setDragWantsMerge(!!(e.ctrlKey || e.metaKey));
     setDragOver(null);
     try {
-      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.effectAllowed = "all";
       e.dataTransfer.setData("text/plain", tabId);
       // Required by some Chromium builds to start drag.
       e.dataTransfer.setDragImage(e.currentTarget as Element, 10, 10);
@@ -2177,14 +2194,12 @@ export function App() {
           return [combinedTab, ...keep];
         });
       } else {
-        const targetIdx = tabs.findIndex((t) => t.id === tabId);
-        if (targetIdx >= 0) moveTab(fromId, intent === "before" ? targetIdx : targetIdx + 1);
+        moveTab(fromId, tabId, intent === "before" ? "before" : "after");
       }
     } else {
       const s = sessions.find((x) => x.id === fromId);
       if (s || fromId === "local") {
-        setActiveTabId(tabId);
-        await splitActiveTabWithSession(fromId, "horizontal");
+        await splitActiveTabWithSession(fromId, "horizontal", undefined, tabId);
       }
     }
 
@@ -4148,7 +4163,31 @@ export function App() {
 
       <main className="main">
         <div className="tabsContainer">
-          <div className={`tabs ${dragTabId ? "dragging" : ""}`}>
+          <div
+            className={`tabs ${dragTabId ? "dragging" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+            }}
+            onDrop={async (e) => {
+              if ((e.target as HTMLElement).closest(".tab")) return;
+              e.preventDefault();
+              const raw = dragTabId || e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.getData("text/plain");
+              if (!raw) return;
+              let sid = raw.trim();
+              try {
+                const p = JSON.parse(sid);
+                if (Array.isArray(p) && p.length > 0) sid = String(p[0]);
+                else if (typeof p === "string") sid = p;
+              } catch {}
+              const s = sessions.find((x) => x.id === sid);
+              if (s) {
+                setActiveSessionId(s.id);
+                await openSshTabForSession(s);
+              } else if (sid === "local") {
+                await openLocalTab();
+              }
+            }}>
             {tabs.length === 0 ? (
               <div className="muted" style={{ padding: "8px 10px" }}>
                 Откройте SSH вкладку слева
@@ -4512,7 +4551,7 @@ export function App() {
                           onActivated={() => activateSplitPane(p.ptyId)}
                           onClosePane={() => closePane(activeTabId!, p.ptyId)}
                           onCloseGroup={() => forceCloseTab(activeTabId!)}
-                          onDropSession={(sessionId, side) => void splitActiveTabWithSession(sessionId, side, p.ptyId)}
+                          onDropSession={(sessionId, side, insertBefore) => void splitActiveTabWithSession(sessionId, side, p.ptyId, undefined, insertBefore)}
                         />
                         {muxDiv ? <div className="muxPaneDividerLine" aria-hidden /> : null}
                       </div>

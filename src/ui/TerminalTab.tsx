@@ -17,7 +17,7 @@ type Props = {
   onToggleIgnoreBroadcast?: () => void;
   onClosePane?: () => void;
   onCloseGroup?: () => void;
-  onDropSession?: (sessionId: string, side: "horizontal" | "vertical") => void;
+  onDropSession?: (sessionId: string, side: "horizontal" | "vertical", insertBefore?: boolean) => void;
   appTheme?: "dark" | "light";
 };
 
@@ -41,7 +41,7 @@ export const TerminalTab = memo(function TerminalTab({
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const [dropSide, setDropSide] = useState<"right" | "bottom" | null>(null);
+  const [dropSide, setDropSide] = useState<"top" | "bottom" | "left" | "right" | null>(null);
   const onActivatedRef = useRef(onActivated);
   onActivatedRef.current = onActivated;
   const termRef = useRef<Terminal | null>(null);
@@ -293,15 +293,21 @@ export const TerminalTab = memo(function TerminalTab({
         if (!e.dataTransfer.types.includes(DMTERM_SESSION_DRAG_MIME) && !e.dataTransfer.types.includes("text/plain")) return;
         e.preventDefault();
         e.stopPropagation();
-        e.dataTransfer.dropEffect = "copy";
+        e.dataTransfer.dropEffect = "move";
         if (!wrapperRef.current) return;
         const rect = wrapperRef.current.getBoundingClientRect();
         const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
         const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-        if (relY > 0.5 && relY > relX) {
+        if (relY < 0.25) {
+          setDropSide("top");
+        } else if (relY > 0.75) {
           setDropSide("bottom");
-        } else {
+        } else if (relX < 0.25) {
+          setDropSide("left");
+        } else if (relX > 0.75) {
           setDropSide("right");
+        } else {
+          setDropSide(relX > 0.5 ? "right" : "bottom");
         }
       }}
       onDragLeave={(e) => {
@@ -326,7 +332,9 @@ export const TerminalTab = memo(function TerminalTab({
             }
           } catch {}
           if (sessionId) {
-            onDropSession(sessionId, currentSide === "bottom" ? "vertical" : "horizontal");
+            const side = (currentSide === "top" || currentSide === "bottom") ? "vertical" : "horizontal";
+            const insertBefore = currentSide === "top" || currentSide === "left";
+            onDropSession(sessionId, side, insertBefore);
           }
         }
       }}
@@ -339,8 +347,8 @@ export const TerminalTab = memo(function TerminalTab({
             pointerEvents: "none",
             top: dropSide === "bottom" ? "50%" : 0,
             left: dropSide === "right" ? "50%" : 0,
-            width: dropSide === "right" ? "50%" : "100%",
-            height: dropSide === "bottom" ? "50%" : "100%",
+            width: (dropSide === "left" || dropSide === "right") ? "50%" : "100%",
+            height: (dropSide === "top" || dropSide === "bottom") ? "50%" : "100%",
             background: "rgba(78, 161, 255, 0.2)",
             border: "2px dashed #4ea1ff",
             borderRadius: 6,
@@ -353,7 +361,13 @@ export const TerminalTab = memo(function TerminalTab({
             backdropFilter: "blur(2px)"
           }}
         >
-          {dropSide === "bottom" ? "Разделить снизу" : "Разделить справа"}
+          {dropSide === "bottom"
+            ? "Разделить снизу"
+            : dropSide === "top"
+            ? "Разделить сверху"
+            : dropSide === "left"
+            ? "Разделить слева"
+            : "Разделить справа"}
         </div>
       )}
 
