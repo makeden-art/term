@@ -8,6 +8,7 @@ export interface WorkspacesBlockProps {
   onOpenWorkspace: (ws: Workspace) => void | Promise<void>;
   onSaveWorkspace: (ws: Workspace) => void;
   onDeleteWorkspace: (id: string) => void;
+  onReorderWorkspaces?: (workspaces: Workspace[]) => void;
 }
 
 export const WorkspacesBlock = memo(function WorkspacesBlock({
@@ -16,11 +17,14 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
   activeTab,
   onOpenWorkspace,
   onSaveWorkspace,
-  onDeleteWorkspace
+  onDeleteWorkspace,
+  onReorderWorkspaces
 }: WorkspacesBlockProps) {
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [editingWs, setEditingWs] = useState<Workspace | null>(null);
+  const [draggedWsId, setDraggedWsId] = useState<string | null>(null);
+  const [dragOverWsId, setDragOverWsId] = useState<string | null>(null);
 
   // Form state inside modal
   const [name, setName] = useState<string>("");
@@ -151,16 +155,54 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                   <div
                     key={ws.id}
                     className="sessionItem"
+                    draggable={true}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("application/x-dmterm-workspace", ws.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      setDraggedWsId(ws.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedWsId(null);
+                      setDragOverWsId(null);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (draggedWsId && draggedWsId !== ws.id) {
+                        setDragOverWsId(ws.id);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverWsId === ws.id) setDragOverWsId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const fromId = draggedWsId || e.dataTransfer.getData("application/x-dmterm-workspace");
+                      setDraggedWsId(null);
+                      setDragOverWsId(null);
+                      if (!fromId || fromId === ws.id) return;
+                      const fromIdx = workspaces.findIndex((w) => w.id === fromId);
+                      const toIdx = workspaces.findIndex((w) => w.id === ws.id);
+                      if (fromIdx < 0 || toIdx < 0) return;
+                      const next = [...workspaces];
+                      const [moved] = next.splice(fromIdx, 1);
+                      next.splice(toIdx, 0, moved);
+                      onReorderWorkspaces?.(next);
+                    }}
                     style={{
                       padding: "6px 8px",
                       borderRadius: 6,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
-                      gap: 6
+                      gap: 6,
+                      cursor: "grab",
+                      borderTop: dragOverWsId === ws.id ? "2px solid #4ea1ff" : "1px solid transparent",
+                      opacity: draggedWsId === ws.id ? 0.4 : 1,
+                      transition: "opacity 0.15s ease"
                     }}
                     onDoubleClick={() => void onOpenWorkspace(ws)}
-                    title="Двойной клик: подключиться ко всем серверам"
+                    title="Двойной клик: подключиться · Перетащите для смены порядка"
                   >
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div
