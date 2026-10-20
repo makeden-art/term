@@ -1288,6 +1288,48 @@ ipcMain.handle("ssh:listIdentityFiles", async () => {
   }
 });
 
+ipcMain.handle("ssh:generateKey", async (_e, { keyName, keyType = "ed25519", passphrase = "" }) => {
+  try {
+    const sshDir = path.join(realUserHomeDir(), ".ssh");
+    if (!fsSync.existsSync(sshDir)) {
+      await fs.mkdir(sshDir, { recursive: true, mode: 0o700 });
+    }
+    const cleanName = (keyName || "").trim().replace(/[\\/]/g, "") || `id_${keyType}_dmterm`;
+    const targetKeyPath = path.join(sshDir, cleanName);
+    if (fsSync.existsSync(targetKeyPath)) {
+      return { ok: false, error: `Файл ключа «${cleanName}» уже существует.` };
+    }
+    const { execFile } = require("node:child_process");
+    const type = keyType === "rsa" ? "rsa" : "ed25519";
+    const args = ["-t", type, "-N", passphrase || "", "-f", targetKeyPath, "-C", "dmterm"];
+    if (type === "rsa") {
+      args.push("-b", "3072");
+    }
+    await new Promise((resolve, reject) => {
+      execFile("ssh-keygen", args, (err, stdout, stderr) => {
+        if (err) return reject(new Error(stderr || err.message));
+        resolve({ stdout });
+      });
+    });
+    return { ok: true, path: targetKeyPath, name: cleanName };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("ssh:readPublicKey", async (_e, { keyPath }) => {
+  try {
+    const pubPath = `${keyPath}.pub`;
+    if (!fsSync.existsSync(pubPath)) {
+      return { ok: false, error: "Файл открытого ключа (.pub) не найден." };
+    }
+    const content = await fs.readFile(pubPath, "utf8");
+    return { ok: true, content: content.trim() };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
 ipcMain.handle("ssh:pickIdentityFile", async () => {
   try {
     const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;

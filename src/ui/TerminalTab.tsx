@@ -311,12 +311,20 @@ export const TerminalTab = memo(function TerminalTab({
         e.preventDefault();
         const currentSide = dropSide || "right";
         setDropSide(null);
-        let sessionId = e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME);
-        if (!sessionId) {
-          sessionId = e.dataTransfer.getData("text/plain");
-        }
-        if (sessionId) {
-          onDropSession(sessionId, currentSide === "bottom" ? "vertical" : "horizontal");
+        let rawSessionId = e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.getData("text/plain");
+        if (rawSessionId) {
+          let sessionId = rawSessionId.trim();
+          try {
+            const parsed = JSON.parse(rawSessionId);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              sessionId = String(parsed[0]);
+            } else if (typeof parsed === "string") {
+              sessionId = parsed;
+            }
+          } catch {}
+          if (sessionId) {
+            onDropSession(sessionId, currentSide === "bottom" ? "vertical" : "horizontal");
+          }
         }
       }}
     >

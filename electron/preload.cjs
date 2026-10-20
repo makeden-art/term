@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld("api", {
   menuPopup: (req) => ipcRenderer.invoke("menu:popup", req),
   menuCommand: (req) => ipcRenderer.invoke("menu:command", req),
   sshListIdentityFiles: () => ipcRenderer.invoke("ssh:listIdentityFiles"),
+  sshGenerateKey: (req) => ipcRenderer.invoke("ssh:generateKey", req),
+  sshReadPublicKey: (req) => ipcRenderer.invoke("ssh:readPublicKey", req),
   sshPickIdentityFile: () => ipcRenderer.invoke("ssh:pickIdentityFile"),
   sftpList: (req) => ipcRenderer.invoke("sftp:list", req),
   sftpDownload: (req) => ipcRenderer.invoke("sftp:download", req),
