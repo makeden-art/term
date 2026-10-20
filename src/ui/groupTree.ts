@@ -93,12 +93,28 @@ function ensurePathOnly(root: GroupNode, parts: string[]) {
   }
 }
 
-function sortTree(node: GroupNode) {
-  node.children.sort((a, b) => {
-    if (a.segment === EMPTY_GROUP) return 1;
-    if (b.segment === EMPTY_GROUP) return -1;
-    return a.segment.localeCompare(b.segment, "ru");
-  });
+function sortTree(node: GroupNode, declaredGroupPaths?: string[]) {
+  if (declaredGroupPaths && declaredGroupPaths.length > 0) {
+    const orderMap = new Map<string, number>();
+    declaredGroupPaths.forEach((p, idx) => {
+      const topSeg = pathSegments(normalizeGroupPath(p))[0];
+      if (topSeg && !orderMap.has(topSeg)) orderMap.set(topSeg, idx);
+    });
+    node.children.sort((a, b) => {
+      if (a.segment === EMPTY_GROUP) return 1;
+      if (b.segment === EMPTY_GROUP) return -1;
+      const idxA = orderMap.has(a.segment) ? orderMap.get(a.segment)! : 9999;
+      const idxB = orderMap.has(b.segment) ? orderMap.get(b.segment)! : 9999;
+      if (idxA !== idxB) return idxA - idxB;
+      return a.segment.localeCompare(b.segment, "ru");
+    });
+  } else {
+    node.children.sort((a, b) => {
+      if (a.segment === EMPTY_GROUP) return 1;
+      if (b.segment === EMPTY_GROUP) return -1;
+      return a.segment.localeCompare(b.segment, "ru");
+    });
+  }
   node.sessions.sort(sessionSort);
   for (const c of node.children) sortTree(c);
 }
@@ -133,7 +149,7 @@ export function buildGroupForest(sessions: Session[], declaredGroupPaths: string
     if (parts[0] === EMPTY_GROUP) continue;
     ensurePathOnly(root, parts);
   }
-  sortTree(root);
+  sortTree(root, declaredGroupPaths);
   
   const templates = sessions.filter((s) => s.isTemplate).sort(sessionSort);
   if (templates.length > 0) {

@@ -514,10 +514,8 @@ export function SftpPanel({
                         onDoubleClick={() => void openLocalItem(it)}
                         onContextMenu={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
                           setSelectedLocalName(it.name);
-                          if (window.confirm(`Удалить «${it.name}» на локальном компьютере?`)) {
-                            void deleteLocal(it.name);
-                          }
                         }}
                       >
                         <td style={{ minWidth: 0 }}>
@@ -743,10 +741,8 @@ export function SftpPanel({
                         onDoubleClick={() => void openRemoteItem(it)}
                         onContextMenu={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
                           setSelectedRemoteName(it.name);
-                          if (window.confirm(`Удалить «${it.name}» на удалённом сервере?`)) {
-                            void deleteRemote(it.name);
-                          }
                         }}
                       >
                         <td style={{ minWidth: 0 }}>

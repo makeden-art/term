@@ -1450,6 +1450,19 @@ export function App() {
     setWorkspaces((prev) => prev.filter((w) => w.id !== id));
   }, []);
 
+  const handleReorderWorkspaces = useCallback((draggedId: string, targetId: string) => {
+    if (draggedId === targetId) return;
+    setWorkspaces((prev) => {
+      const draggedIdx = prev.findIndex((w) => w.id === draggedId);
+      const targetIdx = prev.findIndex((w) => w.id === targetId);
+      if (draggedIdx < 0 || targetIdx < 0) return prev;
+      const next = [...prev];
+      const [item] = next.splice(draggedIdx, 1);
+      next.splice(targetIdx, 0, item);
+      return next;
+    });
+  }, []);
+
   const handleOpenWorkspace = useCallback(async (ws: Workspace) => {
     const targetSessions = ws.sessionIds
       .map((id) => sessions.find((s) => s.id === id))
@@ -1822,7 +1835,7 @@ export function App() {
     const toTab = tabs.find((t) => t.id === activeTabId);
     if (!toTab) return;
 
-    // Check if sessionId is an existing tab from top tabs bar (Ticket #33)
+    // Check if sessionId is an existing tab from top tabs bar (Ticket #33 / #42)
     const existingTab = tabs.find((t) => t.id === sessionId);
     if (existingTab && existingTab.id !== activeTabId) {
       const panesToAdd = existingTab.panes || [];
@@ -1832,7 +1845,7 @@ export function App() {
         if (!cur) return prev;
         const remainingTabs = prev.filter((t) => t.id !== existingTab.id);
         const updatedPanes = [...(cur.panes || []), ...panesToAdd];
-        const newTitle = updatedPanes.map((p) => p.title).join(", ");
+        const newTitle = updatedPanes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
         const baseTree = cur.layoutTree || getFlatTree(cur.panes);
 
         let inserted = false;
@@ -1854,11 +1867,12 @@ export function App() {
             }
             return root;
           }
-          return {
-            ...root,
-            a: insertTree(root.a)!,
-            b: insertTree(root.b)!
-          };
+          const nextA = insertTree(root.a);
+          if (inserted) {
+            return { ...root, a: nextA!, b: root.b };
+          }
+          const nextB = insertTree(root.b);
+          return { ...root, a: root.a, b: nextB! };
         };
 
         let newTree = baseTree ? insertTree(baseTree) : subTree;
@@ -1872,7 +1886,7 @@ export function App() {
           };
         }
         return remainingTabs.map((t) =>
-          t.id === activeTabId ? { ...t, title: newTitle, panes: updatedPanes, layoutTree: newTree } : t
+          t.id === activeTabId ? { ...t, layout: t.layout || "split", title: newTitle, panes: updatedPanes, layoutTree: newTree } : t
         );
       });
       return;
@@ -1950,11 +1964,12 @@ export function App() {
           }
           return root;
         }
-        return {
-          ...root,
-          a: insertInTree(root.a)!,
-          b: insertInTree(root.b)!
-        };
+        const nextA = insertInTree(root.a);
+        if (inserted) {
+          return { ...root, a: nextA!, b: root.b };
+        }
+        const nextB = insertInTree(root.b);
+        return { ...root, a: root.a, b: nextB! };
       };
 
       const baseTree = cur.layoutTree || getFlatTree(cur.panes);
@@ -1968,8 +1983,8 @@ export function App() {
           b: newPaneNode
         };
       }
-      const newTitle = updatedPanes.map((p) => p.title).join(", ");
-      return prev.map((t) => (t.id === activeTabId ? { ...t, title: newTitle, panes: updatedPanes, layoutTree: newTree } : t));
+      const newTitle = updatedPanes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
+      return prev.map((t) => (t.id === activeTabId ? { ...t, layout: t.layout || "split", title: newTitle, panes: updatedPanes, layoutTree: newTree } : t));
     });
   };
 
@@ -2066,139 +2081,79 @@ export function App() {
 
   const onPaneDrop = async (e: React.DragEvent, targetPtyId: string) => {
     e.preventDefault();
-    const fromId = dragTabId || e.dataTransfer.getData("text/plain");
+    let fromId = dragTabId || e.dataTransfer.getData("text/plain");
     const side = paneDragOver?.side || "right";
     setPaneDragOver(null);
     if (!fromId) return;
 
-    let fromTab = tabs.find((t) => t.id === fromId);
-    let isNewTab = false;
-    
-    if (!fromTab) {
-       // Probably a session ID dragged from sidebar
-       const s = sessions.find((x) => x.id === fromId);
-       if (s) {
-          if ((s.authType ?? "password") === "password") {
-             const ok = await ensureVaultUnlocked();
-             if (!ok) return;
-          }
-          const res = await window.api.ptyStart({
-             cols: 120, rows: 30,
-             session: { kind: "ssh", id: s.id, authType: s.authType ?? "password", host: s.host, port: s.port, user: s.user, identityFile: s.identityFile, jumpProxies: s.jumpProxies?.map(j => {
-                if (j.linkedSessionId) {
-                  const ls = sessions.find(x => x.id === j.linkedSessionId);
-                  if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
-                }
-                return j;
-             }), password: s.password }
-          });
-          isNewTab = true;
-          fromTab = { id: newId(), title: s.name || s.host, panes: [{ ptyId: res.id, title: s.name || s.host, sessionId: s.id }] };
-       }
-    }
+    try {
+      const p = JSON.parse(fromId);
+      if (Array.isArray(p) && p.length > 0) fromId = String(p[0]);
+      else if (typeof p === "string") fromId = p;
+    } catch {}
 
-    setTabs((prev) => {
-      if (isNewTab && fromTab) {
-         // Temporarily add it to state so the logic works uniformly
-         prev = [...prev, fromTab];
-      }
-      fromTab = prev.find((t) => t.id === fromTab?.id);
-      const toTab = prev.find((t) => t.id === activeTabId);
-      if (!fromTab || !toTab) return prev;
-      
-      const newTabIds = new Set<string>([fromTab.id, activeTabId!]);
-      const tabsToMerge = prev.filter(t => newTabIds.has(t.id));
-      const keep = prev.filter((t) => !newTabIds.has(t.id));
-      
-      // Merge panes
-      const mergedPanes = Array.from(new Map(
-        tabsToMerge.flatMap(t => t.panes).map(p => [p.ptyId, p])
-      ).values());
-      const title = tabsToMerge.map(t => t.title).join(" + ");
-      
-      const insertTree = (root: Tab["layoutTree"], targetId: string, insertNode: Tab["layoutTree"], side: "top"|"bottom"|"left"|"right"): Tab["layoutTree"] => {
-         if (!root || !insertNode) return root || insertNode;
-         if (root.type === "pane") {
-            if (root.ptyId === targetId) {
-               const newNode: Tab["layoutTree"] = {
-                 type: "split",
-                 direction: (side === "left" || side === "right") ? "horizontal" : "vertical",
-                 ratio: 0.5,
-                 a: (side === "left" || side === "top") ? insertNode : root,
-                 b: (side === "right" || side === "bottom") ? insertNode : root,
-               };
-               return newNode;
-            }
-            return root;
-         }
-         const childA = insertTree(root.a, targetId, insertNode, side);
-         const childB = insertTree(root.b, targetId, insertNode, side);
-         return {
-            ...root,
-            a: (childA || root.a) as SplitNode | { type: "pane"; ptyId: string },
-            b: (childB || root.b) as SplitNode | { type: "pane"; ptyId: string }
-         };
-      };
-
-      const baseTree = toTab.layoutTree || getFlatTree(toTab.panes);
-      if (!baseTree) return prev; // should not happen
-
-      // If we dropped a whole tab, how do we insert? Just take its tree, or its first pane for simplicity, or get its tree!
-      const draggedTree = fromTab.layoutTree || getFlatTree(fromTab.panes);
-      if (!draggedTree) return prev;
-
-      const newTree = insertTree(baseTree, targetPtyId, draggedTree, side);
-
-      const mergedTab: Tab = { id: activeTabId!, title, layout: "mux", panes: mergedPanes, layoutTree: newTree };
-      setSelectedTabIds({});
-      return [mergedTab, ...keep];
-    });
+    const splitDirection = (side === "left" || side === "right") ? "horizontal" : "vertical";
+    await splitActiveTabWithSession(fromId, splitDirection, targetPtyId);
   };
 
-  const onTabDrop = (e: React.DragEvent, tabId: string) => {
+  const onTabDrop = async (e: React.DragEvent, tabId: string) => {
     e.preventDefault();
-    const fromId = dragTabId || e.dataTransfer.getData("text/plain");
-    if (!fromId || fromId === tabId) return;
+    const rawFromId = dragTabId || e.dataTransfer.getData("text/plain");
+    if (!rawFromId) return;
+
+    let fromId = rawFromId.trim();
+    try {
+      const p = JSON.parse(fromId);
+      if (Array.isArray(p) && p.length > 0) fromId = String(p[0]);
+      else if (typeof p === "string") fromId = p;
+    } catch {}
+
+    if (fromId === tabId) return;
     const intent = dragOver?.targetId === tabId ? dragOver.intent : tabIntentFromEvent(e);
 
-    if (intent === "merge") {
-      // Ctrl/Cmd+drop: mux (broadcast) tab, titles joined with MUX_TAB_TITLE_SEP.
-      setTabs((prev) => {
-        const from = prev.find((t) => t.id === fromId);
-        const to = prev.find((t) => t.id === tabId);
-        if (!from || !to) return prev;
+    const fromTab = tabs.find((t) => t.id === fromId);
+    if (fromTab) {
+      if (intent === "merge" || intent === "split") {
+        setTabs((prev) => {
+          const from = prev.find((t) => t.id === fromId);
+          const to = prev.find((t) => t.id === tabId);
+          if (!from || !to) return prev;
 
-        const selected = Object.keys(selectedTabIds).filter((k) => selectedTabIds[k]);
-        const mergeIds = new Set<string>([fromId, tabId, ...selected]);
-        const tabsToMerge = prev.filter((t) => mergeIds.has(t.id));
-        const keep = prev.filter((t) => !mergeIds.has(t.id));
-        const panes = tabsToMerge.flatMap((t) => t.panes || []);
-        const title = panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
-        const merged: Tab = { id: newId(), title, layout: "mux", panes };
-        setActiveTabId(merged.id);
-        setSelectedTabIds({});
-        return [merged, ...keep];
-      });
-    } else if (intent === "split") {
-      // Plain drop: split tab (no broadcast).
-      setTabs((prev) => {
-        const from = prev.find((t) => t.id === fromId);
-        const to = prev.find((t) => t.id === tabId);
-        if (!from || !to) return prev;
+          const selected = Object.keys(selectedTabIds).filter((k) => selectedTabIds[k]);
+          const mergeIds = new Set<string>([fromId, tabId, ...(intent === "merge" ? selected : [])]);
+          const tabsToCombine = prev.filter((t) => mergeIds.has(t.id));
+          const keep = prev.filter((t) => !mergeIds.has(t.id));
+          const panes = tabsToCombine.flatMap((t) => t.panes || []);
+          const title = panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
 
-        const splitIds = new Set<string>([fromId, tabId]);
-        const tabsToSplit = prev.filter((t) => splitIds.has(t.id));
-        const keep = prev.filter((t) => !splitIds.has(t.id));
-        const panes = tabsToSplit.flatMap((t) => t.panes || []);
-        const title = panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
-        const splitTab: Tab = { id: newId(), title, layout: "split", panes };
-        setActiveTabId(splitTab.id);
-        setSelectedTabIds({});
-        return [splitTab, ...keep];
-      });
+          const treeTo = to.layoutTree || getFlatTree(to.panes);
+          const treeFrom = from.layoutTree || getFlatTree(from.panes);
+          const newTree: Tab["layoutTree"] = (treeTo && treeFrom)
+            ? { type: "split", direction: "horizontal", ratio: 0.5, a: treeTo, b: treeFrom }
+            : (treeTo || treeFrom);
+
+          const combinedTab: Tab = {
+            id: newId(),
+            title,
+            layout: intent === "merge" ? "mux" : "split",
+            broadcast: intent === "merge",
+            panes,
+            layoutTree: newTree
+          };
+          setActiveTabId(combinedTab.id);
+          setSelectedTabIds({});
+          return [combinedTab, ...keep];
+        });
+      } else {
+        const targetIdx = tabs.findIndex((t) => t.id === tabId);
+        if (targetIdx >= 0) moveTab(fromId, intent === "before" ? targetIdx : targetIdx + 1);
+      }
     } else {
-      const targetIdx = tabs.findIndex((t) => t.id === tabId);
-      if (targetIdx >= 0) moveTab(fromId, intent === "before" ? targetIdx : targetIdx + 1);
+      const s = sessions.find((x) => x.id === fromId);
+      if (s || fromId === "local") {
+        setActiveTabId(tabId);
+        await splitActiveTabWithSession(fromId, "horizontal");
+      }
     }
 
     setDragTabId("");
@@ -2790,6 +2745,29 @@ export function App() {
     [sessions, groups]
   );
 
+  const handleReorderGroups = useCallback(
+    (draggedPathKey: string, targetPathKey: string) => {
+      if (!draggedPathKey || !targetPathKey || draggedPathKey === targetPathKey) return;
+      const fromPath = normalizeGroupPath(pathKeyToStoredGroup(draggedPathKey));
+      const toPath = normalizeGroupPath(pathKeyToStoredGroup(targetPathKey));
+      if (!fromPath || !toPath || fromPath === toPath) return;
+
+      const declared = [...groups];
+      if (!declared.includes(fromPath)) declared.push(fromPath);
+      if (!declared.includes(toPath)) declared.push(toPath);
+
+      const fromIdx = declared.indexOf(fromPath);
+      const toIdx = declared.indexOf(toPath);
+      if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+        const [moved] = declared.splice(fromIdx, 1);
+        declared.splice(toIdx, 0, moved);
+        setGroups(declared);
+        void persist(undefined, declared);
+      }
+    },
+    [groups, persist, setGroups]
+  );
+
   const sidebarTreeProps = useMemo(
     () => ({
       sessions,
@@ -2821,7 +2799,8 @@ export function App() {
       collapsedBranches,
       setCollapsedBranches,
       moveSessionToGroupPath,
-      moveSessionsToGroupPath
+      moveSessionsToGroupPath,
+      onReorderGroups: handleReorderGroups
     }),
     [
       sessions,
@@ -2844,7 +2823,8 @@ export function App() {
       collapsedGroups,
       collapsedBranches,
       moveSessionToGroupPath,
-      moveSessionsToGroupPath
+      moveSessionsToGroupPath,
+      handleReorderGroups
     ]
   );
 
@@ -3971,6 +3951,7 @@ export function App() {
               onOpenWorkspace={handleOpenWorkspace}
               onSaveWorkspace={handleSaveWorkspace}
               onDeleteWorkspace={handleDeleteWorkspace}
+              onReorderWorkspaces={handleReorderWorkspaces}
             />
 
             <FullSessionSidebarTree {...sidebarTreeProps} />

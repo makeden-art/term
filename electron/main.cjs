@@ -2285,13 +2285,33 @@ ipcMain.handle("sftp:list", async (_evt, { session, remotePath }) => {
       currentPath: realPath,
       items: list.map((x) => {
         let rightsStr = "";
-        if (x.rights) {
-          const u = x.rights.user || "---";
-          const g = x.rights.group || "---";
-          const o = x.rights.other || "---";
-          rightsStr = (x.type === "d" ? "d" : "-") + u + g + o;
-        } else if (x.longname) {
-          rightsStr = x.longname.split(/\s+/)[0] || "";
+        if (x.longname && typeof x.longname === "string") {
+          const firstWord = x.longname.trim().split(/\s+/)[0];
+          if (firstWord && (firstWord.startsWith("d") || firstWord.startsWith("-") || firstWord.startsWith("l"))) {
+            rightsStr = firstWord;
+          }
+        }
+        if (!rightsStr && (typeof x.permissions === "number" || typeof x.mode === "number")) {
+          const m = x.permissions || x.mode;
+          const isDir = x.type === "d";
+          const prefix = isDir ? "d" : (x.type === "l" ? "l" : "-");
+          const u = (m & 0o400 ? "r" : "-") + (m & 0o200 ? "w" : "-") + (m & 0o100 ? "x" : "-");
+          const g = (m & 0o040 ? "r" : "-") + (m & 0o020 ? "w" : "-") + (m & 0o010 ? "x" : "-");
+          const o = (m & 0o004 ? "r" : "-") + (m & 0o002 ? "w" : "-") + (m & 0o001 ? "x" : "-");
+          rightsStr = prefix + u + g + o;
+        }
+        if (!rightsStr && x.rights) {
+          if (typeof x.rights === "object") {
+            const u = x.rights.user || "---";
+            const g = x.rights.group || "---";
+            const o = x.rights.other || "---";
+            rightsStr = (x.type === "d" ? "d" : "-") + u + g + o;
+          } else if (typeof x.rights === "string") {
+            rightsStr = x.rights;
+          }
+        }
+        if (!rightsStr) {
+          rightsStr = x.type === "d" ? "drwxr-xr-x" : "-rw-r--r--";
         }
         return {
           name: x.name,

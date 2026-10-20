@@ -36,6 +36,7 @@ export type SidebarShared = {
   /** Перенос сессии в ветку (pathKey как в дереве, напр. PROXMOX|DEV) */
   moveSessionToGroupPath?: (sessionId: string, targetPathKey: string) => void;
   moveSessionsToGroupPath?: (sessionIds: string[], targetPathKey: string) => void;
+  onReorderGroups?: (fromPathKey: string, toPathKey: string) => void;
 };
 
 export type DndUi = {
@@ -795,16 +796,38 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
           <button
             type="button"
             className={`compactGroupRow compactGroupRow--root${rootDragOver ? " compactGroupRow--dragOver" : ""}`}
+            draggable={!shared.transferMode && !shared.multiMode}
+            onDragStart={(e) => {
+              e.dataTransfer.setData("application/x-dmterm-group", top.pathKey);
+              e.dataTransfer.effectAllowed = "move";
+            }}
             onClick={() => {
               if (dnd?.ignoreNextGroupClick()) return;
               shared.setCollapsedGroups((m) => ({ ...m, [top.pathKey]: !m[top.pathKey] }));
             }}
-            onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, top.pathKey) : undefined}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+              } else if (dnd) {
+                dnd.onGroupDragOver(e, top.pathKey);
+              }
+            }}
             onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, top.pathKey) : undefined}
-            onDrop={dnd ? (e) => dnd.onGroupDrop(e, top.pathKey) : undefined}
+            onDrop={(e) => {
+              const grp = e.dataTransfer.getData("application/x-dmterm-group");
+              if (grp && grp !== top.pathKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                shared.onReorderGroups?.(grp, top.pathKey);
+                return;
+              }
+              if (dnd) dnd.onGroupDrop(e, top.pathKey);
+            }}
             title={
               (shared.collapsedGroups[top.pathKey] ? "Развернуть группу" : "Свернуть группу") +
-              (dnd ? " · цель переноса" : "") +
+              " · Перетащите для смены порядка групп" +
+              (dnd ? " · цель переноса хостов" : "") +
               " · ПКМ: меню"
             }
             onContextMenu={(e) => {
