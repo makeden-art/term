@@ -1,0 +1,2680 @@
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu, powerMonitor } = require("electron");
+const path = require("path");
+const os = require("os");
+const { spawnSync } = require("child_process");
+const fs = require("fs/promises");
+const fsSync = require("fs");
+const crypto = require("crypto");
+const { promisify } = require("util");
+const scryptAsync = promisify(crypto.scrypt);
+const pty = require("node-pty");
+const SftpClient = require("ssh2-sftp-client");
+const { Client: SshClient } = require("ssh2");
+const { parseOpenSshConfigForImport } = require("./parse-openssh-config.cjs");
+const { performance: perfHooksNow } = require("perf_hooks");
+
+function dmtermPerfEnvOn() {
+  const v = String(process.env.DMTERM_PERF || "").trim();
+  return v === "1" || /^true$/i.test(v);
+}
+
+// Chromium в stderr на части Linux «слипается» с PTY локального shell. При DMTERM_PERF=1 шум особенно мешает.
+// DMTERM_QUIET_CHROMIUM=0 отключает приглушение даже при профилировании.
+const _qc = String(process.env.DMTERM_QUIET_CHROMIUM || "").trim();
+const quietChromium =
+  _qc === "1" || /^true$/i.test(_qc) || (dmtermPerfEnvOn() && _qc !== "0");
+if (quietChromium) {
+  try {
+    app.commandLine.appendSwitch("log-level", "3");
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Узкие места: DMTERM_PERF=1 — логи main в userData/dmterm-perf.log (см. DMTERM_PERF_STDERR). */
+let dmtermPerfFilePathCache = "";
+function dmtermPerfLogFilePath() {
+  if (dmtermPerfFilePathCache) return dmtermPerfFilePathCache;
+  const fromEnv = String(process.env.DMTERM_PERF_LOG || "").trim();
+  if (fromEnv) {
+    dmtermPerfFilePathCache = fromEnv;
+    return dmtermPerfFilePathCache;
+  }
+  try {
+    dmtermPerfFilePathCache = path.join(app.getPath("userData"), "dmterm-perf.log");
+  } catch {
+    dmtermPerfFilePathCache = path.join(os.tmpdir(), "dmterm-perf.log");
+  }
+  return dmtermPerfFilePathCache;
+}
+
+function dmtermPerfEnabled() {
+  return dmtermPerfEnvOn();
+}
+function dmtermPerfNow() {
+  return perfHooksNow.now();
+}
+function dmtermPerfLog(phase, ms, extra = "") {
+  if (!dmtermPerfEnabled()) return;
+  const tail = extra ? ` ${extra}` : "";
+  const line = `[DMTerm perf][main] ${phase}: ${ms.toFixed(1)}ms${tail}\n`;
+  try {
+    fsSync.appendFileSync(dmtermPerfLogFilePath(), line, "utf8");
+  } catch {
+    /* ignore */
+  }
+  // В stderr только по явному запросу: иначе на части Linux stderr Electron «слипается» с PTY
+  // локального терминала — строки с новой строкой уходят в bash как команды.
+  if (String(process.env.DMTERM_PERF_STDERR || "").trim() === "1") {
+    try {
+      process.stderr.write(line);
+    } catch {
+      console.log(line.trimEnd());
+    }
+  }
+}
+
+/** @type {any[]} */
+let currentSessions = [];
+
+/** Кэш: realUserHomeDir() дергает getent/readFile — при каждом pty:start это давит UI. */
+let cachedRealUserHomeDir = null;
+
+function passwdHomeDirForUid(uidNum) {
+  const r = spawnSync("getent", ["passwd", String(uidNum)], { encoding: "utf8" });
+  if (r.error || r.status !== 0 || !r.stdout) return "";
+  const dir = String(r.stdout).split(":")[5];
+  if (dir && dir.startsWith("/") && dir !== "/root") return dir;
+  return "";
+}
+
+/**
+ * Домашний каталог пользователя для ~/.ssh, cwd shell и т.д.
+ * Процесс может идти с euid 0 и HOME=/root, а ключи нужны пользователя, который запустил приложение.
+ * Результат кэшируется: иначе каждый pty:start синхронно гоняет getent и подвисает UI.
+ */
+function realUserHomeDir() {
+  if (cachedRealUserHomeDir) return cachedRealUserHomeDir;
+
+  if (process.platform === "win32") {
+    const up = String(process.env.USERPROFILE || "").trim();
+    if (up) {
+      cachedRealUserHomeDir = up;
+      return cachedRealUserHomeDir;
+    }
+    try {
+      if (app.isReady()) {
+        const h = app.getPath("home");
+        if (h) {
+          cachedRealUserHomeDir = h;
+          return cachedRealUserHomeDir;
+        }
+      }
+    } catch {}
+    cachedRealUserHomeDir = os.homedir();
+    return cachedRealUserHomeDir;
+  }
+
+  const uid = typeof process.getuid === "function" ? process.getuid() : -1;
+  const envHome = String(process.env.HOME || "").trim();
+  const sudoUser = String(process.env.SUDO_USER || "").trim();
+  const homeOverride = String(process.env.DMTERM_USER_HOME || "").trim();
+  if (homeOverride && fsSync.existsSync(homeOverride)) {
+    cachedRealUserHomeDir = path.resolve(homeOverride);
+    return cachedRealUserHomeDir;
+  }
+
+  if (sudoUser && (uid === 0 || envHome === "/root")) {
+    const safe = sudoUser.replace(/[^a-zA-Z0-9._-]/g, "");
+    if (safe) {
+      const r = spawnSync("getent", ["passwd", safe], { encoding: "utf8" });
+      if (!r.error && r.status === 0 && r.stdout) {
+        const dir = String(r.stdout).split(":")[5];
+        if (dir && dir.startsWith("/") && dir !== "/root") {
+          cachedRealUserHomeDir = dir;
+          return cachedRealUserHomeDir;
+        }
+      }
+    }
+  }
+
+  if (uid === 0) {
+    const sudoUid = parseInt(String(process.env.SUDO_UID || ""), 10);
+    if (Number.isFinite(sudoUid) && sudoUid > 0) {
+      const h = passwdHomeDirForUid(sudoUid);
+      if (h) {
+        cachedRealUserHomeDir = h;
+        return cachedRealUserHomeDir;
+      }
+    }
+    const pk = parseInt(String(process.env.PKEXEC_UID || ""), 10);
+    if (Number.isFinite(pk) && pk > 0) {
+      const h = passwdHomeDirForUid(pk);
+      if (h) {
+        cachedRealUserHomeDir = h;
+        return cachedRealUserHomeDir;
+      }
+    }
+    const xd = String(process.env.XDG_RUNTIME_DIR || "").trim();
+    const m = xd.match(/^\/run\/user\/(\d+)$/);
+    if (m) {
+      const ru = parseInt(m[1], 10);
+      if (Number.isFinite(ru) && ru > 0) {
+        const h = passwdHomeDirForUid(ru);
+        if (h) {
+          cachedRealUserHomeDir = h;
+          return cachedRealUserHomeDir;
+        }
+      }
+    }
+    try {
+      const raw = String(fsSync.readFileSync("/proc/self/loginuid", "utf8") || "").trim();
+      const louid = parseInt(raw, 10);
+      if (Number.isFinite(louid) && louid > 0 && louid < 4294967294) {
+        const h = passwdHomeDirForUid(louid);
+        if (h) {
+          cachedRealUserHomeDir = h;
+          return cachedRealUserHomeDir;
+        }
+      }
+    } catch {}
+  }
+
+  if (uid > 0 && (!envHome || envHome === "/root")) {
+    const h = passwdHomeDirForUid(uid);
+    if (h) {
+      cachedRealUserHomeDir = h;
+      return cachedRealUserHomeDir;
+    }
+  }
+
+  try {
+    if (app.isReady()) {
+      const h = app.getPath("home");
+      if (h) {
+        cachedRealUserHomeDir = h;
+        return cachedRealUserHomeDir;
+      }
+    }
+  } catch {}
+
+  if (envHome) {
+    cachedRealUserHomeDir = envHome;
+    return cachedRealUserHomeDir;
+  }
+  cachedRealUserHomeDir = os.homedir();
+  return cachedRealUserHomeDir;
+}
+
+// Make dev + packaged use the same userData folder name.
+// Otherwise secrets may appear "not saved" when switching between npm run dev and AppImage.
+try {
+  app.setName("DMTerm");
+  if (!app.isPackaged) {
+    app.setPath("userData", path.join(app.getPath("appData"), "DMTerm"));
+  }
+  // Helps on Windows; harmless on Linux.
+  app.setAppUserModelId("local.makeden.dmterm");
+} catch {}
+
+// Some Linux/Astra setups fail GPU init and show a black screen — по умолчанию софтварный рендер.
+// Если GPU-драйвер нормальный, а UI «вялый»: DMTERM_ENABLE_GPU=1 (или true) перед запуском.
+try {
+  if (process.platform === "linux") {
+    const env = String(process.env.DMTERM_ENABLE_GPU || "").trim();
+    const enableGpu = env === "1" || /^true$/i.test(env);
+    if (!enableGpu) {
+      app.disableHardwareAcceleration();
+      app.commandLine.appendSwitch("disable-gpu");
+      app.commandLine.appendSwitch("disable-gpu-compositing");
+      app.commandLine.appendSwitch("use-gl", "swiftshader");
+    }
+  }
+} catch {}
+
+/** @type {Map<string, import('node-pty').IPty>} */
+const ptys = new Map();
+/** @type {Map<string, { sentHostKey?: boolean, buf?: string, promptKind?: "target"|"jump", lastPromptSigByKind?: Record<string,string>, lastSentAtByKind?: Record<string,number>, awaitingPw?: boolean, pwBuf?: string, currentUserHost?: string }>} */
+const ptyAuto = new Map();
+/** @type {Map<string, any>} */
+const ptySession = new Map();
+/** @type {Map<string, { id: string, sessionId: string, sessionName: string, host: string, user: string, startTime: number, chunks: string[] }>} */
+const ptyLogs = new Map();
+
+function stripAnsi(str) {
+  return String(str || "")
+    // Strip OSC sequences (e.g. \x1b]0;title\x07 or \x1b]0;title\x1b\\)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    // Strip CSI sequences (e.g. \x1b[?2004h, \x1b[31m, etc.)
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    // Strip standard 2-char escape sequences
+    .replace(/\x1b[@-Z\\-_]/g, "")
+    // Normalize carriage returns
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    // Remove unwanted control characters (except newline \n and tab \t)
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+}
+
+function formatLogWithTimestamps(rawText, startTime, endTime) {
+  const clean = stripAnsi(rawText);
+  const rawLines = clean.split("\n");
+  const filtered = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trimEnd();
+    if (!line && filtered.length > 0 && !filtered[filtered.length - 1]) continue;
+    filtered.push(line);
+  }
+
+  const durationMs = Math.max(0, endTime - startTime);
+  const lineCount = filtered.length;
+  const timeStep = lineCount > 1 ? durationMs / (lineCount - 1) : 0;
+
+  const timestampedLines = filtered.map((line, idx) => {
+    if (!line.trim()) return "";
+    const lineTime = new Date(startTime + Math.round(idx * timeStep));
+    const hh = String(lineTime.getHours()).padStart(2, "0");
+    const mm = String(lineTime.getMinutes()).padStart(2, "0");
+    const ss = String(lineTime.getSeconds()).padStart(2, "0");
+    return `[${hh}:${mm}:${ss}] ${line}`;
+  });
+
+  return timestampedLines.join("\n");
+}
+
+function getSessionLogsDir() {
+  const p = path.join(app.getPath("userData"), "protected_session_logs");
+  if (!fsSync.existsSync(p)) {
+    fsSync.mkdirSync(p, { recursive: true });
+  }
+  return p;
+}
+
+function getLogEncryptionKey() {
+  if (vaultState.key) return vaultState.key;
+  const seed = path.join(app.getPath("userData"), "dmterm_log_secret_v1");
+  return crypto.createHash("sha256").update(seed).digest();
+}
+
+async function saveEncryptedSessionLog(logData) {
+  try {
+    const logsDir = getSessionLogsDir();
+    const filePath = path.join(logsDir, `${logData.id}.dmterm_log`);
+    const key = getLogEncryptionKey();
+    const encrypted = aesGcmEncrypt(key, JSON.stringify(logData));
+    await fs.writeFile(filePath, JSON.stringify(encrypted), "utf8");
+  } catch (e) {
+    console.error("saveEncryptedSessionLog error:", e);
+  }
+}
+
+function teardownPty(id) {
+  const existed = ptys.has(id);
+  ptys.delete(id);
+  ptyAuto.delete(id);
+  ptySession.delete(id);
+
+  const al = ptyLogs.get(id);
+  if (al) {
+    ptyLogs.delete(id);
+    if (al.chunks.length > 0) {
+      const endTime = Date.now();
+      const raw = al.chunks.join("");
+      const clean = formatLogWithTimestamps(raw, al.startTime, endTime);
+      const lines = clean.split("\n");
+      const logData = {
+        id: al.id,
+        sessionId: al.sessionId,
+        sessionName: al.sessionName,
+        host: al.host,
+        user: al.user,
+        startTime: al.startTime,
+        endTime,
+        durationSec: Math.max(1, Math.round((endTime - al.startTime) / 1000)),
+        linesCount: lines.length,
+        text: clean
+      };
+      void saveEncryptedSessionLog(logData);
+    }
+  }
+
+  if (!existed) return;
+  for (const w of BrowserWindow.getAllWindows()) {
+    w.webContents.send("pty:exit", { id });
+  }
+}
+
+/** Kill every PTY so ssh/cmd/powershell trees do not survive after the app exits (Windows in particular). */
+function disposeAllPtyProcesses() {
+  for (const [id, p] of ptys.entries()) {
+    try {
+      p.kill();
+    } catch {}
+    teardownPty(id);
+  }
+  ptys.clear();
+  ptyAuto.clear();
+  ptySession.clear();
+  ptyLogs.clear();
+}
+
+
+function configPath() {
+  return path.join(app.getPath("userData"), "dmterm.config.json");
+}
+
+function legacyConfigPath() {
+  // Back-compat: previous app name was AstraTerm.
+  const legacyUserData = path.join(app.getPath("appData"), "AstraTerm");
+  return path.join(legacyUserData, "astraterm.config.json");
+}
+
+/** Одна проверка миграции за процесс — не бьём fs.access при каждом readConfigFile (vault persist и т.д.). */
+let legacyConfigMigrateAttempted = false;
+
+async function migrateLegacyConfigIfNeeded() {
+  if (legacyConfigMigrateAttempted) return;
+  try {
+    await fs.access(configPath());
+    legacyConfigMigrateAttempted = true;
+    return;
+  } catch {
+    /* основного файла ещё нет */
+  }
+  legacyConfigMigrateAttempted = true;
+  try {
+    const raw = await fs.readFile(legacyConfigPath(), "utf8");
+    const parsed = JSON.parse(raw);
+    await writeConfigFile(parsed);
+  } catch {}
+}
+
+/** Кэш по mtime: повторные readConfigFile без read с диска (persistVaultToConfig и др.). */
+let configReadCache = { mtimeMs: NaN, raw: null };
+
+function invalidateConfigReadCache() {
+  configReadCache = { mtimeMs: NaN, raw: null };
+}
+
+async function readConfigFile() {
+  try {
+    let t = dmtermPerfNow();
+    await migrateLegacyConfigIfNeeded();
+    dmtermPerfLog("readConfig migrateLegacyIfNeeded", dmtermPerfNow() - t);
+    const p = configPath();
+    let st;
+    try {
+      st = await fs.stat(p);
+    } catch {
+      invalidateConfigReadCache();
+      return null;
+    }
+    t = dmtermPerfNow();
+    const mtimeMs = Number(st.mtimeMs);
+    if (configReadCache.raw != null && configReadCache.mtimeMs === mtimeMs) {
+      dmtermPerfLog("readConfig cache hit (no readFile)", dmtermPerfNow() - t, `${(configReadCache.raw.length / 1024).toFixed(1)} KiB`);
+      t = dmtermPerfNow();
+      const hit = JSON.parse(configReadCache.raw);
+      dmtermPerfLog("readConfig JSON.parse", dmtermPerfNow() - t);
+      if (hit && typeof hit === "object") return hit;
+      invalidateConfigReadCache();
+      return null;
+    }
+    t = dmtermPerfNow();
+    const raw = await fs.readFile(p, "utf8");
+    dmtermPerfLog("readConfig fs.readFile", dmtermPerfNow() - t, `${(raw.length / 1024).toFixed(1)} KiB`);
+    configReadCache = { mtimeMs, raw };
+    t = dmtermPerfNow();
+    const parsed = JSON.parse(raw);
+    dmtermPerfLog("readConfig JSON.parse", dmtermPerfNow() - t);
+    if (parsed && typeof parsed === "object") return parsed;
+    invalidateConfigReadCache();
+    return null;
+  } catch {
+    invalidateConfigReadCache();
+    return null;
+  }
+}
+
+async function writeConfigFile(cfg) {
+  const p = configPath();
+  const dir = path.dirname(p);
+  await fs.mkdir(dir, { recursive: true });
+  const tmp = `${p}.tmp`;
+  const pretty =
+    String(process.env.DMTERM_CONFIG_PRETTY || "").trim() === "1" ||
+    /^true$/i.test(String(process.env.DMTERM_CONFIG_PRETTY || "").trim());
+  const json = pretty ? JSON.stringify(cfg, null, 2) : JSON.stringify(cfg);
+  await fs.writeFile(tmp, json, "utf8");
+  await fs.rename(tmp, p);
+  invalidateConfigReadCache();
+}
+
+// -----------------------
+// Vault (master password)
+// -----------------------
+
+/**
+ * Vault payload:
+ * - sessions: secrets tied to AstraTerm sessionId (SFTP keys, optional)
+ * - creds: passwords tied to "user@host" (works for -J and any hop depth)
+ * @type {{ key: Buffer | null, sessions: Record<string, any>, creds: Record<string, { userHost: string, password?: string }> }}
+ */
+const vaultState = { key: null, sessions: {}, creds: {} };
+
+/** @type {null | { saltB64: string, ivB64: string, tagB64: string, dataB64: string }} */
+let vaultBlob = null;
+
+/** Async scrypt keeps the Electron main event loop responsive (sync scrypt blocked UI for seconds). */
+async function scryptKey(password, saltBuf) {
+  const pw = String(password || "");
+  const strong = { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
+  const light = { N: 1 << 14, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+  try {
+    return await scryptAsync(pw, saltBuf, 32, strong);
+  } catch {
+    return await scryptAsync(pw, saltBuf, 32, light);
+  }
+}
+
+function aesGcmEncrypt(key, plaintextUtf8) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ct = Buffer.concat([cipher.update(String(plaintextUtf8), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    ivB64: iv.toString("base64"),
+    tagB64: tag.toString("base64"),
+    dataB64: ct.toString("base64")
+  };
+}
+
+function aesGcmDecrypt(key, { ivB64, tagB64, dataB64 }) {
+  const iv = Buffer.from(ivB64, "base64");
+  const tag = Buffer.from(tagB64, "base64");
+  const data = Buffer.from(dataB64, "base64");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  const pt = Buffer.concat([decipher.update(data), decipher.final()]);
+  return pt.toString("utf8");
+}
+
+function vaultExists() {
+  return !!vaultBlob;
+}
+
+function vaultUnlocked() {
+  return !!vaultState.key;
+}
+
+function vaultLock() {
+  vaultState.key = null;
+  vaultState.sessions = {};
+  vaultState.creds = {};
+}
+
+async function vaultSetup(masterPassword) {
+  const salt = crypto.randomBytes(16);
+  const key = await scryptKey(masterPassword, salt);
+  const payload = JSON.stringify({ v: 2, check: "ok", sessions: {}, creds: {} });
+  const enc = aesGcmEncrypt(key, payload);
+  vaultBlob = { saltB64: salt.toString("base64"), ...enc };
+  vaultState.key = key;
+  vaultState.sessions = {};
+  vaultState.creds = {};
+}
+
+async function vaultUnlock(masterPassword) {
+  const tAll = dmtermPerfNow();
+  if (!vaultBlob) throw new Error("vault missing");
+  const salt = Buffer.from(vaultBlob.saltB64, "base64");
+  let t = dmtermPerfNow();
+  const key = await scryptKey(masterPassword, salt);
+  dmtermPerfLog("vaultUnlock scrypt", dmtermPerfNow() - t);
+  t = dmtermPerfNow();
+  const txt = aesGcmDecrypt(key, vaultBlob);
+  const parsed = JSON.parse(txt);
+  dmtermPerfLog("vaultUnlock decrypt+json", dmtermPerfNow() - t);
+  if (!parsed || parsed.check !== "ok") {
+    throw new Error("bad vault");
+  }
+  vaultState.key = key;
+  // Migration: older builds stored everything in `secrets`.
+  if (parsed.secrets && typeof parsed.secrets === "object") {
+    vaultState.sessions = parsed.secrets || {};
+    vaultState.creds = {};
+  } else {
+    vaultState.sessions = (parsed.sessions && typeof parsed.sessions === "object" ? parsed.sessions : {}) || {};
+    vaultState.creds = (parsed.creds && typeof parsed.creds === "object" ? parsed.creds : {}) || {};
+  }
+
+  // Migration: move session-scoped ssh passwords into targeted creds (user@host).
+  // Batch in memory once — setCredPassword() re-encrypts + writes full config per call and was very slow.
+  try {
+    t = dmtermPerfNow();
+    const byId = new Map((currentSessions || []).map((s) => [String(s.id || ""), s]));
+    const allowed = allowedUserHosts();
+    let changed = false;
+    for (const [sid, sec] of Object.entries(vaultState.sessions || {})) {
+      const s = byId.get(String(sid));
+      if (!s || !sec || typeof sec !== "object") continue;
+
+      if (sec.password) {
+        const uh = normalizeUserHost(s.user, s.host);
+        if (uh && allowed.has(uh) && !getCredPassword(uh)) {
+          const k = sha256Hex(uh);
+          vaultState.creds[k] = { userHost: uh, password: String(sec.password) };
+          changed = true;
+        }
+        delete sec.password;
+        changed = true;
+      }
+
+      if (sec.jumpPassword) {
+        const jp = String(s.jumpProxy || "").trim();
+        const noPort = (jp.split(":")[0] || "").trim();
+        if (noPort.includes("@") && allowed.has(noPort) && !getCredPassword(noPort)) {
+          const k = sha256Hex(noPort);
+          vaultState.creds[k] = { userHost: noPort, password: String(sec.jumpPassword) };
+          changed = true;
+        }
+        delete sec.jumpPassword;
+        changed = true;
+      }
+    }
+    if (changed) {
+      vaultPersistToBlob();
+      void persistVaultToConfig();
+    }
+    dmtermPerfLog("vaultUnlock migration+creds", dmtermPerfNow() - t);
+  } catch {}
+  dmtermPerfLog("vaultUnlock total", dmtermPerfNow() - tAll);
+}
+
+function vaultPersistToBlob() {
+  if (!vaultState.key) throw new Error("vault locked");
+  if (!vaultBlob) throw new Error("vault missing");
+  const payload = JSON.stringify({
+    v: 2,
+    check: "ok",
+    sessions: vaultState.sessions || {},
+    creds: vaultState.creds || {}
+  });
+  const enc = aesGcmEncrypt(vaultState.key, payload);
+  vaultBlob = { saltB64: vaultBlob.saltB64, ...enc };
+}
+
+function getSessionSecrets(sessionId) {
+  if (!vaultState.key) return null;
+  return vaultState.sessions?.[sessionId] || null;
+}
+
+function parseHostFromUserHostPort(s) {
+  const str = String(s || "").trim();
+  if (!str) return "";
+  const at = str.includes("@") ? str.split("@").slice(-1)[0] : str;
+  return at.split(":")[0] || "";
+}
+
+function parseUserHostPort(s) {
+  const str = String(s || "").trim();
+  if (!str) return { userHost: "", host: "", port: 22 };
+  const noProto = str.replace(/^ssh:\/\//, "");
+  const [uh, portRaw] = noProto.split(":");
+  const userHost = String(uh || "").trim();
+  const host = parseHostFromUserHostPort(userHost);
+  const port = Math.max(1, Number(portRaw) || 22);
+  return { userHost, host, port };
+}
+
+function shSingleQuote(s) {
+  const str = String(s || "");
+  // Wrap in single quotes; escape any existing single quotes.
+  return `'${str.replace(/'/g, `'\"'\"'`)}'`;
+}
+
+/** OpenSSH binary: on Windows Electron often has a minimal PATH — use full path. */
+function sshExecutable() {
+  if (process.platform !== "win32") return "ssh";
+  const root = process.env.SystemRoot || "C:\\Windows";
+  const pf = process.env.ProgramFiles || "C:\\Program Files";
+  const candidates = [
+    path.join(root, "System32", "OpenSSH", "ssh.exe"),
+    path.join(root, "Sysnative", "OpenSSH", "ssh.exe"),
+    path.join(pf, "OpenSSH", "ssh.exe")
+  ];
+  for (const exe of candidates) {
+    try {
+      if (fsSync.existsSync(exe)) return exe;
+    } catch {
+      /* ignore */
+    }
+  }
+  return path.join(root, "System32", "OpenSSH", "ssh.exe");
+}
+
+/**
+ * Default interactive shell on Windows: never rely on bare "powershell.exe" / PATH (Electron often sets PATH without System32).
+ * ERROR_FILE_NOT_FOUND (2) / posix_spawn ENOENT typically mean the executable string was not found.
+ */
+function windowsShellExecutable() {
+  const systemRoot = process.env.SystemRoot || "C:\\Windows";
+  /** @type {string[]} */
+  const candidates = [];
+  const comspec = String(process.env.ComSpec || "").trim();
+  if (comspec) candidates.push(comspec);
+  candidates.push(
+    path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    path.join(systemRoot, "Sysnative", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    path.join(systemRoot, "System32", "cmd.exe"),
+    path.join(systemRoot, "Sysnative", "cmd.exe")
+  );
+  for (const exe of candidates) {
+    if (!exe) continue;
+    try {
+      if (fsSync.existsSync(exe)) return exe;
+    } catch {
+      /* ignore */
+    }
+  }
+  return path.join(systemRoot, "System32", "cmd.exe");
+}
+
+/**
+ * Автоматический поиск активного SSH_AUTH_SOCK (ssh-agent, gnome-keyring, gcr, systemd),
+ * если переменная не попала в process.env GUI-приложения Electron.
+ */
+function findSshAuthSock() {
+  if (process.env.SSH_AUTH_SOCK) {
+    try {
+      if (fsSync.existsSync(process.env.SSH_AUTH_SOCK)) return process.env.SSH_AUTH_SOCK;
+    } catch {}
+  }
+  if (process.platform === "win32") {
+    // Windows OpenSSH использует named pipe \\.\pipe\openssh-ssh-agent автоматически
+    return null;
+  }
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  if (uid !== null) {
+    const candidates = [
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "ssh-agent.socket") : null,
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "keyring", "ssh") : null,
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "gcr", "ssh") : null,
+      process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, "gnupg", "S.gpg-agent.ssh") : null,
+      `/run/user/${uid}/ssh-agent.socket`,
+      `/run/user/${uid}/keyring/ssh`,
+      `/run/user/${uid}/gcr/ssh`,
+      `/run/user/${uid}/gnupg/S.gpg-agent.ssh`
+    ].filter(Boolean);
+
+    for (const c of candidates) {
+      try {
+        if (fsSync.existsSync(c)) {
+          const st = fsSync.statSync(c);
+          if (st.isSocket()) return c;
+        }
+      } catch {}
+    }
+
+    // Поиск по /tmp/ssh-*/agent.*
+    try {
+      if (fsSync.existsSync("/tmp")) {
+        const dirs = fsSync.readdirSync("/tmp").filter((d) => d.startsWith("ssh-"));
+        let newestSock = null;
+        let newestMtime = 0;
+        for (const d of dirs) {
+          const dirPath = path.join("/tmp", d);
+          try {
+            const files = fsSync.readdirSync(dirPath);
+            for (const f of files) {
+              if (f.startsWith("agent.")) {
+                const sockPath = path.join(dirPath, f);
+                const st = fsSync.statSync(sockPath);
+                if (st.uid === uid && st.isSocket()) {
+                  if (st.mtimeMs > newestMtime) {
+                    newestMtime = st.mtimeMs;
+                    newestSock = sockPath;
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+        if (newestSock) return newestSock;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * Linux/macOS: оставляем окружение как есть, дополняя SSH_AUTH_SOCK при обнаружении агента.
+ * Windows: дополняем PATH каталогами System32 / OpenSSH / PowerShell — иначе CreateProcessW error 2 при запуске дочерних процессов из PTY.
+ */
+function envForPty() {
+  let env = { ...process.env };
+  const sock = findSshAuthSock();
+  if (sock) {
+    env.SSH_AUTH_SOCK = sock;
+    process.env.SSH_AUTH_SOCK = sock;
+  }
+  if (process.platform !== "win32") {
+    delete env.SSH_ASKPASS;
+    delete env.SSH_ASKPASS_REQUIRE;
+    return env;
+  }
+  const systemRoot = process.env.SystemRoot || process.env.systemroot || "C:\\Windows";
+  const prefix = [
+    path.join(systemRoot, "System32"),
+    path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0"),
+    path.join(systemRoot, "System32", "OpenSSH"),
+    path.join(systemRoot, "Sysnative"),
+    path.join(systemRoot, "Sysnative", "WindowsPowerShell", "v1.0"),
+    path.join(systemRoot, "Sysnative", "OpenSSH")
+  ];
+  const basePath = process.env.PATH || process.env.Path || "";
+  const merged = [...prefix, basePath].filter(Boolean).join(path.delimiter);
+  return {
+    ...process.env,
+    SystemRoot: systemRoot,
+    WINDIR: process.env.WINDIR || systemRoot,
+    PATH: merged,
+    Path: merged
+  };
+}
+
+/** tmux из Git / MSYS на Windows; у Electron в PATH часто нет «tmux». */
+function windowsTmuxExecutable() {
+  const pf = process.env.ProgramFiles || "C:\\Program Files";
+  const pfx86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+  const local = process.env.LOCALAPPDATA || "";
+  const candidates = [
+    path.join(pf, "Git", "usr", "bin", "tmux.exe"),
+    path.join(pfx86, "Git", "usr", "bin", "tmux.exe"),
+    path.join(local, "Programs", "Git", "usr", "bin", "tmux.exe"),
+    path.join(pf, "msys64", "usr", "bin", "tmux.exe"),
+    path.join(pf, "msys2", "usr", "bin", "tmux.exe")
+  ];
+  for (const exe of candidates) {
+    if (!exe) continue;
+    try {
+      if (fsSync.existsSync(exe)) return exe;
+    } catch {
+      /* ignore */
+    }
+  }
+  return "";
+}
+
+/** ProxyCommand / ssh_config on Windows: forward slashes reduce parsing issues. */
+function sshPathForOption(p) {
+  return String(p || "").replace(/\\/g, "/");
+}
+
+/** Only quote ProxyCommand argv fragments if needed; extra " around paths breaks CreateProcessW (error 87) on some Win32-OpenSSH builds. */
+function sshWinProxyArg(token) {
+  const t = String(token || "").trim();
+  if (!t) return '""';
+  if (/[\s"]/u.test(t)) return `"${t.replace(/"/g, '\\"')}"`;
+  return t;
+}
+
+
+function sha256Hex(s) {
+  return crypto.createHash("sha256").update(String(s || ""), "utf8").digest("hex");
+}
+
+function normalizeUserHost(user, host) {
+  const u = String(user || "").trim();
+  const h = String(host || "").trim();
+  if (!u || !h) return "";
+  return `${u}@${h}`;
+}
+
+function sanitizeTmuxName(name, fallback) {
+  const raw = String(name || "").trim();
+  const base = raw || String(fallback || "").trim() || "dmterm";
+  const cleaned = base.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64);
+  return cleaned || "dmterm";
+}
+
+function allowedUserHosts() {
+  const out = new Set();
+  for (const s of currentSessions || []) {
+    const target = normalizeUserHost(s?.user, s?.host);
+    if (target) out.add(target);
+    const jp = String(s?.jumpProxy || "").trim();
+    if (jp) {
+      const noPort = (jp.split(":")[0] || "").trim();
+      if (noPort.includes("@")) out.add(noPort);
+    }
+    if (Array.isArray(s?.jumpProxies)) {
+      for (const j of s.jumpProxies) {
+        const jh = normalizeUserHost(j?.user, j?.host);
+        if (jh) out.add(jh);
+      }
+    }
+  }
+  return out;
+}
+
+function parseUserHostFromPasswordPrompt(buf) {
+  const text = String(buf || "");
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const ln = String(lines[i] || "").trimEnd();
+    const pmatch = ln.match(/(password|passphrase|пароль)/i);
+    const umatch = ln.match(/([a-zA-Z0-9_\-\.]+)@([a-zA-Z0-9_\-\.]{2,})/);
+    if (pmatch && umatch && ln.endsWith(":")) {
+      return normalizeUserHost(umatch[1], umatch[2]);
+    }
+    // Fallback: older strict match just in case
+    const m = ln.match(/([^\s@'"]+)@([^\s'":]+)'s\s+(password|passphrase)\s*:\s*$/i);
+    if (m) return normalizeUserHost(m[1], m[2]);
+  }
+  return "";
+}
+
+function getCredPassword(userHost) {
+  if (!vaultState.key) return "";
+  const uh = String(userHost || "");
+  if (!uh) return "";
+  if (!allowedUserHosts().has(uh)) return "";
+  const key = sha256Hex(uh);
+  const rec = vaultState.creds?.[key];
+  if (!rec || rec.userHost !== uh) return "";
+  return String(rec.password || "");
+}
+
+function setCredPassword(userHost, password) {
+  if (!vaultState.key) return;
+  const uh = String(userHost || "");
+  if (!uh) return;
+  if (!allowedUserHosts().has(uh)) return;
+  const pw = String(password || "");
+  const key = sha256Hex(uh);
+  if (!pw) {
+    if (vaultState.creds?.[key]) delete vaultState.creds[key];
+  } else {
+    vaultState.creds[key] = { userHost: uh, password: pw };
+  }
+  vaultPersistToBlob();
+  void persistVaultToConfig();
+}
+
+ipcMain.handle("vault:clearCredPassword", async (_evt, { userHost }) => {
+  try {
+    if (!vaultUnlocked()) return { ok: false, error: "locked" };
+    setCredPassword(String(userHost || ""), "");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+function detectPasswordPromptKind(buf, session, st, fallbackKind) {
+  const text = String(buf || "");
+  const m = text.match(/([^\s@'"]+)@([^\s'"]+)'s\s+(password|passphrase)\s*:\s*$/im);
+  const hostInPrompt = m?.[2] ? String(m[2]) : "";
+  const jumpHost = parseHostFromUserHostPort(session?.jumpProxy);
+  const targetHost = String(session?.host || "").trim();
+  if (hostInPrompt && jumpHost && hostInPrompt === jumpHost) return "jump";
+  if (hostInPrompt && targetHost && hostInPrompt === targetHost) return "target";
+  // When the prompt doesn't include the host (often just "Password:"), pick based on progress.
+  if (jumpHost) {
+    // Default: first password prompt is usually jump when using -J.
+    return fallbackKind || "jump";
+  }
+  return fallbackKind || "target";
+}
+
+function persistSessionPassword(sessionId, kind, value) {
+  const prev = vaultState.sessions[sessionId] || {};
+  vaultState.sessions[sessionId] = kind === "jump" ? { ...prev, jumpPassword: value } : { ...prev, password: value };
+  vaultPersistToBlob();
+  void persistVaultToConfig();
+}
+
+function promptLineForSig(buf) {
+  const text = String(buf || "");
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const ln = lines[i];
+    if (/(password|passphrase|пароль)\s*:\s*$/i.test(ln)) return ln.trimEnd();
+  }
+  return lines[lines.length - 1]?.trimEnd() || "";
+}
+
+function promptSig(kind, buf) {
+  const line = promptLineForSig(buf);
+  return `${kind}::${line}`.slice(0, 220);
+}
+
+async function persistVaultToConfig() {
+  const cfg = (await readConfigFile()) || { version: 2, groups: [], sessions: [], vault: null };
+  cfg.version = 2;
+  cfg.vault = vaultBlob || null;
+  if (cfg.secrets) delete cfg.secrets;
+  await writeConfigFile(cfg);
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    title: "DMTerm",
+    backgroundColor: "#0f131a",
+    icon: path.join(__dirname, "..", "assets", "icon.png"),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  // Build an application menu (for roles/shortcuts) but hide the native menubar.
+  // We render a custom menubar in the renderer and ask main to pop up submenus.
+  try {
+    const template = [
+      {
+        id: "file",
+        label: "File",
+        submenu: [
+          { role: "quit" }
+        ]
+      },
+      {
+        id: "edit",
+        label: "Edit",
+        submenu: [
+          { role: "undo" },
+          { role: "redo" },
+          { type: "separator" },
+          { role: "cut" },
+          { role: "copy" },
+          { role: "paste" },
+          { role: "selectAll" }
+        ]
+      },
+      {
+        id: "view",
+        label: "View",
+        submenu: [
+          { role: "reload" },
+          { role: "forceReload" },
+          { role: "toggleDevTools" },
+          { type: "separator" },
+          { role: "resetZoom" },
+          { role: "zoomIn" },
+          { role: "zoomOut" },
+          { type: "separator" },
+          { role: "togglefullscreen" }
+        ]
+      },
+      {
+        id: "window",
+        label: "Window",
+        submenu: [
+          { role: "minimize" },
+          { role: "close" }
+        ]
+      },
+      {
+        id: "help",
+        label: "Help",
+        submenu: [
+          {
+            label: "About DMTerm",
+            click: () => {
+              try {
+                dialog.showMessageBox(win, {
+                  type: "info",
+                  title: "DMTerm",
+                  message: "DMTerm",
+                  detail: `Version: ${app.getVersion()}`
+                });
+              } catch {}
+            }
+          }
+        ]
+      }
+    ];
+    const menu = Menu.buildFromTemplate(template);
+    Menu.setApplicationMenu(menu);
+    win.setMenuBarVisibility(false);
+    win.setAutoHideMenuBar(true);
+  } catch {}
+
+  win.webContents.on("did-finish-load", () => {
+    readConfigFile().then(cfg => {
+      if (cfg && typeof cfg.zoomLevel === "number") {
+        win.webContents.setZoomLevel(cfg.zoomLevel);
+      }
+    }).catch(() => {});
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
+  if (!app.isPackaged) {
+    win.loadURL(devUrl);
+    win.webContents.openDevTools({ mode: "detach" });
+  } else {
+    win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+  }
+
+  const logPath = path.join(app.getPath("userData"), "renderer-crash.log");
+  const appendLog = async (line) => {
+    try {
+      const ts = new Date().toISOString();
+      await fs.appendFile(logPath, `[${ts}] ${String(line || "")}\n`, "utf8");
+    } catch {}
+  };
+
+  win.webContents.on("console-message", (_e, _level, message, line, sourceId) => {
+    void appendLog(`console: ${sourceId}:${line} ${message}`);
+  });
+  win.webContents.on("render-process-gone", (_e, details) => {
+    void appendLog(`render-process-gone: reason=${details?.reason} exitCode=${details?.exitCode}`);
+  });
+  win.webContents.on("unresponsive", () => {
+    void appendLog("webcontents: unresponsive");
+  });
+  win.webContents.on("did-fail-load", (_e, errorCode, errorDescription, validatedURL) => {
+    void appendLog(`did-fail-load: ${errorCode} ${errorDescription} url=${validatedURL}`);
+  });
+
+  // Optional: open devtools in packaged build when debugging.
+  if (process.env.ASTRATERM_DEBUG === "1") {
+    try {
+      win.webContents.openDevTools({ mode: "detach" });
+    } catch {}
+  }
+
+  // Start maximized (user can restore down).
+  win.maximize();
+
+  // Warn if running the GUI app on a remote server over SSH.
+  try {
+    const looksRemote = !!(process.env.SSH_CONNECTION || process.env.SSH_TTY || process.env.SSH_CLIENT);
+    if (looksRemote) {
+      win.webContents.once("did-finish-load", () => {
+        try {
+          win.webContents.send("app:warn", {
+            kind: "remote",
+            message: "AstraTerm запущен через SSH на удалённой машине — обычно лучше запускать GUI локально."
+          });
+        } catch {}
+      });
+    }
+  } catch {}
+  // --- Zoom Persistence ---
+  const saveZoom = () => {
+    try {
+      const z = win.webContents.getZoomLevel();
+      readConfigFile().then(cfg => {
+         const config = cfg || { sessions: [] };
+         if (config.zoomLevel !== z) {
+           config.zoomLevel = z;
+           writeConfigFile(config).catch(() => {});
+         }
+      }).catch(() => {});
+    } catch {}
+  };
+
+  win.webContents.on("did-finish-load", () => {
+    readConfigFile().then(cfg => {
+      if (cfg && typeof cfg.zoomLevel === "number") {
+        win.webContents.setZoomLevel(cfg.zoomLevel);
+      }
+    }).catch(() => {});
+  });
+
+  let zoomSaveTimer = null;
+  win.webContents.on("zoom-changed", () => {
+     clearTimeout(zoomSaveTimer);
+     zoomSaveTimer = setTimeout(saveZoom, 1000);
+  });
+
+  win.on("close", saveZoom);
+
+}
+
+ipcMain.handle("menu:popup", async (evt, { menuId, x, y }) => {
+  try {
+    const win = BrowserWindow.fromWebContents(evt.sender) || BrowserWindow.getFocusedWindow() || null;
+    if (!win) return { ok: false };
+    const appMenu = Menu.getApplicationMenu();
+    if (!appMenu) return { ok: false };
+    const item = appMenu.items.find((it) => String(it.id || "") === String(menuId || ""));
+    if (!item || !item.submenu) return { ok: false };
+    item.submenu.popup({ window: win, x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+});
+
+ipcMain.handle("menu:command", async (evt, { cmd }) => {
+  const win = BrowserWindow.fromWebContents(evt.sender) || BrowserWindow.getFocusedWindow() || null;
+  const wc = win?.webContents || null;
+  try {
+    const c = String(cmd || "");
+    if (c === "app:quit") {
+      app.quit();
+      return { ok: true };
+    }
+    if (!win || !wc) return { ok: false };
+
+    // Edit-like roles
+    if (c === "edit:undo") return wc.undo(), { ok: true };
+    if (c === "edit:redo") return wc.redo(), { ok: true };
+    if (c === "edit:cut") return wc.cut(), { ok: true };
+    if (c === "edit:copy") return wc.copy(), { ok: true };
+    if (c === "edit:paste") return wc.paste(), { ok: true };
+    if (c === "edit:selectAll") return wc.selectAll(), { ok: true };
+
+    // View
+    if (c === "view:reload") return wc.reload(), { ok: true };
+    if (c === "view:forceReload") return wc.reloadIgnoringCache(), { ok: true };
+    if (c === "view:toggleDevTools") return wc.toggleDevTools(), { ok: true };
+    if (c === "view:resetZoom") { 
+       wc.setZoomLevel(0); 
+       readConfigFile().then(cfg => { const c = cfg || { sessions: [] }; c.zoomLevel = 0; writeConfigFile(c).catch(()=>{}); }).catch(()=>{});
+       return { ok: true }; 
+    }
+    if (c === "view:zoomIn") { 
+       const z = wc.getZoomLevel() + 0.5; wc.setZoomLevel(z); 
+       readConfigFile().then(cfg => { const c = cfg || { sessions: [] }; c.zoomLevel = z; writeConfigFile(c).catch(()=>{}); }).catch(()=>{});
+       return { ok: true }; 
+    }
+    if (c === "view:zoomOut") { 
+       const z = wc.getZoomLevel() - 0.5; wc.setZoomLevel(z); 
+       readConfigFile().then(cfg => { const c = cfg || { sessions: [] }; c.zoomLevel = z; writeConfigFile(c).catch(()=>{}); }).catch(()=>{});
+       return { ok: true }; 
+    }
+    if (c === "view:toggleFullscreen") return win.setFullScreen(!win.isFullScreen()), { ok: true };
+
+    // Window
+    if (c === "window:minimize") return win.minimize(), { ok: true };
+    if (c === "window:close") return win.close(), { ok: true };
+
+    // Help
+    if (c === "help:about") {
+      try {
+        dialog.showMessageBox(win, {
+          type: "info",
+          title: "DMTerm",
+          message: "DMTerm",
+          detail: `Version: ${app.getVersion()}`
+        });
+      } catch {}
+      return { ok: true };
+    }
+
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+});
+
+/** Читает начало файла: не полагаемся на имя (id_rsa и т.д.), чтобы находить любые PEM/OpenSSH ключи. */
+async function fileLooksLikeSshPrivateKey(filePath) {
+  try {
+    const st = await fs.stat(filePath);
+    const maxRead = Math.min(Number(st.size) || 0, 262144);
+    if (maxRead < 20) return false;
+    const fh = await fs.open(filePath, "r");
+    try {
+      const buf = Buffer.alloc(maxRead);
+      const { bytesRead } = await fh.read(buf, 0, maxRead, 0);
+      if (bytesRead < 20) return false;
+      let text = buf.subarray(0, bytesRead).toString("utf8");
+      text = text.replace(/^\uFEFF/, "");
+      const trimmed = text.trim();
+      // Открытый ключ OpenSSH одной строкой — не приватный.
+      if (/^(?:ssh-rsa|ssh-ed25519|ssh-dss|ecdsa-sha2-nistp\d+)\s+/im.test(trimmed)) return false;
+      if (/---- BEGIN SSH2 PUBLIC KEY ----/i.test(text)) return false;
+      if (/-----BEGIN PUBLIC KEY-----/m.test(text)) return false;
+      if (/^PuTTY-User-Key-File/im.test(trimmed)) return true;
+      return (
+        /-----BEGIN OPENSSH PRIVATE KEY-----/m.test(text) ||
+        /-----BEGIN RSA PRIVATE KEY-----/m.test(text) ||
+        /-----BEGIN EC PRIVATE KEY-----/m.test(text) ||
+        /-----BEGIN DSA PRIVATE KEY-----/m.test(text) ||
+        /-----BEGIN PRIVATE KEY-----/m.test(text) ||
+        /-----BEGIN ENCRYPTED PRIVATE KEY-----/m.test(text)
+      );
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle("ssh:listIdentityFiles", async () => {
+  try {
+    const sshDir = path.join(realUserHomeDir(), ".ssh");
+    /** @type {{ path: string, name: string }[]} */
+    const out = [];
+    const deny = new Set(["authorized_keys", "known_hosts", "known_hosts.old", "config"]);
+    let ents = [];
+    try {
+      ents = await fs.readdir(sshDir, { withFileTypes: true });
+    } catch {
+      ents = [];
+    }
+    for (const e of ents) {
+      try {
+        // Симлинк на ключ (часто id_rsa -> …) даёт isFile() === false у Dirent — не пропускаем.
+        if (!e || (!e.isFile() && !e.isSymbolicLink())) continue;
+        const name = String(e.name || "");
+        if (!name || name.startsWith(".")) continue;
+        if (deny.has(name)) continue;
+        const nl = name.toLowerCase();
+        if (nl.endsWith(".pub") || nl.endsWith(".pub.pem")) continue;
+        const p = path.join(sshDir, name);
+        const st = await fs.stat(p);
+        if (!st.isFile()) continue;
+        if (st.size < 64 || st.size > 2 * 1024 * 1024) continue;
+        // eslint-disable-next-line no-await-in-loop -- в ~/.ssh обычно мало файлов
+        if (!(await fileLooksLikeSshPrivateKey(p))) continue;
+        out.push({ path: p, name });
+      } catch {}
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name));
+    return { ok: true, files: out, dir: sshDir };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("ssh:generateKey", async (_e, { keyName, keyType = "ed25519", passphrase = "" }) => {
+  try {
+    const sshDir = path.join(realUserHomeDir(), ".ssh");
+    if (!fsSync.existsSync(sshDir)) {
+      await fs.mkdir(sshDir, { recursive: true, mode: 0o700 });
+    }
+    const cleanName = (keyName || "").trim().replace(/[\\/]/g, "") || `id_${keyType}_dmterm`;
+    const targetKeyPath = path.join(sshDir, cleanName);
+    if (fsSync.existsSync(targetKeyPath)) {
+      return { ok: false, error: `Файл ключа «${cleanName}» уже существует.` };
+    }
+    const { execFile } = require("node:child_process");
+    const type = keyType === "rsa" ? "rsa" : "ed25519";
+    const args = ["-t", type, "-N", passphrase || "", "-f", targetKeyPath, "-C", "dmterm"];
+    if (type === "rsa") {
+      args.push("-b", "3072");
+    }
+    await new Promise((resolve, reject) => {
+      execFile("ssh-keygen", args, (err, stdout, stderr) => {
+        if (err) return reject(new Error(stderr || err.message));
+        resolve({ stdout });
+      });
+    });
+    return { ok: true, path: targetKeyPath, name: cleanName };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("ssh:readPublicKey", async (_e, { keyPath }) => {
+  try {
+    const pubPath = `${keyPath}.pub`;
+    if (!fsSync.existsSync(pubPath)) {
+      return { ok: false, error: "Файл открытого ключа (.pub) не найден." };
+    }
+    const content = await fs.readFile(pubPath, "utf8");
+    return { ok: true, content: content.trim() };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("ssh:pickIdentityFile", async () => {
+  try {
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+    const sshDir = path.join(realUserHomeDir(), ".ssh");
+    // Без filters: на Linux/GTK набор «Все файлы» + * всё ещё скрывает файлы без суффикса (id_rsa и т.д.).
+    const result = await dialog.showOpenDialog(win || undefined, {
+      defaultPath: fsSync.existsSync(sshDir) ? sshDir : realUserHomeDir(),
+      properties: ["openFile", "showHiddenFiles"]
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, error: "cancelled" };
+    return { ok: true, path: result.filePaths[0] };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  disposeAllPtyProcesses();
+});
+
+ipcMain.handle("window:exit-fullscreen", async () => {
+  const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+  if (!win) return { ok: false };
+  try {
+    if (win.isFullScreen()) {
+      win.setFullScreen(false);
+    } else if (win.isMaximized()) {
+      win.unmaximize();
+    }
+    win.show();
+    win.focus();
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+});
+
+ipcMain.handle("screenLock:idleSec", async () => {
+  try {
+    if (typeof powerMonitor?.getSystemIdleTime === "function") {
+      const sec = powerMonitor.getSystemIdleTime();
+      return { ok: true, sec: typeof sec === "number" && !Number.isNaN(sec) ? sec : 0 };
+    }
+    return { ok: false, sec: 0, error: "idle unsupported" };
+  } catch (e) {
+    return { ok: false, sec: 0, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("transfer:export", async (evt, { data, defaultName }) => {
+  try {
+    const win = BrowserWindow.fromWebContents(evt?.sender) || BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+    let baseDir = "";
+    try {
+      baseDir = app.getPath("downloads");
+    } catch {}
+    if (!baseDir || !fsSync.existsSync(baseDir)) {
+      try {
+        baseDir = realUserHomeDir();
+      } catch {
+        baseDir = os.homedir();
+      }
+    }
+    const defaultPath = path.isAbsolute(defaultName || "")
+      ? defaultName
+      : path.join(baseDir, defaultName || "dmterm-export.json");
+
+    const result = await dialog.showSaveDialog(win || undefined, {
+      defaultPath,
+      filters: [
+        { name: "JSON (*.json)", extensions: ["json"] },
+        { name: "Все файлы (*.*)", extensions: ["*"] }
+      ]
+    });
+    if (result.canceled || !result.filePath) return { ok: false, error: "cancelled" };
+    const targetPath = result.filePath.endsWith(".json") ? result.filePath : `${result.filePath}.json`;
+    await fs.writeFile(targetPath, JSON.stringify(data, null, 2), "utf8");
+    return { ok: true, path: targetPath };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("transfer:import", async () => {
+  try {
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+    const sshDir = path.join(realUserHomeDir(), ".ssh");
+    const defaultFile = path.join(sshDir, "config");
+    // Без filters: на Linux (xdg-desktop-portal / KDE) иначе часто активен «*.json» и скрыт ~/.ssh/config.
+    const result = await dialog.showOpenDialog(win || undefined, {
+      defaultPath: fsSync.existsSync(defaultFile) ? defaultFile : fsSync.existsSync(sshDir) ? sshDir : realUserHomeDir(),
+      properties: ["openFile", "showHiddenFiles"]
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, error: "cancelled" };
+    const filePath = result.filePaths[0];
+    const raw = await fs.readFile(filePath, "utf8");
+    const trimmed = raw.trim();
+
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(raw);
+        const data = Array.isArray(parsed) ? { sessions: parsed } : parsed;
+        return { ok: true, path: filePath, data };
+      } catch {
+        /* не JSON — пробуем как OpenSSH */
+      }
+    }
+
+    const sessions = parseOpenSshConfigForImport(raw, realUserHomeDir());
+    if (sessions.length > 0) {
+      return { ok: true, path: filePath, data: { sessions } };
+    }
+
+    return { ok: false, error: "unknown_format", path: filePath };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("app:perfFlags", async () => {
+  const perf = dmtermPerfEnabled();
+  return { perf, mainPerfLogPath: perf ? dmtermPerfLogFilePath() : undefined };
+});
+
+ipcMain.handle("config:load", async () => {
+  const t0 = dmtermPerfNow();
+  const cfg = (await readConfigFile()) || { version: 2, groups: [], sessions: [], vault: null };
+  const groups = Array.isArray(cfg.groups) ? cfg.groups : [];
+  const sessions = Array.isArray(cfg.sessions) ? cfg.sessions : [];
+  currentSessions = sessions;
+  vaultBlob =
+    cfg.vault && typeof cfg.vault === "object" && cfg.vault.saltB64 && cfg.vault.ivB64 && cfg.vault.tagB64 && cfg.vault.dataB64
+      ? cfg.vault
+      : null;
+
+  // Legacy v1 secrets: не расшифровываем при каждом старте (было очень долго на больших конфигах).
+  // Флаг «импорт возможен» достаточно по наличию ключа; расшифровка — при создании vault, если понадобится.
+  /** @type {Record<string, any>} */
+  const legacySecrets = cfg.secrets && typeof cfg.secrets === "object" ? cfg.secrets : {};
+  const legacyImportAvailable =
+    !vaultExists() &&
+    Object.keys(legacySecrets).length > 0 &&
+    !!safeStorage?.isEncryptionAvailable?.();
+
+  dmtermPerfLog("config:load IPC total", dmtermPerfNow() - t0, `sessions=${sessions.length} groups=${groups.length}`);
+
+  return {
+    ok: true,
+    groups,
+    sessions,
+    vault: {
+      exists: vaultExists(),
+      unlocked: vaultUnlocked(),
+      legacyImportAvailable
+    }
+  };
+});
+
+ipcMain.handle("config:save", async (_evt, { groups, sessions }) => {
+  const tIpc = dmtermPerfNow();
+  try {
+    const nextGroups = Array.isArray(groups) ? groups.filter((x) => typeof x === "string") : [];
+    const nextSessions = Array.isArray(sessions) ? sessions : [];
+    currentSessions = nextSessions;
+
+    let t = dmtermPerfNow();
+    const cleanSessions = nextSessions.map((s) => {
+      const out = { ...s };
+      delete out.password;
+      delete out.jumpPassword;
+      delete out.privateKey;
+      return out;
+    });
+    dmtermPerfLog("config:save strip+map sessions", dmtermPerfNow() - t, `n=${cleanSessions.length}`);
+
+    // IMPORTANT: Do NOT derive vault secrets from renderer session objects here.
+    // Renderer may not have secrets hydrated (or may intentionally omit them),
+    // and we must not accidentally wipe secrets for other sessions.
+    // But if a session is deleted, we should also delete its secrets (when vault is unlocked).
+    t = dmtermPerfNow();
+    if (vaultUnlocked()) {
+      const ids = new Set(cleanSessions.map((s) => s.id));
+      let changed = false;
+      for (const sid of Object.keys(vaultState.sessions || {})) {
+        if (!ids.has(sid)) {
+          delete vaultState.sessions[sid];
+          changed = true;
+        }
+      }
+      // Also prune creds that don't belong to any existing session.
+      const allowed = allowedUserHosts();
+      for (const [k, rec] of Object.entries(vaultState.creds || {})) {
+        if (!rec?.userHost || !allowed.has(String(rec.userHost))) {
+          delete vaultState.creds[k];
+          changed = true;
+        }
+      }
+      if (changed) {
+        vaultPersistToBlob();
+      }
+    }
+    dmtermPerfLog("config:save vault prune", dmtermPerfNow() - t);
+
+    const cfg = {
+      version: 2,
+      groups: nextGroups,
+      sessions: cleanSessions,
+      vault: vaultBlob || null
+    };
+    t = dmtermPerfNow();
+    await writeConfigFile(cfg);
+    dmtermPerfLog("config:save writeConfigFile", dmtermPerfNow() - t);
+    dmtermPerfLog("config:save IPC total", dmtermPerfNow() - tIpc);
+    return { ok: true, vault: { exists: vaultExists(), unlocked: vaultUnlocked() } };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("vault:status", async () => {
+  return { ok: true, exists: vaultExists(), unlocked: vaultUnlocked() };
+});
+
+ipcMain.handle("vault:setup", async (_evt, { password }) => {
+  try {
+    if (vaultExists()) return { ok: false, error: "vault exists" };
+    if (!password || String(password).length < 4) return { ok: false, error: "password too short" };
+    await vaultSetup(password);
+    const cfg = (await readConfigFile()) || { version: 2, groups: [], sessions: [], vault: null };
+    cfg.version = 2;
+    cfg.vault = vaultBlob;
+    // Drop legacy secrets field if present.
+    if (cfg.secrets) delete cfg.secrets;
+    await writeConfigFile(cfg);
+    return { ok: true, exists: true, unlocked: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("vault:unlock", async (_evt, { password }) => {
+  try {
+    if (!vaultExists()) return { ok: false, error: "vault missing" };
+    await vaultUnlock(password);
+    return { ok: true, exists: true, unlocked: true };
+  } catch {
+    vaultLock();
+    return { ok: false, error: "bad password" };
+  }
+});
+
+ipcMain.handle("vault:lock", async () => {
+  vaultLock();
+  return { ok: true, exists: vaultExists(), unlocked: false };
+});
+
+ipcMain.handle("vault:changePassword", async (_evt, { oldPassword, newPassword }) => {
+  try {
+    if (!vaultUnlocked()) return { ok: false, error: "locked" };
+    if (!vaultBlob) return { ok: false, error: "vault missing" };
+    const oldKey = await scryptKey(oldPassword, Buffer.from(vaultBlob.saltB64, "base64"));
+    if (!vaultState.key || oldKey.length !== vaultState.key.length || !crypto.timingSafeEqual(vaultState.key, oldKey)) {
+      return { ok: false, error: "bad old password" };
+    }
+    const next = String(newPassword || "");
+    if (next.length < 4) return { ok: false, error: "password too short" };
+    const newSalt = crypto.randomBytes(16);
+    const newKey = await scryptKey(next, newSalt);
+    const payload = JSON.stringify({
+      v: 2,
+      check: "ok",
+      sessions: vaultState.sessions || {},
+      creds: vaultState.creds || {}
+    });
+    const enc = aesGcmEncrypt(newKey, payload);
+    vaultBlob = { saltB64: newSalt.toString("base64"), ...enc };
+    vaultState.key = newKey;
+    await persistVaultToConfig();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("vault:getSessionSecrets", async (_evt, { sessionId, targetUserHost, jumpUserHost, jumpUserHosts }) => {
+  if (!vaultUnlocked()) return { ok: false, error: "locked" };
+  const sec = getSessionSecrets(sessionId) || {};
+  const s = (currentSessions || []).find((x) => String(x?.id || "") === String(sessionId || ""));
+  const targetUH = String(targetUserHost || "") || (s ? normalizeUserHost(s.user, s.host) : "");
+  
+  const jpRecords = {};
+  if (Array.isArray(jumpUserHosts)) {
+    for (const juh of jumpUserHosts) {
+      if (juh) jpRecords[String(juh)] = getCredPassword(String(juh)) || "";
+    }
+  }
+
+  const jumpUH =
+    String(jumpUserHost || "") ||
+    (s?.jumpProxy
+      ? (() => {
+          const noPort = (String(s.jumpProxy).trim().split(":")[0] || "").trim();
+          return noPort.includes("@") ? noPort : "";
+        })()
+      : "");
+
+  const idKey = s?.identityFile ? `key:${path.normalize(s.identityFile)}` : "";
+  const keyPass = sec.keyPassphrase || (idKey ? getCredPassword(idKey) : "") || "";
+
+  return {
+    ok: true,
+    secrets: {
+      password: (targetUH ? getCredPassword(targetUH) : "") || "",
+      jumpPassword: (jumpUH ? getCredPassword(jumpUH) : "") || "",
+      jumpPasswords: jpRecords,
+      privateKey: sec.privateKey || "",
+      keyPassphrase: keyPass
+    }
+  };
+});
+
+ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, jumpPassword, jumpPasswords, privateKey, keyPassphrase, targetUserHost, jumpUserHost }) => {
+  try {
+    if (!vaultUnlocked()) return { ok: false, error: "locked" };
+    if (!sessionId) return { ok: false, error: "missing sessionId" };
+    const s = (currentSessions || []).find((x) => String(x?.id || "") === String(sessionId || ""));
+    const targetUH = String(targetUserHost || "") || (s ? normalizeUserHost(s.user, s.host) : "");
+    const jumpUH =
+      String(jumpUserHost || "") ||
+      (s?.jumpProxy
+        ? (() => {
+            const noPort = (String(s.jumpProxy).trim().split(":")[0] || "").trim();
+            return noPort.includes("@") ? noPort : "";
+          })()
+        : "");
+    const next = { ...(vaultState.sessions?.[sessionId] || {}) };
+    if (password !== undefined) {
+      const p = String(password || "");
+      if (targetUH) setCredPassword(targetUH, p);
+    }
+    if (jumpPassword !== undefined) {
+      const p = String(jumpPassword || "");
+      if (jumpUH) setCredPassword(jumpUH, p);
+    }
+    if (Array.isArray(jumpPasswords)) {
+      for (const jp of jumpPasswords) {
+        if (jp.userHost && jp.password !== undefined) {
+          setCredPassword(jp.userHost, String(jp.password));
+        }
+      }
+    }
+    if (privateKey !== undefined) {
+      const k = String(privateKey || "");
+      if (k) next.privateKey = k;
+      else delete next.privateKey;
+    }
+    if (keyPassphrase !== undefined) {
+      const kp = String(keyPassphrase || "");
+      if (kp) {
+        next.keyPassphrase = kp;
+        if (s?.identityFile) {
+          setCredPassword(`key:${path.normalize(s.identityFile)}`, kp);
+        }
+      } else {
+        delete next.keyPassphrase;
+        if (s?.identityFile) {
+          setCredPassword(`key:${path.normalize(s.identityFile)}`, "");
+        }
+      }
+    }
+    if (!next.privateKey && !next.keyPassphrase) {
+      if (vaultState.sessions?.[sessionId]) delete vaultState.sessions[sessionId];
+    } else {
+      vaultState.sessions[sessionId] = next;
+    }
+    vaultPersistToBlob();
+    await persistVaultToConfig();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("pty:start", async (_evt, req) => {
+  const tPty = dmtermPerfNow();
+  const { cols, rows, session } = req;
+  const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+  const shell = process.platform === "win32" ? windowsShellExecutable() : (process.env.SHELL || "/bin/bash");
+  const ptyEnv = envForPty();
+
+  /** @type {string} */
+  let file = shell;
+  /** @type {string[]} */
+  let args = [];
+  /** @type {boolean} */
+  let localTmuxWindowsFallback = false;
+  /** @type {boolean} */
+  let sshMissingWin = false;
+
+  if (session?.kind === "local" && session?.useTmux) {
+    if (process.platform === "win32") {
+      const tmuxExe = windowsTmuxExecutable();
+      if (tmuxExe) {
+        file = tmuxExe;
+        args = ["new", "-A", "-s", sanitizeTmuxName(session?.tmuxSession, "dmterm_local")];
+      } else {
+        file = shell;
+        args = [];
+        localTmuxWindowsFallback = true;
+      }
+    } else {
+      file = "tmux";
+      args = ["new", "-A", "-s", sanitizeTmuxName(session?.tmuxSession, "dmterm_local")];
+    }
+  } else if (session?.kind === "ssh") {
+    const sshExe = sshExecutable();
+    if (process.platform === "win32" && !fsSync.existsSync(sshExe)) {
+      sshMissingWin = true;
+      file = shell;
+      args = [];
+    } else {
+      file = sshExe;
+      args = [];
+      // Без этого на многих Linux-клиентах ssh долго «висит» на GSSAPI/Kerberos, хотя вход только по ключу/паролю.
+      if (process.platform !== "win32") {
+        args.push("-o", "GSSAPIAuthentication=no");
+      }
+      if (session.port) args.push("-p", String(session.port));
+      if (session.authType !== "agent" && session.identityFile) {
+        args.push("-i", session.identityFile);
+      }
+
+      // --- NEW MULTI-JUMP LOGIC ---
+      const jumpProxies = Array.isArray(session.jumpProxies) && session.jumpProxies.length > 0 
+        ? session.jumpProxies 
+        : (() => {
+            // legacy fallback
+            const jpStr = String(session.jumpProxy || "").trim();
+            if (!jpStr) return [];
+            const parts = jpStr.split(",").map(x => x.trim()).filter(Boolean);
+            return parts.map(p => {
+              const parsed = parseUserHostPort(p);
+              return { host: parsed.host, port: parsed.port, user: (parsed.userHost.split("@")[0] || ""), identityFile: session.jumpIdentityFile };
+            });
+          })();
+
+      if (jumpProxies.length > 0) {
+        // Collect all jump connection strings for the -J argument
+        const jList = jumpProxies.map(j => {
+            const uh = j.user ? `${j.user}@${j.host}` : j.host;
+            return `${uh}:${j.port || 22}`;
+        }).join(",");
+        
+        // Collect all explicit identity files used by jumps and append as -i (OpenSSH will try them all)
+        for (const j of jumpProxies) {
+          if (j.identityFile) args.push("-i", j.identityFile);
+        }
+
+        // Apply jump routing
+        if (process.platform === "win32" && jumpProxies.length === 1) {
+          // Windows fails -J natively if ssh.exe is missing from PATH, so we attempt ProxyCommand for single hops
+          const singleJ = jumpProxies[0];
+          const s = sshWinProxyArg(path.normalize(sshExe));
+          const uh = sshWinProxyArg(singleJ.user ? `${singleJ.user}@${singleJ.host}` : singleJ.host);
+          let proxyCmd = `${s} `;
+          if (singleJ.identityFile) proxyCmd += `-i ${sshWinProxyArg(path.normalize(singleJ.identityFile))} `;
+          proxyCmd += `-p ${singleJ.port || 22} -W %h:%p ${uh}`;
+          args.push("-o", `ProxyCommand=${proxyCmd}`);
+        } else {
+          args.push("-J", jList);
+        }
+      }
+      // --- END MULTI-JUMP LOGIC ---
+
+      const localForwards = Array.isArray(session.localForwardsList) && session.localForwardsList.length > 0
+        ? session.localForwardsList.map(f => `${f.localPort}:${f.remoteHost}:${f.remotePort}`)
+        : String(session.localForwards || "").split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+      
+      for (const p of localForwards) args.push("-L", p);
+      if (session.forwardX11) args.push("-X");
+      if (session.forwardX11Trusted) args.push("-Y");
+      const target = session.user ? `${session.user}@${session.host}` : session.host;
+      args.push(target);
+      if (session.useTmux) {
+        args.push("-tt");
+        const tn = sanitizeTmuxName(session?.tmuxSession, session?.id ? `dmterm_${String(session.id).slice(0, 8)}` : "dmterm");
+        // sh -lc грузил login-profile дважды; bash -l в fallback — ещё раз. Оставляем sh -c и обычный bash для быстрее до prompt.
+        args.push(
+          `sh -c 'command -v tmux >/dev/null 2>&1 && exec tmux new -A -s ${tn} || { echo \"DMTerm: tmux not installed on this host (apt install tmux)\"; exec /bin/bash; }'`
+        );
+      } else if (session.command) {
+        args.push(session.command);
+      }
+    }
+  }
+
+  /** @type {import('node-pty').IPty} */
+  let p;
+  try {
+    p = pty.spawn(file, args, {
+      name: "xterm-256color",
+      cols: cols || 120,
+      rows: rows || 30,
+      cwd: realUserHomeDir(),
+      env: ptyEnv
+    });
+  } catch (e) {
+    const isLocalTmuxMiss =
+      session?.kind === "local" &&
+      session?.useTmux &&
+      process.platform !== "win32" &&
+      String(file || "").toLowerCase() === "tmux";
+    if (isLocalTmuxMiss) {
+      p = pty.spawn(shell, [], {
+        name: "xterm-256color",
+        cols: cols || 120,
+        rows: rows || 30,
+        cwd: realUserHomeDir(),
+        env: ptyEnv
+      });
+      for (const w of BrowserWindow.getAllWindows()) {
+        w.webContents.send("app:warn", { kind: "tmux", message: "tmux не найден: открылся обычный shell" });
+      }
+    } else {
+      const winSshHint =
+        process.platform === "win32"
+          ? `\r\nУстановите компонент «Клиент OpenSSH» (Параметры → Приложения → Дополнительные компоненты) или проверьте файл:\r\n${path.join(
+              process.env.SystemRoot || "C:\\Windows",
+              "System32",
+              "OpenSSH",
+              "ssh.exe"
+            )}\r\n`
+          : "\r\n";
+      const msg =
+        session?.kind === "ssh"
+          ? `DMTerm: не удалось запустить SSH: ${e?.message || e}${winSshHint}`
+          : `${e?.message || e}\r\n`;
+      console.error("pty:start failed", file, args, e);
+      p = pty.spawn(shell, [], {
+        name: "xterm-256color",
+        cols: cols || 120,
+        rows: rows || 30,
+        cwd: realUserHomeDir(),
+        env: ptyEnv
+      });
+      try {
+        p.write(`\x1b[31m${msg}\x1b[0m`);
+      } catch (_) {
+        /* ignore */
+      }
+      for (const w of BrowserWindow.getAllWindows()) {
+        w.webContents.send("app:warn", {
+          kind: "pty",
+          message: `Не удалось запустить процесс: ${String(e?.message || e).slice(0, 180)}`
+        });
+      }
+    }
+  }
+
+  if (localTmuxWindowsFallback) {
+    for (const w of BrowserWindow.getAllWindows()) {
+      w.webContents.send("app:warn", {
+        kind: "tmux",
+        message: "Локальный tmux на Windows не найден (Git/MSYS). Установите tmux или откройте обычный shell."
+      });
+    }
+  }
+  if (sshMissingWin) {
+    const hint = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "OpenSSH", "ssh.exe");
+    const msg = `DMTerm: не найден ssh.exe. Включите компонент «Клиент OpenSSH» в параметрах Windows.\r\nОжидаемый путь: ${hint}\r\n`;
+    try {
+      p.write(`\x1b[31m${msg}\x1b[0m`);
+    } catch {}
+    for (const w of BrowserWindow.getAllWindows()) {
+      w.webContents.send("app:warn", { kind: "pty", message: "На этой системе не найден OpenSSH (ssh.exe)." });
+    }
+  }
+
+  ptys.set(id, p);
+  ptyAuto.set(id, {});
+  ptySession.set(id, session || null);
+
+  const logSessionId = session?.id || "local";
+  const logSessionName = session?.name || session?.host || (session?.kind === "local" ? "Локальный терминал" : "Сессия");
+  const logHost = session?.host || "localhost";
+  const logUser = session?.user || "";
+  const logStartTime = Date.now();
+
+  ptyLogs.set(id, {
+    id: `${logSessionId}_${logStartTime}`,
+    sessionId: logSessionId,
+    sessionName: logSessionName,
+    host: logHost,
+    user: logUser,
+    startTime: logStartTime,
+    chunks: []
+  });
+
+  p.onData((data) => {
+    const al = ptyLogs.get(id);
+    if (al) {
+      al.chunks.push(data);
+      if (al.chunks.length > 25000) {
+        al.chunks.shift();
+      }
+    }
+
+    // Auto-auth for SSH using vault secrets (after master password unlock).
+    try {
+      if (session?.kind === "ssh" && session.id && vaultUnlocked()) {
+        const st = ptyAuto.get(id) || {};
+        const text = String(data || "");
+        const nextBuf = `${st.buf || ""}${text}`.slice(-4096);
+        st.buf = nextBuf;
+
+        // Accept host key prompt automatically (best-effort).
+        if (!st.sentHostKey && /are you sure you want to continue connecting/i.test(nextBuf)) {
+          st.sentHostKey = true;
+          ptyAuto.set(id, st);
+          p.write("yes\n");
+        }
+
+        const promptLine = promptLineForSig(nextBuf);
+
+        // Check 1: Key passphrase prompt (e.g. "Enter passphrase for key '...':" or "Passphrase for key ...:")
+        const isPassphrase = /(?:passphrase for (?:key )?|пароль для ключа|enter passphrase)/i.test(promptLine);
+        if (isPassphrase && promptLine.endsWith(":")) {
+          const keyMatch = promptLine.match(/(?:passphrase for (?:key )?|пароль для ключа )['"]?([^'":\r\n]+)['"]?\s*:\s*$/i);
+          const rawKeyPath = keyMatch ? keyMatch[1].trim() : (session.identityFile || "");
+          const keySig = rawKeyPath ? `key:${path.normalize(rawKeyPath)}` : (session.identityFile ? `key:${path.normalize(session.identityFile)}` : "");
+          const sec = vaultState.sessions?.[session.id] || {};
+          const passphrase =
+            session.keyPassphrase ||
+            sec.keyPassphrase ||
+            (keySig ? getCredPassword(keySig) : "") ||
+            sec.password ||
+            "";
+
+          const sigKey = keySig || `key:${session.id}`;
+          const sig = promptSig(sigKey, promptLine);
+          const now = Date.now();
+          const lastSig = st.lastPromptSigByKind?.[sigKey] || "";
+          const lastAt = st.lastSentAtByKind?.[sigKey] || 0;
+          const recentlySentSame = lastSig === sig && now - lastAt < 2000;
+          if (passphrase && !recentlySentSame) {
+            st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
+            st.lastSentAtByKind = { ...(st.lastSentAtByKind || {}), [sigKey]: now };
+            st.awaitingPw = false;
+            st.pwBuf = "";
+            st.currentUserHost = "";
+            st.buf = "";
+            ptyAuto.set(id, st);
+            p.write(`${passphrase}\n`);
+            for (const w of BrowserWindow.getAllWindows()) {
+              w.webContents.send("ssh:autoPassword", { ptyId: id, userHost: rawKeyPath || "key" });
+            }
+          } else {
+            ptyAuto.set(id, st);
+          }
+        } else if (/(password|пароль)\s*:\s*$/i.test(promptLine)) {
+          // Check 2: Password prompt: act ONLY on explicit "user@host's password:".
+          const userHost = parseUserHostFromPasswordPrompt(promptLine);
+          if (!userHost) {
+            // If ssh prints just "Password:" without user@host, we do nothing (no guessing).
+            st.currentUserHost = "";
+            st.awaitingPw = false;
+            st.pwBuf = "";
+            ptyAuto.set(id, st);
+          } else {
+            st.currentUserHost = userHost;
+            st.awaitingPw = true;
+            st.pwBuf = "";
+
+            const pw = getCredPassword(userHost);
+            const sigKey = `cred:${userHost}`;
+            const sig = promptSig(sigKey, promptLine);
+            const now = Date.now();
+            const lastSig = st.lastPromptSigByKind?.[sigKey] || "";
+            const lastAt = st.lastSentAtByKind?.[sigKey] || 0;
+            // If ssh repeats the same prompt quickly (e.g. after a failed try),
+            // allow a fast re-send to avoid getting stuck on the target hop.
+            const recentlySentSame = lastSig === sig && now - lastAt < 2000;
+            if (pw && !recentlySentSame) {
+              st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
+              st.lastSentAtByKind = { ...(st.lastSentAtByKind || {}), [sigKey]: now };
+              // Send once, then immediately clear prompt-related state so we don't
+              // accidentally re-trigger and type the password into the shell after login.
+              st.awaitingPw = false;
+              st.pwBuf = "";
+              st.currentUserHost = "";
+              st.buf = "";
+              ptyAuto.set(id, st);
+              p.write(`${pw}\n`);
+              for (const w of BrowserWindow.getAllWindows()) {
+                w.webContents.send("ssh:autoPassword", { ptyId: id, userHost });
+              }
+            } else {
+              ptyAuto.set(id, st);
+            }
+          }
+        }
+
+        // If auth failed, allow immediate retry on next prompt.
+        // IMPORTANT: check the current chunk only (not the rolling buffer),
+        // otherwise we can keep resetting state and spam passwords.
+        if (/permission denied/i.test(text)) {
+          st.lastPromptSigByKind = {};
+          st.lastSentAtByKind = {};
+          st.currentUserHost = "";
+          st.awaitingPw = false;
+          st.pwBuf = "";
+          // Drop the rolling buffer so the previous prompt/denied line
+          // won't keep matching on subsequent onData chunks.
+          st.buf = "";
+          ptyAuto.set(id, st);
+        }
+
+        ptyAuto.set(id, st);
+      }
+    } catch {}
+
+    // Surface tmux fallback hint as a toast.
+    try {
+      const txt = String(data || "");
+      if (txt.includes("DMTerm: tmux not installed on this host")) {
+        for (const w of BrowserWindow.getAllWindows()) {
+          w.webContents.send("app:warn", { kind: "tmux", message: "tmux не установлен на целевом хосте (apt install tmux)" });
+        }
+      }
+    } catch {}
+
+    for (const w of BrowserWindow.getAllWindows()) {
+      w.webContents.send("pty:data", { id, data });
+    }
+  });
+  p.onExit(() => {
+    teardownPty(id);
+  });
+
+  dmtermPerfLog(
+    "pty:start",
+    dmtermPerfNow() - tPty,
+    `${session?.kind || "shell"}${session?.useTmux ? "+tmux" : ""} file=${path.basename(String(file || ""))}`
+  );
+  return { id };
+});
+
+ipcMain.handle("pty:write", async (_evt, { id, data }) => {
+  const p = ptys.get(id);
+  if (!p) return;
+  p.write(data);
+});
+
+ipcMain.handle("pty:resize", async (_evt, { id, cols, rows }) => {
+  const p = ptys.get(id);
+  if (!p) return;
+  try {
+    p.resize(cols, rows);
+  } catch (e) {
+    // Race: node-pty may mark the session dead before onExit runs; FitAddon/window.resize still calls us.
+    const msg = String(e?.message || e || "");
+    if (/already exited/i.test(msg)) {
+      teardownPty(id);
+      return;
+    }
+    throw e;
+  }
+});
+
+ipcMain.handle("pty:kill", async (_evt, { id }) => {
+  const p = ptys.get(id);
+  if (!p) return;
+  try {
+    p.kill();
+  } finally {
+    ptys.delete(id);
+  }
+});
+
+/** Аутентификация на целевом хосте (как в SSH после jump). */
+async function buildSftpTargetAuth(session) {
+  const auth = {
+    username: String(session.user || "").trim() || undefined,
+    password: undefined,
+    privateKey: undefined,
+    passphrase: undefined,
+    agent: undefined
+  };
+  const sec = session.id ? getSessionSecrets(session.id) : null;
+  const targetUH = normalizeUserHost(session?.user, session?.host);
+  const password = session.password || sec?.password || (targetUH ? getCredPassword(targetUH) : "") || "";
+  const keyPassphrase = session.keyPassphrase || sec?.keyPassphrase || "";
+  const identityFile = String(session.identityFile || "").trim();
+  if (session.authType !== "agent" && identityFile) {
+    try {
+      const privateKey = await fs.readFile(identityFile, "utf8");
+      if (privateKey) {
+        auth.privateKey = privateKey;
+        if (keyPassphrase || password) auth.passphrase = keyPassphrase || password;
+      }
+    } catch {
+      if (password) auth.password = password;
+    }
+  } else if (password) {
+    auth.password = password;
+  }
+  const sock = findSshAuthSock();
+  if (sock) {
+    auth.agent = sock;
+  }
+  if (!auth.username) delete auth.username;
+  if (!auth.password) delete auth.password;
+  if (!auth.privateKey) delete auth.privateKey;
+  if (!auth.passphrase) delete auth.passphrase;
+  if (!auth.agent) delete auth.agent;
+  return auth;
+}
+
+/**
+ * Прямое подключение или TCP через jump (аналог ssh -W / ProxyJump).
+ * @returns {Promise<{ connectCfg: Record<string, unknown>, jumpClient: import("ssh2").Client | null }>}
+ */
+async function buildSftpConnectBundle(session) {
+  const targetAuth = await buildSftpTargetAuth(session);
+  let jumpProxy = String(session.jumpProxy || "").trim();
+  let jumpIdentityFile = String(session.jumpIdentityFile || "").trim();
+  let jumpPassword = String(session.jumpPassword || "").trim();
+
+  // If session.jumpProxies array is configured, support it seamlessly
+  if (!jumpProxy && Array.isArray(session.jumpProxies) && session.jumpProxies.length > 0) {
+    const j0 = session.jumpProxies[0];
+    if (j0?.host) {
+      const ju = j0.user ? `${j0.user}@` : "";
+      jumpProxy = `${ju}${j0.host}:${j0.port || 22}`;
+      if (j0.identityFile) jumpIdentityFile = j0.identityFile;
+      if (j0.password) jumpPassword = j0.password;
+    }
+  }
+
+  if (!jumpProxy) {
+    const connectCfg = {
+      host: session.host,
+      port: session.port || 22,
+      ...targetAuth
+    };
+    return { connectCfg, jumpClient: null };
+  }
+
+  if (jumpProxy.includes(",")) {
+    throw new Error(
+      "SFTP: цепочка из нескольких jump (запятая, как в ssh -J h1,h2) пока не поддержана — укажите один бастион."
+    );
+  }
+
+  const jp = parseUserHostPort(jumpProxy);
+  const jumpUserHostRaw = String(jp.userHost || "").trim();
+  let jumpUsername = "";
+  if (jumpUserHostRaw.includes("@")) {
+    jumpUsername = String(jumpUserHostRaw.split("@")[0] || "").trim();
+  }
+  if (!jumpUsername) jumpUsername = String(session.user || "").trim();
+  if (!jumpUsername) {
+    throw new Error("SFTP через jump: в поле jump укажите user@host или задайте user сессии.");
+  }
+
+  const targetHost = String(session.host || "").trim();
+  const targetPort = Math.max(1, Number(session.port) || 22);
+  if (!targetHost) throw new Error("SFTP: нет целевого host.");
+
+  const jumpHost = String(jp.host || "").trim();
+  const jumpPort = jp.port;
+  if (!jumpHost) throw new Error("SFTP: неверный jump (host).");
+
+  const noPortForVault = (jumpProxy.split(":")[0] || "").trim();
+  const jumpVaultUh = noPortForVault.includes("@")
+    ? noPortForVault
+    : normalizeUserHost(jumpUsername, jumpHost);
+
+  if (!jumpPassword) {
+    jumpPassword =
+      String(session.jumpPassword || "").trim() ||
+      (jumpVaultUh ? getCredPassword(jumpVaultUh) : "") ||
+      "";
+  }
+
+  /** @type {Record<string, unknown>} */
+  const jumpCfg = {
+    host: jumpHost,
+    port: jumpPort,
+    username: jumpUsername,
+    readyTimeout: 45000
+  };
+
+  if (jumpIdentityFile) {
+    try {
+      const pk = await fs.readFile(jumpIdentityFile, "utf8");
+      if (pk) {
+        jumpCfg.privateKey = pk;
+        if (jumpPassword) jumpCfg.passphrase = jumpPassword;
+      }
+    } catch {
+      /* password below */
+    }
+  }
+  if (jumpPassword) jumpCfg.password = jumpPassword;
+  if (process.env.SSH_AUTH_SOCK && fsSync.existsSync(process.env.SSH_AUTH_SOCK)) {
+    jumpCfg.agent = process.env.SSH_AUTH_SOCK;
+  }
+
+  if (!jumpCfg.privateKey && !jumpCfg.password && !jumpCfg.agent) {
+    throw new Error("SFTP через jump: нужен ключ или пароль для бастиона (как для SSH).");
+  }
+
+  const jumpClient = new SshClient();
+  const sock = await new Promise((resolve, reject) => {
+    const onError = (err) => {
+      try {
+        jumpClient.end();
+      } catch {}
+      reject(err);
+    };
+    jumpClient.once("error", onError);
+    jumpClient.connect(jumpCfg);
+    jumpClient.once("ready", () => {
+      jumpClient.removeListener("error", onError);
+      jumpClient.forwardOut("127.0.0.1", 0, targetHost, targetPort, (err, stream) => {
+        if (err) {
+          try {
+            jumpClient.end();
+          } catch {}
+          reject(err);
+          return;
+        }
+        resolve(stream);
+      });
+    });
+  });
+
+  const connectCfg = { sock, ...targetAuth };
+  return { connectCfg, jumpClient };
+}
+
+ipcMain.handle("sftp:list", async (_evt, { session, remotePath }) => {
+  const sftp = new SftpClient();
+  /** @type {import("ssh2").Client | null} */
+  let jumpClient = null;
+  try {
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    const targetPath = remotePath || ".";
+    let realPath = targetPath;
+    try {
+      realPath = await sftp.realPath(targetPath);
+    } catch {
+      realPath = targetPath;
+    }
+    const list = await sftp.list(realPath);
+    return {
+      ok: true,
+      currentPath: realPath,
+      items: list.map((x) => {
+        let rightsStr = "";
+        if (x.longname && typeof x.longname === "string") {
+          const firstWord = x.longname.trim().split(/\s+/)[0];
+          if (firstWord && (firstWord.startsWith("d") || firstWord.startsWith("-") || firstWord.startsWith("l"))) {
+            rightsStr = firstWord;
+          }
+        }
+        if (!rightsStr && (typeof x.permissions === "number" || typeof x.mode === "number")) {
+          const m = x.permissions || x.mode;
+          const isDir = x.type === "d";
+          const prefix = isDir ? "d" : (x.type === "l" ? "l" : "-");
+          const u = (m & 0o400 ? "r" : "-") + (m & 0o200 ? "w" : "-") + (m & 0o100 ? "x" : "-");
+          const g = (m & 0o040 ? "r" : "-") + (m & 0o020 ? "w" : "-") + (m & 0o010 ? "x" : "-");
+          const o = (m & 0o004 ? "r" : "-") + (m & 0o002 ? "w" : "-") + (m & 0o001 ? "x" : "-");
+          rightsStr = prefix + u + g + o;
+        }
+        if (!rightsStr && x.rights) {
+          if (typeof x.rights === "object") {
+            const u = x.rights.user || "---";
+            const g = x.rights.group || "---";
+            const o = x.rights.other || "---";
+            rightsStr = (x.type === "d" ? "d" : "-") + u + g + o;
+          } else if (typeof x.rights === "string") {
+            rightsStr = x.rights;
+          }
+        }
+        if (!rightsStr) {
+          rightsStr = x.type === "d" ? "drwxr-xr-x" : "-rw-r--r--";
+        }
+        return {
+          name: x.name,
+          type: x.type, // '-' or 'd' or 'l'
+          size: x.size,
+          modifyTime: x.modifyTime,
+          rightsStr
+        };
+      })
+    };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try {
+      await sftp.end();
+    } catch {}
+    if (jumpClient) {
+      try {
+        jumpClient.end();
+      } catch {}
+    }
+  }
+});
+
+ipcMain.handle("sftp:download", async (_evt, { session, remotePath, filename }) => {
+  const sftp = new SftpClient();
+  /** @type {import("ssh2").Client | null} */
+  let jumpClient = null;
+  try {
+    const result = await dialog.showSaveDialog({
+      defaultPath: filename || "download.bin"
+    });
+    if (result.canceled || !result.filePath) return { ok: false, error: "cancelled" };
+
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    await sftp.fastGet(remotePath, result.filePath);
+    return { ok: true, path: result.filePath };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try {
+      await sftp.end();
+    } catch {}
+    if (jumpClient) {
+      try {
+        jumpClient.end();
+      } catch {}
+    }
+  }
+});
+
+ipcMain.handle("sftp:upload", async (_evt, { session, remoteDir }) => {
+  const sftp = new SftpClient();
+  /** @type {import("ssh2").Client | null} */
+  let jumpClient = null;
+  try {
+    const result = await dialog.showOpenDialog({
+      properties: ["openFile"]
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, error: "cancelled" };
+    const localPath = result.filePaths[0];
+    const base = path.basename(localPath);
+    const target = `${remoteDir || "."}/${base}`;
+
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    await sftp.fastPut(localPath, target);
+    return { ok: true, remotePath: target };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try {
+      await sftp.end();
+    } catch {}
+    if (jumpClient) {
+      try {
+        jumpClient.end();
+      } catch {}
+    }
+  }
+});
+
+ipcMain.handle("local:list", async (_evt, req) => {
+  try {
+    const rawPath = req?.localPath;
+    const targetDir = rawPath ? path.resolve(rawPath) : os.homedir();
+    const entries = await fs.readdir(targetDir, { withFileTypes: true });
+    const items = [];
+    for (const entry of entries) {
+      try {
+        const fullPath = path.join(targetDir, entry.name);
+        let stat = null;
+        try {
+          stat = await fs.stat(fullPath);
+        } catch {
+          // Skip inaccessible entries
+        }
+        let rightsStr = "";
+        if (stat) {
+          const m = stat.mode;
+          const isDir = entry.isDirectory();
+          const prefix = isDir ? 'd' : '-';
+          const u = (m & 0o400 ? 'r' : '-') + (m & 0o200 ? 'w' : '-') + (m & 0o100 ? 'x' : '-');
+          const g = (m & 0o040 ? 'r' : '-') + (m & 0o020 ? 'w' : '-') + (m & 0o010 ? 'x' : '-');
+          const o = (m & 0o004 ? 'r' : '-') + (m & 0o002 ? 'w' : '-') + (m & 0o001 ? 'x' : '-');
+          rightsStr = prefix + u + g + o;
+        }
+        items.push({
+          name: entry.name,
+          type: entry.isDirectory() ? "d" : "f",
+          size: stat ? stat.size : 0,
+          modifyTime: stat ? stat.mtimeMs : 0,
+          rightsStr
+        });
+      } catch {}
+    }
+    items.sort((a, b) => {
+      if (a.type === "d" && b.type !== "d") return -1;
+      if (a.type !== "d" && b.type === "d") return 1;
+      return a.name.localeCompare(b.name);
+    });
+    return { ok: true, currentPath: targetDir, items };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localDestDir, filename }) => {
+  const sftp = new SftpClient();
+  /** @type {import("ssh2").Client | null} */
+  let jumpClient = null;
+  try {
+    const dest = path.join(localDestDir, filename);
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    await sftp.fastGet(remotePath, dest);
+    return { ok: true, path: dest };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try {
+      await sftp.end();
+    } catch {}
+    if (jumpClient) {
+      try {
+        jumpClient.end();
+      } catch {}
+    }
+  }
+});
+
+ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remoteDir }) => {
+  const sftp = new SftpClient();
+  /** @type {import("ssh2").Client | null} */
+  let jumpClient = null;
+  try {
+    const base = path.basename(localFilePath);
+    const target = remoteDir.endsWith("/") ? `${remoteDir}${base}` : `${remoteDir}/${base}`;
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    await sftp.fastPut(localFilePath, target);
+    return { ok: true, remotePath: target };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try {
+      await sftp.end();
+    } catch {}
+    if (jumpClient) {
+      try {
+        jumpClient.end();
+      } catch {}
+    }
+  }
+});
+
+ipcMain.handle("sftp:mkdir", async (_evt, { session, remoteDir, name }) => {
+  const sftp = new SftpClient();
+  let jumpClient = null;
+  try {
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    const cleanDir = (remoteDir || ".").replace(/\/+$/, "");
+    const target = `${cleanDir}/${name.trim()}`;
+    await sftp.mkdir(target, true);
+    return { ok: true, remotePath: target };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try { await sftp.end(); } catch {}
+    if (jumpClient) { try { jumpClient.end(); } catch {} }
+  }
+});
+
+ipcMain.handle("sftp:delete", async (_evt, { session, remotePath, isDir }) => {
+  const sftp = new SftpClient();
+  let jumpClient = null;
+  try {
+    const bundle = await buildSftpConnectBundle(session);
+    jumpClient = bundle.jumpClient;
+    await sftp.connect(bundle.connectCfg);
+    if (isDir) {
+      await sftp.rmdir(remotePath, true);
+    } else {
+      await sftp.delete(remotePath);
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try { await sftp.end(); } catch {}
+    if (jumpClient) { try { jumpClient.end(); } catch {} }
+  }
+});
+
+ipcMain.handle("local:mkdir", async (_evt, { localDir, name }) => {
+  try {
+    const target = path.join(localDir || os.homedir(), name.trim());
+    await fs.mkdir(target, { recursive: true });
+    return { ok: true, path: target };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("local:delete", async (_evt, { localPath }) => {
+  try {
+    await fs.rm(localPath, { recursive: true, force: true });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("logs:list", async (_evt, req) => {
+  try {
+    const logsDir = getSessionLogsDir();
+    const files = await fs.readdir(logsDir);
+    const targetSessionId = req?.sessionId;
+    const result = [];
+    const key = getLogEncryptionKey();
+
+    for (const file of files) {
+      if (!file.endsWith(".dmterm_log")) continue;
+      try {
+        const filePath = path.join(logsDir, file);
+        const stat = await fs.stat(filePath);
+        const raw = await fs.readFile(filePath, "utf8");
+        const encrypted = JSON.parse(raw);
+        const decrypted = aesGcmDecrypt(key, encrypted);
+        const log = JSON.parse(decrypted);
+
+        if (targetSessionId && log.sessionId !== targetSessionId) {
+          continue;
+        }
+
+        result.push({
+          id: log.id,
+          sessionId: log.sessionId,
+          sessionName: log.sessionName,
+          host: log.host,
+          user: log.user,
+          startTime: log.startTime,
+          endTime: log.endTime,
+          durationSec: log.durationSec,
+          linesCount: log.linesCount,
+          sizeBytes: stat.size
+        });
+      } catch {
+        // Skip unreadable or corrupt file
+      }
+    }
+
+    result.sort((a, b) => b.startTime - a.startTime);
+    return { ok: true, logs: result };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("logs:read", async (_evt, { logId }) => {
+  try {
+    if (!logId) return { ok: false, error: "Missing logId" };
+    const logsDir = getSessionLogsDir();
+    const filePath = path.join(logsDir, `${logId}.dmterm_log`);
+    const key = getLogEncryptionKey();
+    const raw = await fs.readFile(filePath, "utf8");
+    const encrypted = JSON.parse(raw);
+    const decrypted = aesGcmDecrypt(key, encrypted);
+    const log = JSON.parse(decrypted);
+    return { ok: true, log };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("logs:delete", async (_evt, { logId }) => {
+  try {
+    if (!logId) return { ok: false, error: "Missing logId" };
+    const logsDir = getSessionLogsDir();
+    const filePath = path.join(logsDir, `${logId}.dmterm_log`);
+    await fs.unlink(filePath);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("logs:clear", async (_evt, req) => {
+  try {
+    const logsDir = getSessionLogsDir();
+    const files = await fs.readdir(logsDir);
+    const targetSessionId = req?.sessionId;
+    const key = getLogEncryptionKey();
+
+    for (const file of files) {
+      if (!file.endsWith(".dmterm_log")) continue;
+      const filePath = path.join(logsDir, file);
+      if (!targetSessionId) {
+        await fs.unlink(filePath);
+      } else {
+        try {
+          const raw = await fs.readFile(filePath, "utf8");
+          const encrypted = JSON.parse(raw);
+          const decrypted = aesGcmDecrypt(key, encrypted);
+          const log = JSON.parse(decrypted);
+          if (log.sessionId === targetSessionId) {
+            await fs.unlink(filePath);
+          }
+        } catch {}
+      }
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+
+

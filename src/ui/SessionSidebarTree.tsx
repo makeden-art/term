@@ -37,6 +37,7 @@ export type SidebarShared = {
   moveSessionToGroupPath?: (sessionId: string, targetPathKey: string) => void;
   moveSessionsToGroupPath?: (sessionIds: string[], targetPathKey: string) => void;
   onReorderGroups?: (fromPathKey: string, toPathKey: string) => void;
+  searchQuery?: string;
 };
 
 export type DndUi = {
