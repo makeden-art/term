@@ -1822,6 +1822,62 @@ export function App() {
     const toTab = tabs.find((t) => t.id === activeTabId);
     if (!toTab) return;
 
+    // Check if sessionId is an existing tab from top tabs bar (Ticket #33)
+    const existingTab = tabs.find((t) => t.id === sessionId);
+    if (existingTab && existingTab.id !== activeTabId) {
+      const panesToAdd = existingTab.panes || [];
+      const subTree = existingTab.layoutTree || getFlatTree(existingTab.panes);
+      setTabs((prev) => {
+        const cur = prev.find((t) => t.id === activeTabId);
+        if (!cur) return prev;
+        const remainingTabs = prev.filter((t) => t.id !== existingTab.id);
+        const updatedPanes = [...(cur.panes || []), ...panesToAdd];
+        const newTitle = updatedPanes.map((p) => p.title).join(", ");
+        const baseTree = cur.layoutTree || getFlatTree(cur.panes);
+
+        let inserted = false;
+        const insertTree = (root: Tab["layoutTree"]): Tab["layoutTree"] => {
+          if (!root) {
+            inserted = true;
+            return subTree;
+          }
+          if (root.type === "pane") {
+            if (root.ptyId === targetPtyId || !targetPtyId) {
+              inserted = true;
+              return {
+                type: "split",
+                direction: side,
+                ratio: 0.5,
+                a: root,
+                b: subTree
+              };
+            }
+            return root;
+          }
+          return {
+            ...root,
+            a: insertTree(root.a)!,
+            b: insertTree(root.b)!
+          };
+        };
+
+        let newTree = baseTree ? insertTree(baseTree) : subTree;
+        if (!inserted && baseTree && subTree) {
+          newTree = {
+            type: "split",
+            direction: side,
+            ratio: 0.5,
+            a: baseTree,
+            b: subTree
+          };
+        }
+        return remainingTabs.map((t) =>
+          t.id === activeTabId ? { ...t, title: newTitle, panes: updatedPanes, layoutTree: newTree } : t
+        );
+      });
+      return;
+    }
+
     let res: { id: string };
     let paneTitle = "Terminal";
     if (sessionId === "local") {
@@ -1875,10 +1931,15 @@ export function App() {
       const updatedPanes = [...(cur.panes || []), newPane];
       const newPaneNode: Tab["layoutTree"] = { type: "pane", ptyId: res.id };
 
+      let inserted = false;
       const insertInTree = (root: Tab["layoutTree"]): Tab["layoutTree"] => {
-        if (!root) return newPaneNode;
+        if (!root) {
+          inserted = true;
+          return newPaneNode;
+        }
         if (root.type === "pane") {
           if (root.ptyId === insertPtyId || !targetPtyId) {
+            inserted = true;
             return {
               type: "split",
               direction: side,
@@ -1897,7 +1958,16 @@ export function App() {
       };
 
       const baseTree = cur.layoutTree || getFlatTree(cur.panes);
-      const newTree = baseTree ? insertInTree(baseTree) : newPaneNode;
+      let newTree = baseTree ? insertInTree(baseTree) : newPaneNode;
+      if (!inserted && baseTree) {
+        newTree = {
+          type: "split",
+          direction: side,
+          ratio: 0.5,
+          a: baseTree,
+          b: newPaneNode
+        };
+      }
       const newTitle = updatedPanes.map((p) => p.title).join(", ");
       return prev.map((t) => (t.id === activeTabId ? { ...t, title: newTitle, panes: updatedPanes, layoutTree: newTree } : t));
     });
@@ -3429,17 +3499,23 @@ export function App() {
         </div>
       ) : null}
       <KeychainKeysModal
-        isOpen={keychainKeysOpen}
+        open={keychainKeysOpen}
         onClose={() => setKeychainKeysOpen(false)}
-        keys={identityCandidates}
-        onRefreshKeys={() => void refreshIdentityCandidates()}
+        onKeysChanged={() => void refreshIdentityCandidates()}
+        setToast={setToast}
       />
       <KeychainIdentitiesModal
-        isOpen={keychainIdentitiesOpen}
+        open={keychainIdentitiesOpen}
         onClose={() => {
           setKeychainIdentitiesOpen(false);
           refreshIdentities();
         }}
+        identities={savedIdentities}
+        onSaveIdentities={(items) => {
+          setSavedIdentities(items);
+          localStorage.setItem("dmterm:identities", JSON.stringify(items));
+        }}
+        setToast={setToast}
       />
       {/* subgroup modal removed */}
       {sessionMenu ? (
@@ -3696,21 +3772,9 @@ export function App() {
         <div className="brand">
           <h1>DMTerm</h1>
           <div className="brandAside">
-            <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
-              <button
-                className="iconBtn"
-                onClick={() => setSidebarCollapsed((v) => !v)}
-                title={sidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}
-                aria-label={sidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}
-              >
-                <span className="icon">{sidebarCollapsed ? "▸" : "◂"}</span>
-              </button>
-              {!sidebarCollapsed ? (
-                <span className="muted" style={{ fontSize: 12 }}>
-                  SSH tabs + SFTP
-                </span>
-              ) : null}
-            </div>
+            <span className="muted" style={{ fontSize: 12 }}>
+              SSH tabs + SFTP
+            </span>
           </div>
         </div>
 
@@ -4025,10 +4089,9 @@ export function App() {
                     <label>SSH password (target)</label>
                     <input
                       type="password"
-                      value={vaultUnlocked ? (draft.password ?? "") : ""}
+                      value={draft.password ?? ""}
                       onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-                      placeholder={vaultUnlocked ? "" : "Разблокируйте vault чтобы сохранить пароль"}
-                      disabled={!vaultUnlocked || !draft.user || !draft.host}
+                      placeholder="пароль для подключения"
                     />
                     <div className="muted" style={{ fontSize: 12 }}>
                       {draft.user && draft.host ? `${draft.user}@${draft.host}` : "Укажите User и Host"}
@@ -4376,7 +4439,7 @@ export function App() {
                     const width = slot?.width ?? "100%";
                     const top = slot?.top ?? "0%";
                     const height = slot?.height ?? "0%";
-                    const muxDiv = visible && layout === "mux" && slot?.muxDividerBottom;
+                    const muxDiv = visible && layout === "mux" && slot?.muxDividerBottom && !isTabFocusMode && !showSftp;
                     const cls = `terminalSlot ${visible ? "" : "hidden"} ${slot?.active ? "activeSlot" : ""}`;
                     const isDragTarget = paneDragOver?.ptyId === p.ptyId;
                     
@@ -4423,7 +4486,7 @@ export function App() {
                       </div>
                     );
                   })}
-                  {!isTabFocusMode && handles.map((h) => {
+                  {!isTabFocusMode && !showSftp && handles.map((h) => {
                     const isH = h.direction === "horizontal";
                     return (
                       <div
