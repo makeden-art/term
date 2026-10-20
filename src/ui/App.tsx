@@ -21,6 +21,8 @@ import { SessionSettings } from "./SessionSettings";
 import { getFlatTree, updateSplitRatioByPath } from "./layoutTree";
 import { WorkspacesBlock } from "./WorkspacesBlock";
 import { SessionLogsModal } from "./SessionLogsModal";
+import { KeychainKeysModal } from "./KeychainKeysModal";
+import { KeychainIdentitiesModal } from "./KeychainIdentitiesModal";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -122,7 +124,38 @@ export function App() {
   const [dragOver, setDragOver] = useState<null | { targetId: string; intent: "split" | "merge" | "before" | "after" }>(null);
   const [paneDragOver, setPaneDragOver] = useState<null | { ptyId: string; side: "top" | "bottom" | "left" | "right" }>(null);
   const [toast, setToast] = useState<string>("");
-  const [topMenuOpen, setTopMenuOpen] = useState<null | "file" | "edit" | "view" | "window" | "help">(null);
+  const [topMenuOpen, setTopMenuOpen] = useState<null | "file" | "edit" | "view" | "window" | "keychain" | "settings" | "help">(null);
+  const [keychainKeysOpen, setKeychainKeysOpen] = useState(false);
+  const [keychainIdentitiesOpen, setKeychainIdentitiesOpen] = useState(false);
+  const [deleteBranchModal, setDeleteBranchModal] = useState<null | { pathKey: string; branchLeafName: string; count: number }>(null);
+  const [deleteBranchInput, setDeleteBranchInput] = useState<string>("");
+  const [screenLockModalOpen, setScreenLockModalOpen] = useState(false);
+  const [screenLockDraftMin, setScreenLockDraftMin] = useState<number>(0);
+  const [savedIdentities, setSavedIdentities] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("dmterm:identities");
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return ["root", "admin", "user", "astra"];
+  });
+
+  const refreshIdentities = useCallback(() => {
+    try {
+      const raw = localStorage.getItem("dmterm:identities");
+      if (raw) setSavedIdentities(JSON.parse(raw));
+    } catch {}
+  }, []);
+
+  const refreshIdentityCandidates = useCallback(async () => {
+    try {
+      const res = await window.api.sshListIdentityFiles();
+      if (res?.ok && Array.isArray(res.files)) setIdentityCandidates(res.files);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    void refreshIdentityCandidates();
+  }, [refreshIdentityCandidates]);
   const [topMenuPos, setTopMenuPos] = useState<null | { x: number; y: number }>(null);
   const [identityCandidates, setIdentityCandidates] = useState<{ path: string; name: string }[]>([]);
   const [focusedPaneId, setFocusedPaneId] = useState<string | null>(null);
@@ -175,6 +208,26 @@ export function App() {
       setFocusedPaneId(focusTarget);
     }
   }, [isTabFocusMode, splitFocusedPtyId, activeTab]);
+
+  useEffect(() => {
+    const handleGlobalShortcuts = (e: KeyboardEvent) => {
+      const isAlt = e.altKey;
+      const isCtrlOrCmd = e.ctrlKey || e.metaKey;
+      if (isCtrlOrCmd && isAlt) {
+        if (e.key === "b" || e.key === "B" || e.code === "KeyB") {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleBroadcast();
+        } else if (e.key === "m" || e.key === "M" || e.code === "KeyM") {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleFocusMode();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleGlobalShortcuts, true);
+    return () => window.removeEventListener("keydown", handleGlobalShortcuts, true);
+  }, [toggleBroadcast, toggleFocusMode]);
 
   const onResizeHandleMouseDown = useCallback(
     (
@@ -1755,10 +1808,16 @@ export function App() {
   }, []);
 
   const splitActiveTabWithSession = async (
-    sessionId: string,
+    rawSessionId: string,
     side: "horizontal" | "vertical",
     targetPtyId?: string
   ) => {
+    let sessionId = String(rawSessionId || "").trim();
+    try {
+      const p = JSON.parse(sessionId);
+      if (Array.isArray(p) && p.length > 0) sessionId = String(p[0]);
+      else if (typeof p === "string") sessionId = p;
+    } catch {}
     if (!activeTabId) return;
     const toTab = tabs.find((t) => t.id === activeTabId);
     if (!toTab) return;
@@ -2723,7 +2782,7 @@ export function App() {
     <div className={`app ${sidebarCollapsed ? "sidebarCollapsed" : ""}`}>
       {toast ? <div className="toast">{toast}</div> : null}
       <div className="topMenuBar" role="menubar" aria-label="Application menu">
-        {(["file", "edit", "view", "window", "help"] as const).map((id) => (
+        {(["file", "edit", "view", "window", "keychain", "settings", "help"] as const).map((id) => (
           <button
             key={id}
             className={`topMenuBtn ${topMenuOpen === id ? "open" : ""}`}
@@ -2735,7 +2794,7 @@ export function App() {
               openTopMenu(id, el);
             }}
           >
-            {id === "file" ? "File" : id === "edit" ? "Edit" : id === "view" ? "View" : id === "window" ? "Window" : "Help"}
+            {id === "file" ? "File" : id === "edit" ? "Edit" : id === "view" ? "View" : id === "window" ? "Window" : id === "keychain" ? "Keychain" : id === "settings" ? "Settings" : "Help"}
           </button>
         ))}
       </div>
@@ -2773,29 +2832,6 @@ export function App() {
             </>
           ) : topMenuOpen === "edit" ? (
             <>
-              <button
-                className="topMenuItem"
-                onClick={() => {
-                  setTopMenuOpen(null);
-                  setMasterChangeError(undefined);
-                  setMasterChangeOld("");
-                  setMasterChangeNew1("");
-                  setMasterChangeNew2("");
-                  setChangeMasterOpen(true);
-                }}
-              >
-                Сменить мастер-ключ…
-              </button>
-              <button
-                className="topMenuItem"
-                onClick={() => {
-                  setTopMenuOpen(null);
-                  void lockScreenNow();
-                }}
-              >
-                Заблокировать экран сейчас
-              </button>
-              <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:undo"))}>
                 Undo
               </button>
@@ -2861,6 +2897,65 @@ export function App() {
                 Close
               </button>
             </>
+          ) : topMenuOpen === "keychain" ? (
+            <>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  void refreshIdentityCandidates();
+                  setKeychainKeysOpen(true);
+                }}
+              >
+                SSH ключи (Keys)…
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  refreshIdentities();
+                  setKeychainIdentitiesOpen(true);
+                }}
+              >
+                Пользователи (Identities)…
+              </button>
+            </>
+          ) : topMenuOpen === "settings" ? (
+            <>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  setMasterChangeError(undefined);
+                  setMasterChangeOld("");
+                  setMasterChangeNew1("");
+                  setMasterChangeNew2("");
+                  setChangeMasterOpen(true);
+                }}
+              >
+                Сменить мастер-пароль…
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  setScreenLockDraftMin(screenLockMinutes);
+                  setScreenLockModalOpen(true);
+                }}
+              >
+                Автоблокировка экрана ({screenLockMinutes === 0 ? "откл." : `${screenLockMinutes} мин`})…
+              </button>
+              <div className="topMenuSep" />
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  void lockScreenNow();
+                }}
+              >
+                Заблокировать экран сейчас
+              </button>
+            </>
           ) : (
             <>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("help:about"))}>
@@ -2888,7 +2983,7 @@ export function App() {
         </div>
       ) : null}
       {vaultModal ? (
-        <div className="modalOverlay">
+        <div className="modalOverlay" style={{ backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0, 0, 0, 0.78)" }}>
           <div className="modal">
             <div className="modalTitle">
               <b>{vaultModal.mode === "setup" ? "Создать хранилище (мастер‑пароль)" : "Разблокировать хранилище"}</b>
@@ -2951,7 +3046,7 @@ export function App() {
         </div>
       ) : null}
       {idleLockOpen ? (
-        <div className="modalOverlay" style={{ zIndex: 10050 }}>
+        <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0, 0, 0, 0.85)" }}>
           <div className="modal">
             <div className="modalTitle">
               <b>Сеанс заблокирован</b>
@@ -3230,6 +3325,122 @@ export function App() {
           </div>
         </div>
       ) : null}
+      {deleteBranchModal ? (
+        <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modalTitle">
+              <b style={{ color: "var(--danger, #ff4d4f)" }}>Удалить ветку «{deleteBranchModal.branchLeafName}»</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {formatPathDisplay(deleteBranchModal.pathKey)}
+              </span>
+            </div>
+            <div className="row">
+              <div style={{ fontSize: 13, lineHeight: 1.5 }}>
+                Ветка содержит <b>{deleteBranchModal.count}</b> хост(ов).
+                <br />
+                Все хосты в этой ветке и её подпапках будут <b>безвозвратно удалены</b>.
+              </div>
+              <div className="field" style={{ marginTop: 8 }}>
+                <label>Для подтверждения введите имя ветки (<b>{deleteBranchModal.branchLeafName}</b>):</label>
+                <input
+                  autoFocus
+                  value={deleteBranchInput}
+                  onChange={(e) => setDeleteBranchInput(e.target.value)}
+                  placeholder={deleteBranchModal.branchLeafName}
+                />
+              </div>
+              <div className="modalActions">
+                <button
+                  className="btn secondary"
+                  onClick={() => {
+                    setDeleteBranchModal(null);
+                    setDeleteBranchInput("");
+                  }}
+                >
+                  Отмена
+                </button>
+                <button
+                  className="btn danger"
+                  disabled={deleteBranchInput.trim() !== deleteBranchModal.branchLeafName.trim()}
+                  onClick={() => {
+                    const pk = deleteBranchModal.pathKey;
+                    setDeleteBranchModal(null);
+                    setDeleteBranchInput("");
+                    const toRemove = new Set(sessionsInSubtree(sessions, pk).map((s) => s.id));
+                    const remainingSessions = sessions.filter((s) => !toRemove.has(s.id));
+                    const remainingGroups = groups.filter((g) => {
+                      const normG = g.split("|").map((x) => x.trim()).join("|");
+                      return normG !== pk && !normG.startsWith(pk + "|");
+                    });
+                    void persist(remainingSessions, remainingGroups);
+                    setToast(`Ветка «${deleteBranchModal.branchLeafName}» удалена`);
+                    window.setTimeout(() => setToast(""), 2000);
+                  }}
+                >
+                  Удалить ветку
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {screenLockModalOpen ? (
+        <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
+          <div className="modal" style={{ maxWidth: 380 }}>
+            <div className="modalTitle">
+              <b>Автоблокировка экрана</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Блокировать интерфейс при отсутствии активности
+              </span>
+            </div>
+            <div className="row">
+              <div className="field">
+                <label>Таймаут неактивности</label>
+                <select
+                  value={screenLockDraftMin}
+                  onChange={(e) => setScreenLockDraftMin(Number(e.target.value))}
+                >
+                  <option value={0}>Отключено</option>
+                  <option value={1}>1 минута</option>
+                  <option value={5}>5 минут</option>
+                  <option value={15}>15 минут</option>
+                  <option value={30}>30 минут</option>
+                  <option value={60}>1 час</option>
+                </select>
+              </div>
+              <div className="modalActions">
+                <button className="btn secondary" onClick={() => setScreenLockModalOpen(false)}>
+                  Отмена
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setScreenLockMinutes(screenLockDraftMin);
+                    setScreenLockModalOpen(false);
+                    setToast(screenLockDraftMin === 0 ? "Автоблокировка отключена" : `Автоблокировка: ${screenLockDraftMin} мин`);
+                    window.setTimeout(() => setToast(""), 1600);
+                  }}
+                >
+                  Применить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      <KeychainKeysModal
+        isOpen={keychainKeysOpen}
+        onClose={() => setKeychainKeysOpen(false)}
+        keys={identityCandidates}
+        onRefreshKeys={() => void refreshIdentityCandidates()}
+      />
+      <KeychainIdentitiesModal
+        isOpen={keychainIdentitiesOpen}
+        onClose={() => {
+          setKeychainIdentitiesOpen(false);
+          refreshIdentities();
+        }}
+      />
       {/* subgroup modal removed */}
       {sessionMenu ? (
         <div
@@ -3435,18 +3646,46 @@ export function App() {
               </button>
               <button
                 className="btn"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  const branchSessions = sessionsInSubtree(sessions, gm.pathKey);
+                  const sessionIds = branchSessions.map((s) => s.id);
+                  startMultiMode();
+                  setMultiSelectedBranches((m) => ({ ...m, [gm.pathKey]: true }));
+                  setMultiSelectedGroups((m) => ({ ...m, [gm.pathKey]: true }));
+                  setMultiSelectedSessions((m) => {
+                    const next = { ...m };
+                    for (const id of sessionIds) next[id] = true;
+                    return next;
+                  });
+                }}
+              >
+                Мульти режим
+              </button>
+              <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "6px 0" }} />
+              <button
+                className="btn danger"
                 style={{ width: "100%" }}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
                   const gm = groupMenu;
                   setGroupMenu(null);
-                  startMultiMode();
-                  if (groupForest.some((n) => n.pathKey === gm.pathKey)) setMultiGroupSelected(gm.pathKey, true);
-                  else setMultiBranchSelected(gm.pathKey, true);
+                  const leaf = gm.pathKey.split("|").pop()?.trim() || gm.pathKey;
+                  const subSessions = sessionsInSubtree(sessions, gm.pathKey);
+                  setDeleteBranchInput("");
+                  setDeleteBranchModal({
+                    pathKey: gm.pathKey,
+                    branchLeafName: leaf,
+                    count: subSessions.length
+                  });
                 }}
               >
-                Мульти режим
+                Удалить ветку…
               </button>
             </>
           )}
@@ -3604,153 +3843,202 @@ export function App() {
           </label>
         </div>
 
-        {multiMode ? (
-          <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
-            <div style={{ fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <span>Мульти-режим:</span>
-              <b>{Object.values(multiSelectedSessions).filter(Boolean).length} выбрано</b>
+        {vaultExists && !vaultUnlocked ? (
+          <div className="card row" style={{ margin: "10px 8px", textAlign: "center", padding: "20px 14px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8 }}>
+            <div style={{ fontSize: 28, marginBottom: 8 }}>🔒</div>
+            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, color: "var(--foreground, #e6eaf2)" }}>Хранилище заблокировано</div>
+            <div className="muted" style={{ fontSize: 11, marginBottom: 14, lineHeight: 1.4 }}>
+              Хосты и настройки скрыты. Для доступа введите мастер-пароль.
             </div>
-            <div className="row cols2">
-              <button
-                className="btn"
-                onClick={() => void openSelectedAsMux()}
-                disabled={!Object.values(multiSelectedSessions).some(Boolean)}
-              >
-                Запустить Mux
-              </button>
-              <button
-                className="btn secondary"
-                onClick={() => cancelMultiMode()}
-              >
-                Отмена (Esc)
-              </button>
-            </div>
+            <button
+              className="btn"
+              style={{ width: "100%" }}
+              onClick={() => setVaultModal({ mode: "unlock" })}
+            >
+              Ввести мастер-пароль
+            </button>
           </div>
-        ) : null}
+        ) : (
+          <>
+            {multiMode ? (
+              <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
+                <div style={{ fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <span>Мульти-режим:</span>
+                  <b>{Object.values(multiSelectedSessions).filter(Boolean).length} выбрано</b>
+                </div>
+                <div className="row cols2">
+                  <button
+                    className="btn"
+                    onClick={() => void openSelectedAsMux()}
+                    disabled={!Object.values(multiSelectedSessions).some(Boolean)}
+                  >
+                    Запустить Mux
+                  </button>
+                  <button
+                    className="btn secondary"
+                    onClick={() => cancelMultiMode()}
+                  >
+                    Отмена (Esc)
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
-        {transferMode ? (
-          <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
-            <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-              Отметьте группы, ветки и хосты галочками.
-            </div>
-            <div className="row cols2">
-              <button className="btn secondary" onClick={cancelTransferMode}>
-                Отмена
+            {transferMode ? (
+              <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
+                <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                  Отметьте группы, ветки и хосты галочками.
+                </div>
+                <div className="row cols2">
+                  <button className="btn secondary" onClick={cancelTransferMode}>
+                    Отмена
+                  </button>
+                  <button className="btn" onClick={() => void doExportSelected()} disabled={!anyTransferSelected}>
+                    Выгрузить
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <WorkspacesBlock
+              workspaces={workspaces}
+              sessions={sessions}
+              activeTab={activeTab}
+              onOpenWorkspace={handleOpenWorkspace}
+              onSaveWorkspace={handleSaveWorkspace}
+              onDeleteWorkspace={handleDeleteWorkspace}
+            />
+
+            <FullSessionSidebarTree {...sidebarTreeProps} />
+
+            <div className="card row">
+              <button
+                className="iconBtn"
+                onClick={() => setShowNewSession((v) => !v)}
+                title={showNewSession ? "Свернуть «Новый хост»" : "Развернуть «Новый хост»"}
+                aria-label={showNewSession ? "Свернуть «Новый хост»" : "Развернуть «Новый хост»"}
+                style={{ justifyContent: "space-between", width: "100%" }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <span className="icon">{showNewSession ? "▾" : "▴"}</span>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Новый хост
+                  </span>
+                </span>
               </button>
-              <button className="btn" onClick={() => void doExportSelected()} disabled={!anyTransferSelected}>
-                Выгрузить
-              </button>
+
+              {showNewSession ? (
+                <div className="row">
+                  {sessions.some((s) => s.isTemplate) && (
+                    <div className="field">
+                      <label>По шаблону (опционально)</label>
+                      <select onChange={(e) => {
+                        if (!e.target.value) return;
+                        const tmpl = sessions.find((s) => s.id === e.target.value);
+                        if (tmpl) {
+                          setDraft((d) => ({ ...d, ...tmpl, id: d.id, name: d.name || "", isTemplate: false }));
+                        }
+                      }}>
+                        <option value="">-- Выбрать шаблон --</option>
+                        {sessions.filter((s) => s.isTemplate).map((tmpl) => (
+                          <option key={tmpl.id} value={tmpl.id}>{tmpl.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="field">
+                    <label>Название</label>
+                    <input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder="Имя сервера" />
+                  </div>
+                  <div className="field">
+                    <label>Группа</label>
+                    <input
+                      list="groups-list"
+                      value={draft.group ?? ""}
+                      onChange={(e) => setDraft((d) => ({ ...d, group: e.target.value }))}
+                      placeholder="PROXMOX | DEV | DB"
+                      title="Вложенные папки: разделитель « | » (пробел—черта—пробел)"
+                    />
+                    <div className="muted" style={{ fontSize: 11, marginTop: 6, lineHeight: 1.35 }}>
+                      Несколько уровней в одном поле через <b> | </b>, например <b>PROXMOX | DEV | NFS</b>
+                    </div>
+                    <datalist id="groups-list">
+                      {groups.map((x) => (
+                        <option key={x} value={x} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="row cols2">
+                    <div className="field">
+                      <label>Host</label>
+                      <input value={draft.host} onChange={(e) => setDraft((d) => ({ ...d, host: e.target.value }))} placeholder="192.168.1.10" />
+                    </div>
+                    <div className="field">
+                      <label>Port</label>
+                      <input
+                        value={draft.port ?? 22}
+                        onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || 22 }))}
+                      />
+                    </div>
+                  </div>
+                  <div className="row cols2">
+                    <div className="field">
+                      <label>User</label>
+                      <input
+                        list="dmterm-identities-list"
+                        value={draft.user ?? ""}
+                        onChange={(e) => setDraft((d) => ({ ...d, user: e.target.value }))}
+                        placeholder="root"
+                      />
+                      <datalist id="dmterm-identities-list">
+                        {savedIdentities.map((u) => (
+                          <option key={u} value={u} />
+                        ))}
+                      </datalist>
+                    </div>
+                    <button className="btn" onClick={addSession}>
+                      Добавить
+                    </button>
+                  </div>
+                  <div className="field">
+                    <label>SSH ключ</label>
+                    <select
+                      value={draft.identityFile || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val) {
+                          setDraft((d) => ({ ...d, identityFile: val, authType: "privateKey" }));
+                        } else {
+                          setDraft((d) => ({ ...d, identityFile: undefined, authType: "password" }));
+                        }
+                      }}
+                    >
+                      <option value="">-- Без ключа (пароль) --</option>
+                      {identityCandidates.map((k) => (
+                        <option key={k.path} value={k.path}>
+                          {k.name} ({k.path})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>SSH password (target)</label>
+                    <input
+                      type="password"
+                      value={vaultUnlocked ? (draft.password ?? "") : ""}
+                      onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
+                      placeholder={vaultUnlocked ? "" : "Разблокируйте vault чтобы сохранить пароль"}
+                      disabled={!vaultUnlocked || !draft.user || !draft.host}
+                    />
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {draft.user && draft.host ? `${draft.user}@${draft.host}` : "Укажите User и Host"}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </div>
-          </div>
-        ) : null}
-
-        <WorkspacesBlock
-          workspaces={workspaces}
-          sessions={sessions}
-          activeTab={activeTab}
-          onOpenWorkspace={handleOpenWorkspace}
-          onSaveWorkspace={handleSaveWorkspace}
-          onDeleteWorkspace={handleDeleteWorkspace}
-        />
-
-        <FullSessionSidebarTree {...sidebarTreeProps} />
-
-        <div className="card row">
-          <button
-            className="iconBtn"
-            onClick={() => setShowNewSession((v) => !v)}
-            title={showNewSession ? "Свернуть «Новая сессия»" : "Развернуть «Новая сессия»"}
-            aria-label={showNewSession ? "Свернуть «Новая сессия»" : "Развернуть «Новая сессия»"}
-            style={{ justifyContent: "space-between", width: "100%" }}
-          >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <span className="icon">{showNewSession ? "▾" : "▴"}</span>
-              <span className="muted" style={{ fontSize: 12 }}>
-                Новая сессия
-              </span>
-            </span>
-          </button>
-
-          {showNewSession ? (
-            <div className="row">
-              {sessions.some(s => s.isTemplate) && (
-              <div className="field">
-                <label>По шаблону (опционально)</label>
-                <select onChange={(e) => {
-                  if (!e.target.value) return;
-                  const tmpl = sessions.find(s => s.id === e.target.value);
-                  if (tmpl) {
-                    setDraft(d => ({ ...d, ...tmpl, id: d.id, name: d.name || "", isTemplate: false }));
-                  }
-                }}>
-                  <option value="">-- Выбрать шаблон --</option>
-                  {sessions.filter(s => s.isTemplate).map(tmpl => (
-                    <option key={tmpl.id} value={tmpl.id}>{tmpl.name}</option>
-                  ))}
-                </select>
-              </div>
-              )}
-              <div className="field">
-
-                <label>Название</label>
-                <input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
-              </div>
-              <div className="field">
-                <label>Группа</label>
-                <input
-                  list="groups-list"
-                  value={draft.group ?? ""}
-                  onChange={(e) => setDraft((d) => ({ ...d, group: e.target.value }))}
-                  placeholder="PROXMOX | DEV | DB"
-                  title="Вложенные папки: разделитель « | » (пробел—черта—пробел)"
-                />
-                <div className="muted" style={{ fontSize: 11, marginTop: 6, lineHeight: 1.35 }}>
-                  Несколько уровней в одном поле через <b> | </b>, например <b>PROXMOX | DEV | NFS</b>
-                </div>
-                <datalist id="groups-list">
-                  {groups.map((x) => (
-                    <option key={x} value={x} />
-                  ))}
-                </datalist>
-              </div>
-              <div className="row cols2">
-                <div className="field">
-                  <label>Host</label>
-                  <input value={draft.host} onChange={(e) => setDraft((d) => ({ ...d, host: e.target.value }))} />
-                </div>
-                <div className="field">
-                  <label>Port</label>
-                  <input
-                    value={draft.port ?? 22}
-                    onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || 22 }))}
-                  />
-                </div>
-              </div>
-              <div className="row cols2">
-                <div className="field">
-                  <label>User</label>
-                  <input value={draft.user ?? ""} onChange={(e) => setDraft((d) => ({ ...d, user: e.target.value }))} />
-                </div>
-                <button className="btn" onClick={addSession}>
-                  Добавить
-                </button>
-              </div>
-              <div className="field">
-                <label>SSH password (target)</label>
-                <input
-                  type="password"
-                  value={vaultUnlocked ? (draft.password ?? "") : ""}
-                  onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-                  placeholder={vaultUnlocked ? "" : "Разблокируйте vault чтобы сохранить пароль"}
-                  disabled={!vaultUnlocked || !draft.user || !draft.host}
-                />
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {draft.user && draft.host ? `${draft.user}@${draft.host}` : "Укажите User и Host"}
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </div>
+          </>
+        )}
       </aside>
       <button 
         className={`sidebarToggleStrip ${sidebarHidden ? "hidden" : ""}`}
@@ -3855,10 +4143,11 @@ export function App() {
                     type="button"
                     className={`tabActionBtn ${isTabFocusMode ? "active" : ""}`}
                     onClick={toggleFocusMode}
-                    title={isTabFocusMode ? "Восстановить разделение экранов" : "Развернуть активный терминал на весь экран (Фокус)"}
+                    title={isTabFocusMode ? "Восстановить разделение экранов (Ctrl+Alt+M)" : "Развернуть активный терминал на весь экран (Ctrl+Alt+M)"}
                   >
                     <span>{isTabFocusMode ? "◫" : "⤢"}</span>
                     <span>{isTabFocusMode ? "Разделить" : "Фокус"}</span>
+                    <span style={{ fontSize: 10, opacity: 0.65, marginLeft: 3, padding: "1px 4px", background: "rgba(255,255,255,0.08)", borderRadius: 3 }}>Ctrl Alt M</span>
                   </button>
                   {isTabFocusMode && (() => {
                     const activePanes = activeTab?.panes || [];
@@ -3911,12 +4200,20 @@ export function App() {
                 onClick={toggleBroadcast}
                 title={
                   isTabBroadcast
-                    ? "Синхронный ввод включен во все терминалы вкладки (кликните для отключения)"
-                    : "Включить синхронный ввод (одновременный ввод во все терминалы)"
+                    ? "Синхронный ввод (Broadcast input) включен во все терминалы вкладки (Ctrl+Alt+B)"
+                    : "Включить Broadcast input во все терминалы вкладки (Ctrl+Alt+B)"
                 }
               >
-                <span>{isTabBroadcast ? "🔊" : "🔇"}</span>
-                <span>{isTabBroadcast ? "Синхр. ввод: ВКЛ" : "Синхр. ввод"}</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "middle" }}>
+                  <path d="M4 12h7" />
+                  <path d="M11 12l6-6" />
+                  <path d="M11 12l6 6" />
+                  <circle cx="19" cy="6" r="2.5" fill="currentColor" />
+                  <circle cx="19" cy="18" r="2.5" fill="currentColor" />
+                  <circle cx="3" cy="12" r="2" fill="currentColor" />
+                </svg>
+                <span>{isTabBroadcast ? "Broadcast: ВКЛ" : "Broadcast"}</span>
+                <span style={{ fontSize: 10, opacity: 0.65, marginLeft: 3, padding: "1px 4px", background: "rgba(255,255,255,0.08)", borderRadius: 3 }}>Ctrl Alt B</span>
               </button>
             </div>
           )}

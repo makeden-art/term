@@ -58,6 +58,8 @@ declare global {
       menuPopup: (req: { menuId: "file" | "edit" | "view" | "window" | "help"; x: number; y: number }) => Promise<{ ok: boolean }>;
       menuCommand: (req: { cmd: string }) => Promise<{ ok: boolean }>;
       sshListIdentityFiles: () => Promise<{ ok: boolean; files?: { path: string; name: string }[]; dir?: string; error?: string }>;
+      sshGenerateKey: (req: { keyName: string; keyType?: string; passphrase?: string }) => Promise<{ ok: boolean; path?: string; name?: string; error?: string }>;
+      sshReadPublicKey: (req: { keyPath: string }) => Promise<{ ok: boolean; content?: string; error?: string }>;
       sshPickIdentityFile: () => Promise<{ ok: boolean; path?: string; error?: string }>;
       sftpList: (req: { session: Session; remotePath: string }) => Promise<any>;
       sftpDownload: (req: { session: Session; remotePath: string; filename?: string }) => Promise<any>;

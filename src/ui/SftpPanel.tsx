@@ -91,6 +91,9 @@ export function SftpPanel({
   // Transfer action status / toast
   const [transferMessage, setTransferMessage] = useState<string>("");
 
+  const [mkdirModal, setMkdirModal] = useState<null | { target: "local" | "remote"; name: string }>(null);
+  const [deleteModal, setDeleteModal] = useState<null | { target: "local" | "remote"; name: string; isDir?: boolean }>(null);
+
   function formatSftpError(err?: string) {
     if (!err) return "Ошибка SFTP";
     if (/no passphrase given|Encrypted private/i.test(err)) {
@@ -250,85 +253,108 @@ export function SftpPanel({
     }
   };
 
-  const mkdirLocal = async () => {
-    const name = window.prompt("Имя новой локальной папки:");
-    if (!name || !name.trim()) return;
-    try {
-      const res = await window.api.localMkdir({ localDir: localPath, name: name.trim() });
-      if (res?.ok) {
-        setTransferMessage(`Папка «${name.trim()}» создана`);
-        void refreshLocal(localPath);
-      } else {
-        setTransferMessage(`Ошибка: ${res?.error || "Не удалось создать"}`);
-      }
-    } catch (e: any) {
-      setTransferMessage(`Ошибка: ${e.message}`);
-    }
+  const mkdirLocal = () => {
+    setMkdirModal({ target: "local", name: "" });
   };
 
-  const deleteLocal = async (name?: string) => {
+  const mkdirRemote = () => {
+    if (!effectiveSession?.host) return;
+    setMkdirModal({ target: "remote", name: "" });
+  };
+
+  const deleteLocal = (name?: string) => {
     const target = name || selectedLocalName;
     if (!target) return;
-    if (!window.confirm(`Удалить «${target}» на локальном компьютере?`)) return;
-    const sep = localPath.includes("\\") ? "\\" : "/";
-    const fullPath = localPath.endsWith(sep) ? `${localPath}${target}` : `${localPath}${sep}${target}`;
-    try {
-      const res = await window.api.localDelete({ localPath: fullPath });
-      if (res?.ok) {
-        setTransferMessage(`Удалено: ${target}`);
-        setSelectedLocalName(null);
-        void refreshLocal(localPath);
-      } else {
-        setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
-      }
-    } catch (e: any) {
-      setTransferMessage(`Ошибка: ${e.message}`);
-    }
+    const item = localItems.find((it) => it.name === target);
+    setDeleteModal({ target: "local", name: target, isDir: item?.type === "d" });
   };
 
-  const mkdirRemote = async () => {
-    if (!effectiveSession?.host) return;
-    const name = window.prompt("Имя новой папки на сервере:");
-    if (!name || !name.trim()) return;
-    try {
-      const res = await window.api.sftpMkdir({
-        session: { ...effectiveSession, password: undefined, privateKey: undefined },
-        remoteDir: remotePath,
-        name: name.trim()
-      });
-      if (res?.ok) {
-        setTransferMessage(`Папка «${name.trim()}» создана на сервере`);
-        void refreshRemote(remotePath);
-      } else {
-        setTransferMessage(`Ошибка: ${res?.error || "Не удалось создать"}`);
-      }
-    } catch (e: any) {
-      setTransferMessage(`Ошибка: ${e.message}`);
-    }
-  };
-
-  const deleteRemote = async (name?: string) => {
+  const deleteRemote = (name?: string) => {
     const target = name || selectedRemoteName;
     if (!target || !effectiveSession?.host) return;
     const item = remoteItems.find((it) => it.name === target);
-    const isDir = item?.type === "d";
-    if (!window.confirm(`Удалить «${target}» на удалённом сервере?`)) return;
-    const fullPath = joinRemotePath(remotePath, target);
-    try {
-      const res = await window.api.sftpDelete({
-        session: { ...effectiveSession, password: undefined, privateKey: undefined },
-        remotePath: fullPath,
-        isDir
-      });
-      if (res?.ok) {
-        setTransferMessage(`Удалено на сервере: ${target}`);
-        setSelectedRemoteName(null);
-        void refreshRemote(remotePath);
-      } else {
-        setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
+    setDeleteModal({ target: "remote", name: target, isDir: item?.type === "d" });
+  };
+
+  const onConfirmMkdir = async () => {
+    if (!mkdirModal) return;
+    const { target, name } = mkdirModal;
+    const folderName = name.trim();
+    setMkdirModal(null);
+    if (!folderName) return;
+
+    if (target === "local") {
+      try {
+        const res = await window.api.localMkdir({ localDir: localPath, name: folderName });
+        if (res?.ok) {
+          setTransferMessage(`Папка «${folderName}» создана локально`);
+          void refreshLocal(localPath);
+        } else {
+          setTransferMessage(`Ошибка: ${res?.error || "Не удалось создать"}`);
+        }
+      } catch (e: any) {
+        setTransferMessage(`Ошибка: ${e.message}`);
       }
-    } catch (e: any) {
-      setTransferMessage(`Ошибка: ${e.message}`);
+    } else {
+      if (!effectiveSession?.host) return;
+      try {
+        const res = await window.api.sftpMkdir({
+          session: { ...effectiveSession, password: undefined, privateKey: undefined },
+          remoteDir: remotePath,
+          name: folderName
+        });
+        if (res?.ok) {
+          setTransferMessage(`Папка «${folderName}» создана на сервере`);
+          void refreshRemote(remotePath);
+        } else {
+          setTransferMessage(`Ошибка: ${res?.error || "Не удалось создать"}`);
+        }
+      } catch (e: any) {
+        setTransferMessage(`Ошибка: ${e.message}`);
+      }
+    }
+  };
+
+  const onConfirmDelete = async () => {
+    if (!deleteModal) return;
+    const { target, name, isDir } = deleteModal;
+    setDeleteModal(null);
+    if (!name) return;
+
+    if (target === "local") {
+      const sep = localPath.includes("\\") ? "\\" : "/";
+      const fullPath = localPath.endsWith(sep) ? `${localPath}${name}` : `${localPath}${sep}${name}`;
+      try {
+        const res = await window.api.localDelete({ localPath: fullPath });
+        if (res?.ok) {
+          setTransferMessage(`Удалено: ${name}`);
+          setSelectedLocalName(null);
+          void refreshLocal(localPath);
+        } else {
+          setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
+        }
+      } catch (e: any) {
+        setTransferMessage(`Ошибка: ${e.message}`);
+      }
+    } else {
+      if (!effectiveSession?.host) return;
+      const fullPath = joinRemotePath(remotePath, name);
+      try {
+        const res = await window.api.sftpDelete({
+          session: { ...effectiveSession, password: undefined, privateKey: undefined },
+          remotePath: fullPath,
+          isDir: !!isDir
+        });
+        if (res?.ok) {
+          setTransferMessage(`Удалено на сервере: ${name}`);
+          setSelectedRemoteName(null);
+          void refreshRemote(remotePath);
+        } else {
+          setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
+        }
+      } catch (e: any) {
+        setTransferMessage(`Ошибка: ${e.message}`);
+      }
     }
   };
 
@@ -758,6 +784,78 @@ export function SftpPanel({
           </div>
         </div>
       </div>
+
+      {mkdirModal && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 380 }}>
+            <div className="modalTitle">
+              <b>{mkdirModal.target === "local" ? "Новая локальная папка" : "Новая папка на сервере"}</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {mkdirModal.target === "local" ? localPath : remotePath}
+              </span>
+            </div>
+            <div className="row">
+              <div className="field">
+                <label>Имя папки</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={mkdirModal.name}
+                  onChange={(e) => setMkdirModal({ ...mkdirModal, name: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void onConfirmMkdir();
+                    if (e.key === "Escape") setMkdirModal(null);
+                  }}
+                  placeholder="например: logs"
+                />
+              </div>
+              <div className="modalActions">
+                <button type="button" className="btn secondary" onClick={() => setMkdirModal(null)}>
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!mkdirModal.name.trim()}
+                  onClick={() => void onConfirmMkdir()}
+                >
+                  Создать
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteModal && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 380 }}>
+            <div className="modalTitle">
+              <b>Удаление {deleteModal.isDir ? "папки" : "файла"}</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {deleteModal.target === "local" ? "Локальный компьютер" : "Удалённый сервер"}
+              </span>
+            </div>
+            <div className="row">
+              <div style={{ fontSize: 13, lineHeight: 1.4, color: "var(--foreground, #e6eaf2)" }}>
+                Вы действительно хотите удалить <b>«{deleteModal.name}»</b>?
+              </div>
+              <div className="modalActions">
+                <button type="button" className="btn secondary" onClick={() => setDeleteModal(null)}>
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="btn danger"
+                  onClick={() => void onConfirmDelete()}
+                >
+                  Удалить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
