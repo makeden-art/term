@@ -1440,6 +1440,29 @@ ipcMain.handle("transfer:import", async () => {
   }
 });
 
+ipcMain.handle("transfer:importSshConfig", async () => {
+  try {
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+    const sshDir = path.join(realUserHomeDir(), ".ssh");
+    const defaultFile = path.join(sshDir, "config");
+    const result = await dialog.showOpenDialog(win || undefined, {
+      title: "Импорт файла конфигурации SSH",
+      defaultPath: fsSync.existsSync(defaultFile) ? defaultFile : fsSync.existsSync(sshDir) ? sshDir : realUserHomeDir(),
+      properties: ["openFile", "showHiddenFiles"]
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, error: "cancelled" };
+    const filePath = result.filePaths[0];
+    const raw = await fs.readFile(filePath, "utf8");
+    const sessions = parseOpenSshConfigForImport(raw, realUserHomeDir());
+    if (sessions.length === 0) {
+      return { ok: false, error: "no_hosts", path: filePath };
+    }
+    return { ok: true, path: filePath, sessions };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
 ipcMain.handle("app:perfFlags", async () => {
   const perf = dmtermPerfEnabled();
   return { perf, mainPerfLogPath: perf ? dmtermPerfLogFilePath() : undefined };
@@ -1801,6 +1824,13 @@ ipcMain.handle("pty:start", async (_evt, req) => {
         : String(session.localForwards || "").split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
       
       for (const p of localForwards) args.push("-L", p);
+      if (session.dynamicForward) {
+        const dfs = String(session.dynamicForward).split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+        for (const d of dfs) args.push("-D", d);
+      }
+      if (session.forwardAgent) args.push("-A");
+      if (session.serverAliveInterval) args.push("-o", `ServerAliveInterval=${session.serverAliveInterval}`);
+      if (session.serverAliveCountMax) args.push("-o", `ServerAliveCountMax=${session.serverAliveCountMax}`);
       if (session.forwardX11) args.push("-X");
       if (session.forwardX11Trusted) args.push("-Y");
       const target = session.user ? `${session.user}@${session.host}` : session.host;

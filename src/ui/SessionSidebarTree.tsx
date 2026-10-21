@@ -361,7 +361,7 @@ function folderHeaderFull(ch: GroupNode, p: SidebarShared, dnd: DndUi | null) {
     setCollapsedBranches,
     setGroupMenu
   } = p;
-  const collapsed = !!collapsedBranches[ch.pathKey];
+  const collapsed = p.searchQuery ? false : !!collapsedBranches[ch.pathKey];
   return (
     <div
       className={`sessionGroupRow sessionGroupRow--nested${dragOver ? " sessionGroupRow--dragOver" : ""}`}
@@ -422,22 +422,25 @@ function folderHeaderFull(ch: GroupNode, p: SidebarShared, dnd: DndUi | null) {
 function renderFullBranches(node: GroupNode, p: SidebarShared, dnd: DndUi | null): ReactNode {
   return (
     <>
-      {node.children.map((ch) => (
-        <Fragment key={ch.pathKey}>
-          {folderHeaderFull(ch, p, dnd)}
-          {!p.collapsedBranches[ch.pathKey] ? (
-            <div
-              className="sessionTreeNested"
-              onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, ch.pathKey) : undefined}
-              onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, ch.pathKey) : undefined}
-              onDrop={dnd ? (e) => dnd.onGroupDrop(e, ch.pathKey) : undefined}
-            >
-              {ch.sessions.map((s) => sessionRowFull(s, { ...p }, dnd, ch.pathKey))}
-              {renderFullBranches(ch, p, dnd)}
-            </div>
-          ) : null}
-        </Fragment>
-      ))}
+      {node.children.map((ch) => {
+        const branchCollapsed = p.searchQuery ? false : !!p.collapsedBranches[ch.pathKey];
+        return (
+          <Fragment key={ch.pathKey}>
+            {folderHeaderFull(ch, p, dnd)}
+            {!branchCollapsed ? (
+              <div
+                className="sessionTreeNested"
+                onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, ch.pathKey) : undefined}
+                onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, ch.pathKey) : undefined}
+                onDrop={dnd ? (e) => dnd.onGroupDrop(e, ch.pathKey) : undefined}
+              >
+                {ch.sessions.map((s) => sessionRowFull(s, { ...p }, dnd, ch.pathKey))}
+                {renderFullBranches(ch, p, dnd)}
+              </div>
+            ) : null}
+          </Fragment>
+        );
+      })}
     </>
   );
 }
@@ -449,6 +452,7 @@ export const FullSessionSidebarTree = memo(function FullSessionSidebarTree(p: Si
     <div className="sessions">
       {groupForest.map((top) => {
         const rootDragOver = !!(dnd && dnd.dragOverPathKey === top.pathKey);
+        const groupCollapsed = shared.searchQuery ? false : !!shared.collapsedGroups[top.pathKey];
         return (
         <div key={top.pathKey} className="sessionTreeRoot">
           <div
@@ -457,14 +461,14 @@ export const FullSessionSidebarTree = memo(function FullSessionSidebarTree(p: Si
               if (dnd?.ignoreNextGroupClick()) return;
               shared.setCollapsedGroups((m) => ({
                 ...m,
-                [top.pathKey]: !m[top.pathKey]
+                [top.pathKey]: !groupCollapsed
               }));
             }}
             onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, top.pathKey) : undefined}
             onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, top.pathKey) : undefined}
             onDrop={dnd ? (e) => dnd.onGroupDrop(e, top.pathKey) : undefined}
             title={
-              (shared.collapsedGroups[top.pathKey] ? "Развернуть группу" : "Свернуть группу") +
+              (groupCollapsed ? "Развернуть группу" : "Свернуть группу") +
               (dnd ? " · цель переноса" : "") +
               " · ПКМ: меню"
             }
@@ -479,12 +483,12 @@ export const FullSessionSidebarTree = memo(function FullSessionSidebarTree(p: Si
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 if (dnd?.ignoreNextGroupClick()) return;
-                shared.setCollapsedGroups((m) => ({ ...m, [top.pathKey]: !m[top.pathKey] }));
+                shared.setCollapsedGroups((m) => ({ ...m, [top.pathKey]: !groupCollapsed }));
               }
             }}
           >
             <div className="sessionGroupLeft">
-              <span className="miniIcon">{shared.collapsedGroups[top.pathKey] ? "▸" : "▾"}</span>
+              <span className="miniIcon">{groupCollapsed ? "▸" : "▾"}</span>
               <div className="sessionGroup">
                 <span className="sessionGroupName">
                   {shared.transferMode || shared.multiMode ? (
@@ -514,7 +518,7 @@ export const FullSessionSidebarTree = memo(function FullSessionSidebarTree(p: Si
             <span className="sessionGroupCount">{countSessionsUnderNode(top)}</span>
           </div>
 
-          {shared.collapsedGroups[top.pathKey] ? null : (
+          {groupCollapsed ? null : (
             <div
               className="sessionTreeNested sessionTreeNested--root"
               onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, top.pathKey) : undefined}
@@ -719,7 +723,7 @@ function renderCompactBranches(node: GroupNode, p: SidebarShared, dnd: DndUi | n
           <button
             type="button"
             className={`compactSubgroupRow compactSubgroupRow--nested${subDragOver ? " compactSubgroupRow--dragOver" : ""}`}
-            title={(p.collapsedBranches[ch.pathKey] ? "Развернуть" : "Свернуть") + (dnd ? " · цель переноса" : "") + " · ПКМ: меню"}
+            title={((p.searchQuery ? false : !!p.collapsedBranches[ch.pathKey]) ? "Развернуть" : "Свернуть") + (dnd ? " · цель переноса" : "") + " · ПКМ: меню"}
             onClick={() => {
               if (dnd?.ignoreNextGroupClick()) return;
               p.setCollapsedBranches((m) => ({ ...m, [ch.pathKey]: !m[ch.pathKey] }));
@@ -734,7 +738,7 @@ function renderCompactBranches(node: GroupNode, p: SidebarShared, dnd: DndUi | n
             }}
           >
             <span className="compactGroupLeft">
-              <span className="miniIcon">{p.collapsedBranches[ch.pathKey] ? "▸" : "▾"}</span>
+              <span className="miniIcon">{(p.searchQuery ? false : !!p.collapsedBranches[ch.pathKey]) ? "▸" : "▾"}</span>
               {p.transferMode || p.multiMode ? (
                 <label
                   className="compactGroupMultiLabel"
@@ -765,7 +769,7 @@ function renderCompactBranches(node: GroupNode, p: SidebarShared, dnd: DndUi | n
             </span>
             <span className="compactCount">{countSessionsUnderNode(ch)}</span>
           </button>
-          {!p.collapsedBranches[ch.pathKey] ? (
+          {!(p.searchQuery ? false : !!p.collapsedBranches[ch.pathKey]) ? (
             <div
               className="compactSessionTreeNested"
               onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, ch.pathKey) : undefined}
@@ -792,6 +796,7 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
     <>
       {groupForest.map((top) => {
         const rootDragOver = !!(dnd && dnd.dragOverPathKey === top.pathKey);
+        const groupCollapsed = shared.searchQuery ? false : !!shared.collapsedGroups[top.pathKey];
         return (
         <div key={`miniGroup:${top.pathKey}`} className="compactGroup compactTreeRoot">
           <button
@@ -804,7 +809,7 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
             }}
             onClick={() => {
               if (dnd?.ignoreNextGroupClick()) return;
-              shared.setCollapsedGroups((m) => ({ ...m, [top.pathKey]: !m[top.pathKey] }));
+              shared.setCollapsedGroups((m) => ({ ...m, [top.pathKey]: !groupCollapsed }));
             }}
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
@@ -826,7 +831,7 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
               if (dnd) dnd.onGroupDrop(e, top.pathKey);
             }}
             title={
-              (shared.collapsedGroups[top.pathKey] ? "Развернуть группу" : "Свернуть группу") +
+              (groupCollapsed ? "Развернуть группу" : "Свернуть группу") +
               " · Перетащите для смены порядка групп" +
               (dnd ? " · цель переноса хостов" : "") +
               " · ПКМ: меню"
@@ -838,7 +843,7 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
             }}
           >
             <span className="compactGroupLeft">
-              <span className="miniIcon">{shared.collapsedGroups[top.pathKey] ? "▸" : "▾"}</span>
+              <span className="miniIcon">{groupCollapsed ? "▸" : "▾"}</span>
               {shared.transferMode || shared.multiMode ? (
                 <label
                   className="compactGroupMultiLabel"
@@ -871,7 +876,7 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
             </span>
             <span className="compactCount">{countSessionsUnderNode(top)}</span>
           </button>
-          {shared.collapsedGroups[top.pathKey] ? null : (
+          {groupCollapsed ? null : (
             <div
               className="compactSessionTreeNested compactSessionTreeNested--root"
               onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, top.pathKey) : undefined}

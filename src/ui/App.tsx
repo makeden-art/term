@@ -190,7 +190,18 @@ export function App() {
       const h = (s.host || "").toLowerCase();
       const u = (s.user || "").toLowerCase();
       const g = (s.group || "").toLowerCase();
-      return n.includes(normalizedSearch) || h.includes(normalizedSearch) || u.includes(normalizedSearch) || g.includes(normalizedSearch);
+      const sg = (s.subgroup || "").toLowerCase();
+      const p = String(s.port || "");
+      const jp = (s.jumpProxy || "").toLowerCase();
+      return (
+        n.includes(normalizedSearch) ||
+        h.includes(normalizedSearch) ||
+        u.includes(normalizedSearch) ||
+        g.includes(normalizedSearch) ||
+        sg.includes(normalizedSearch) ||
+        p.includes(normalizedSearch) ||
+        jp.includes(normalizedSearch)
+      );
     });
   }, [sessions, normalizedSearch]);
 
@@ -2623,7 +2634,13 @@ export function App() {
       sftpIdentityFile: typeof s?.sftpIdentityFile === "string" ? s.sftpIdentityFile : undefined,
       password: typeof s?.password === "string" ? s.password : undefined,
       jumpPassword: typeof s?.jumpPassword === "string" ? s.jumpPassword : undefined,
-      privateKey: typeof s?.privateKey === "string" ? s.privateKey : undefined
+      privateKey: typeof s?.privateKey === "string" ? s.privateKey : undefined,
+      jumpProxies: Array.isArray(s?.jumpProxies) ? s.jumpProxies : undefined,
+      localForwardsList: Array.isArray(s?.localForwardsList) ? s.localForwardsList : undefined,
+      dynamicForward: typeof s?.dynamicForward === "string" ? s.dynamicForward : undefined,
+      forwardAgent: !!s?.forwardAgent,
+      serverAliveInterval: typeof s?.serverAliveInterval === "number" ? s.serverAliveInterval : undefined,
+      serverAliveCountMax: typeof s?.serverAliveCountMax === "number" ? s.serverAliveCountMax : undefined
     };
   };
 
@@ -2705,7 +2722,67 @@ export function App() {
     window.setTimeout(() => setToast(""), 2400);
   };
 
-  const exportCommandsBundle = async () => {
+  const [sshImportModal, setSshImportModal] = useState<{
+    open: boolean;
+    filePath: string;
+    sessions: any[];
+    groupName: string;
+  } | null>(null);
+
+  const startImportSshConfig = async () => {
+    const res = await window.api.transferImportSshConfig();
+    if (!res.ok) {
+      if (res.error === "cancelled") return;
+      if (res.error === "no_hosts") {
+        setToast("В выбранном файле не найдено подключений (Host)");
+        window.setTimeout(() => setToast(""), 3000);
+        return;
+      }
+      setToast(`Ошибка импорта: ${res.error || "неизвестная ошибка"}`);
+      window.setTimeout(() => setToast(""), 3000);
+      return;
+    }
+    if (!res.sessions || res.sessions.length === 0) {
+      setToast("В выбранном файле не найдено подключений для импорта");
+      window.setTimeout(() => setToast(""), 3000);
+      return;
+    }
+    setSshImportModal({
+      open: true,
+      filePath: res.path,
+      sessions: res.sessions,
+      groupName: "SSH Config"
+    });
+  };
+
+  const handleConfirmSshImport = async () => {
+    if (!sshImportModal) return;
+    const targetGroup = sshImportModal.groupName.trim() || "SSH Config";
+    const rawList = sshImportModal.sessions;
+    const existingIds = new Set(sessions.map((s) => s.id));
+    const makeId = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+    const importedSessions: Session[] = rawList.map((s) => {
+      const mapped = mapImportedRawSession(s, existingIds, makeId);
+      mapped.group = targetGroup;
+      delete (mapped as any).subgroup;
+      return mapped;
+    });
+
+    const nextSessions = [...sessions, ...importedSessions];
+    const nextGroups = [
+      ...new Set([
+        ...groups,
+        targetGroup
+      ])
+    ];
+    await persist(nextSessions, nextGroups);
+    setSshImportModal(null);
+    setToast(`Импортировано серверов: ${importedSessions.length} в группу «${targetGroup}»`);
+    window.setTimeout(() => setToast(""), 2800);
+  };
+
+    const exportCommandsBundle = async () => {
     const payload = {
       kind: "dmterm-commands",
       version: 1,
@@ -2925,6 +3002,15 @@ export function App() {
                 }}
               >
                 Импорт конфигурации (JSON)…
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  void startImportSshConfig();
+                }}
+              >
+                Импорт файла конфигурации SSH…
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("app:quit"))}>
@@ -3389,6 +3475,50 @@ export function App() {
                   }}
                 >
                   Подключиться
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {sshImportModal ? (
+        <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
+          <div className="modal" style={{ maxWidth: 480 }}>
+            <div className="modalTitle">
+              <b>Импорт конфигурации SSH</b>
+              <span className="muted" style={{ fontSize: 12, wordBreak: "break-all" }}>
+                {sshImportModal.filePath}
+              </span>
+            </div>
+            <div className="row">
+              <div style={{ fontSize: 13, lineHeight: 1.5 }}>
+                Найдено подключений (Host) для импорта: <b>{sshImportModal.sessions.length}</b>.
+              </div>
+              <div className="field" style={{ marginTop: 10 }}>
+                <label>Имя группы для всех подключений внутри этого файла:</label>
+                <input
+                  autoFocus
+                  type="text"
+                  value={sshImportModal.groupName}
+                  onChange={(e) => setSshImportModal((m) => (m ? { ...m, groupName: e.target.value } : m))}
+                  placeholder="SSH Config"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleConfirmSshImport();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setSshImportModal(null);
+                    }
+                  }}
+                />
+              </div>
+              <div className="modalActions" style={{ marginTop: 14 }}>
+                <button className="btn secondary" onClick={() => setSshImportModal(null)}>
+                  Отмена
+                </button>
+                <button className="btn" onClick={() => void handleConfirmSshImport()}>
+                  Импортировать
                 </button>
               </div>
             </div>
