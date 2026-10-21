@@ -31,6 +31,10 @@ export type Session = {
   forwardX11Trusted?: boolean;
   jumpProxy?: string; // ssh -J user@host[:port]
   localForwards?: string; // ssh -L, comma/newline separated
+  dynamicForward?: string;
+  forwardAgent?: boolean;
+  serverAliveInterval?: number;
+  serverAliveCountMax?: number;
   jumpProxies?: JumpProxyConfig[];
   localForwardsList?: LocalForwardConfig[];
   authType?: "password" | "privateKey" | "agent";
@@ -75,5 +79,3 @@ export type Workspace = {
   sessionIds: string[];
   layout?: "split" | "mux";
 };
-
-

@@ -43,6 +43,10 @@ declare global {
         | { ok: true; path: string; data: any }
         | { ok: false; path?: string; data?: any; error?: string }
       >;
+      transferImportSshConfig: () => Promise<
+        | { ok: true; path: string; sessions: any[] }
+        | { ok: false; path?: string; sessions?: any[]; error?: string }
+      >;
       ptyStart: (req: {
         cols: number;
         rows: number;
@@ -108,4 +112,3 @@ declare global {
     };
   }
 }
-
