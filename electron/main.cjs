@@ -2427,7 +2427,7 @@ ipcMain.handle("sftp:upload", async (_evt, { session, remoteDir }) => {
   }
 });
 
-ipcMain.handle("local:list", async (_evt, req) => {
+const handleLocalList = async (_evt, req) => {
   try {
     const rawPath = req?.localPath;
     const targetDir = rawPath ? path.resolve(rawPath) : os.homedir();
@@ -2470,7 +2470,9 @@ ipcMain.handle("local:list", async (_evt, req) => {
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
-});
+};
+ipcMain.handle("local:list", handleLocalList);
+ipcMain.handle("sftp:localList", handleLocalList);
 
 ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localDestDir, filename }) => {
   const sftp = new SftpClient();
@@ -2563,7 +2565,7 @@ ipcMain.handle("sftp:delete", async (_evt, { session, remotePath, isDir }) => {
   }
 });
 
-ipcMain.handle("local:mkdir", async (_evt, { localDir, name }) => {
+const handleLocalMkdir = async (_evt, { localDir, name }) => {
   try {
     const target = path.join(localDir || os.homedir(), name.trim());
     await fs.mkdir(target, { recursive: true });
@@ -2573,7 +2575,7 @@ ipcMain.handle("local:mkdir", async (_evt, { localDir, name }) => {
   }
 });
 
-ipcMain.handle("local:delete", async (_evt, { localPath }) => {
+const handleLocalDelete = async (_evt, { localPath }) => {
   try {
     await fs.rm(localPath, { recursive: true, force: true });
     return { ok: true };
