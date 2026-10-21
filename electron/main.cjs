@@ -2573,7 +2573,9 @@ const handleLocalMkdir = async (_evt, { localDir, name }) => {
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
-});
+};
+ipcMain.handle("local:mkdir", handleLocalMkdir);
+ipcMain.handle("sftp:localMkdir", handleLocalMkdir);
 
 const handleLocalDelete = async (_evt, { localPath }) => {
   try {
@@ -2582,7 +2584,9 @@ const handleLocalDelete = async (_evt, { localPath }) => {
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
-});
+};
+ipcMain.handle("local:delete", handleLocalDelete);
+ipcMain.handle("sftp:localDelete", handleLocalDelete);
 
 ipcMain.handle("logs:list", async (_evt, req) => {
   try {
