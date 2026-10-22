@@ -4291,13 +4291,26 @@ export function App() {
             border: "1px solid rgba(255,255,255,0.12)",
             borderRadius: 10,
             padding: 6,
-            minWidth: 200,
-            boxShadow: "0 20px 60px rgba(0,0,0,0.45)"
+            width: 250,
+            maxWidth: 260,
+            boxShadow: "0 20px 60px rgba(0,0,0,0.45)",
+            boxSizing: "border-box"
           }}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="muted" style={{ fontSize: 11, margin: "0 4px 8px", lineHeight: 1.35 }}>
+          <div
+            className="muted"
+            style={{
+              fontSize: 11,
+              margin: "0 4px 8px",
+              lineHeight: 1.35,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis"
+            }}
+            title={formatPathDisplay(groupMenu.pathKey)}
+          >
             Ветка: {formatPathDisplay(groupMenu.pathKey)}
           </div>
           {multiMode && anyMultiSelected ? (

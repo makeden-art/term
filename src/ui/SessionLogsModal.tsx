@@ -183,14 +183,15 @@ export function SessionLogsModal({
     <div
       style={{
         position: "fixed",
-        inset: 0,
+        inset: isFullscreen ? "32px 0 0 0" : 0,
         zIndex: 10000,
         background: "rgba(0,0,0,0.65)",
         backdropFilter: isFullscreen ? "none" : "blur(5px)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: isFullscreen ? 0 : 16
+        padding: isFullscreen ? 0 : 16,
+        boxSizing: "border-box"
       }}
       onClick={onClose}
     >
@@ -199,8 +200,8 @@ export function SessionLogsModal({
         style={{
           width: isFullscreen ? "100vw" : "92vw",
           maxWidth: isFullscreen ? "100vw" : 980,
-          height: isFullscreen ? "100vh" : "86vh",
-          maxHeight: isFullscreen ? "100vh" : undefined,
+          height: isFullscreen ? "calc(100vh - 32px)" : "86vh",
+          maxHeight: isFullscreen ? "calc(100vh - 32px)" : undefined,
           borderRadius: isFullscreen ? 0 : undefined,
           display: "flex",
           flexDirection: "column",
@@ -208,7 +209,8 @@ export function SessionLogsModal({
           padding: 16,
           boxShadow: isFullscreen ? "none" : "0 16px 40px rgba(0,0,0,0.7)",
           background: "var(--bg, #0d1117)",
-          color: "var(--text)"
+          color: "var(--text)",
+          boxSizing: "border-box"
         }}
         onClick={(e) => e.stopPropagation()}
       >

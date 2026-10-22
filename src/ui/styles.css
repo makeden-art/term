@@ -121,9 +121,9 @@ select {
   display: grid;
   grid-template-rows: auto auto 1fr auto;
   gap: 12px;
-  padding: 12px 0px 12px 12px;
+  padding: 12px 10px 12px 12px;
   min-height: 0;
-  min-width: 280px;
+  min-width: 300px;
   /* Развернутый сайдбар — узкая колонка (~как раньше 350px), без растягивания на весь экран */
   max-width: min(380px, 92vw);
   width: max-content;
