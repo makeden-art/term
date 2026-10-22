@@ -106,6 +106,7 @@ export const TerminalTab = memo(function TerminalTab({
       theme,
       // 100k строк на каждую вкладку сильно тормозят создание xterm и главный поток UI.
       scrollback: 25000,
+      scrollOnEraseInDisplay: true,
       cursorBlink: true
     });
     const fit = new FitAddon();

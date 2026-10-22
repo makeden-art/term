@@ -38,10 +38,14 @@ declare global {
       vaultClearCredPassword: (req: { userHost: string }) => Promise<{ ok: boolean; error?: string }>;
       windowExitFullscreen: () => Promise<{ ok: boolean }>;
       screenLockIdleSec: () => Promise<{ ok: boolean; sec?: number; error?: string }>;
-      transferExport: (req: { data: any; defaultName?: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
+      transferExport: (req: { data: any; defaultName?: string; password?: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
       transferImport: () => Promise<
-        | { ok: true; path: string; data: any }
+        | { ok: true; path: string; data?: any; encrypted?: boolean; envelope?: any }
         | { ok: false; path?: string; data?: any; error?: string }
+      >;
+      transferDecryptExport: (req: { envelope: any; password: string }) => Promise<
+        | { ok: true; data: any }
+        | { ok: false; error?: string }
       >;
       transferImportSshConfig: () => Promise<
         | { ok: true; path: string; sessions: any[] }

@@ -133,20 +133,88 @@ export function App() {
   const [screenLockDraftMin, setScreenLockDraftMin] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [savedIdentities, setSavedIdentities] = useState<string[]>(() => {
+  const [savedIdentities, setSavedIdentities] = useState<import("./models").UserIdentity[]>(() => {
     try {
       const raw = localStorage.getItem("dmterm:identities");
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item: any, idx: number) => {
+            if (typeof item === "string") {
+              return { id: `id_legacy_${idx}_${item}`, name: item, username: item };
+            }
+            return item;
+          });
+        }
+      }
     } catch {}
-    return ["root", "admin", "user", "astra"];
+    return [
+      { id: "id_root", name: "root", username: "root" },
+      { id: "id_admin", name: "admin", username: "admin" },
+      { id: "id_user", name: "user", username: "user" },
+      { id: "id_astra", name: "astra", username: "astra" }
+    ];
   });
 
   const refreshIdentities = useCallback(() => {
     try {
       const raw = localStorage.getItem("dmterm:identities");
-      if (raw) setSavedIdentities(JSON.parse(raw));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setSavedIdentities(
+            parsed.map((item: any, idx: number) =>
+              typeof item === "string" ? { id: `id_legacy_${idx}_${item}`, name: item, username: item } : item
+            )
+          );
+        }
+      }
     } catch {}
   }, []);
+
+  // Global KeepAlive interval (ServerAliveInterval)
+  const [globalServerAliveInterval, setGlobalServerAliveInterval] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem("dmterm:serverAliveInterval");
+      if (raw) {
+        const n = parseInt(raw, 10);
+        if (!isNaN(n) && n > 0) return n;
+      }
+    } catch {}
+    return 60;
+  });
+  const [serverAliveModalOpen, setServerAliveModalOpen] = useState(false);
+  const [serverAliveDraftSec, setServerAliveDraftSec] = useState(60);
+
+  // Export & Decrypt Import modals
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportMode, setExportMode] = useState<"plain" | "encrypted">("plain");
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportPasswordConfirm, setExportPasswordConfirm] = useState("");
+  const [showExportPassword, setShowExportPassword] = useState(false);
+  const [exportModalError, setExportModalError] = useState<string | null>(null);
+
+  const [decryptImportModal, setDecryptImportModal] = useState<{ envelope: any; path: string } | null>(null);
+  const [decryptImportPassword, setDecryptImportPassword] = useState("");
+  const [showDecryptPassword, setShowDecryptPassword] = useState(false);
+  const [decryptImportError, setDecryptImportError] = useState<string | null>(null);
+  const [decryptImportLoading, setDecryptImportLoading] = useState(false);
+
+  // Group batch credentials modals
+  const [assignBatchPasswordModal, setAssignBatchPasswordModal] = useState<{
+    pathKey: string;
+    leafName: string;
+    count: number;
+  } | null>(null);
+  const [batchPasswordVal, setBatchPasswordVal] = useState("");
+  const [showBatchPassword, setShowBatchPassword] = useState(false);
+
+  const [assignBatchKeyModal, setAssignBatchKeyModal] = useState<{
+    pathKey: string;
+    leafName: string;
+    count: number;
+  } | null>(null);
+  const [batchKeyVal, setBatchKeyVal] = useState("");
 
   const refreshIdentityCandidates = useCallback(async () => {
     try {
@@ -2569,7 +2637,7 @@ export function App() {
     if (res?.ok) cancelTransferMode();
   };
 
-  const exportAllConfig = async () => {
+  const exportAllConfig = async (password?: string) => {
     const exportSessions = sessions.map((s) => {
       const out: any = { ...s };
       delete out.password;
@@ -2588,15 +2656,17 @@ export function App() {
       exportedAt: new Date().toISOString(),
       groups: exportGroups,
       sessions: exportSessions,
-      workspaces: workspaces || []
+      workspaces: workspaces || [],
+      identities: savedIdentities || []
     };
 
     const res = await window.api.transferExport({
       data: payload,
-      defaultName: `dmterm-export-${new Date().toISOString().slice(0, 10)}.json`
+      defaultName: `dmterm-export-${new Date().toISOString().slice(0, 10)}.json`,
+      password: password?.trim() ? password.trim() : undefined
     });
     if (res?.ok) {
-      setToast("Конфигурация успешно экспортирована");
+      setToast(password?.trim() ? "Конфигурация успешно экспортирована (с паролем)" : "Конфигурация успешно экспортирована");
       window.setTimeout(() => setToast(""), 2200);
     } else if (res?.error && res.error !== "cancelled") {
       setToast(`Ошибка экспорта: ${res.error}`);
@@ -2699,6 +2769,12 @@ export function App() {
         setToast(`Не удалось разобрать файл: нужен JSON DMTerm или OpenSSH config${hint}`);
         window.setTimeout(() => setToast(""), 3800);
       }
+      return;
+    }
+    if (res.encrypted && res.envelope) {
+      setDecryptImportModal({ envelope: res.envelope, path: res.path || "" });
+      setDecryptImportPassword("");
+      setDecryptImportError(null);
       return;
     }
     if (!res.data) return;
@@ -2989,7 +3065,11 @@ export function App() {
                 className="topMenuItem"
                 onClick={() => {
                   setTopMenuOpen(null);
-                  void exportAllConfig();
+                  setShowExportModal(true);
+                  setExportMode("plain");
+                  setExportPassword("");
+                  setExportPasswordConfirm("");
+                  setExportModalError(null);
                 }}
               >
                 Экспорт конфигурации (JSON)…
@@ -3131,6 +3211,16 @@ export function App() {
                 }}
               >
                 Автоблокировка экрана ({screenLockMinutes === 0 ? "откл." : `${screenLockMinutes} мин`})…
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  setServerAliveDraftSec(globalServerAliveInterval);
+                  setServerAliveModalOpen(true);
+                }}
+              >
+                Таймаут сессии SSH (KeepAlive: ${globalServerAliveInterval}с)…
               </button>
               <div className="topMenuSep" />
               <button
@@ -3665,6 +3755,402 @@ export function App() {
         onKeysChanged={() => void refreshIdentityCandidates()}
         setToast={setToast}
       />
+      {/* Modal: Export Config (Plain vs Encrypted) */}
+      {showExportModal && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modalTitle">
+              <b>Экспорт конфигурации</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Выберите формат экспорта сессий и настроек
+              </span>
+            </div>
+
+            {exportModalError && (
+              <div style={{ color: "rgba(255,77,79,0.9)", fontSize: 12, margin: "6px 0" }}>
+                {exportModalError}
+              </div>
+            )}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, margin: "14px 0" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="radio"
+                  name="exportMode"
+                  checked={exportMode === "plain"}
+                  onChange={() => setExportMode("plain")}
+                />
+                <div>
+                  <div style={{ fontWeight: 500, fontSize: 13 }}>Обычный JSON (без шифрования)</div>
+                  <div className="muted" style={{ fontSize: 11 }}>Конфигурация сохраняется в открытом виде</div>
+                </div>
+              </label>
+
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="radio"
+                  name="exportMode"
+                  checked={exportMode === "encrypted"}
+                  onChange={() => setExportMode("encrypted")}
+                />
+                <div>
+                  <div style={{ fontWeight: 500, fontSize: 13 }}>Зашифрованный JSON (с паролем)</div>
+                  <div className="muted" style={{ fontSize: 11 }}>Файл защищается надежным шифрованием AES-256-GCM</div>
+                </div>
+              </label>
+
+              {exportMode === "encrypted" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6, paddingLeft: 22 }}>
+                  <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 6, padding: "0 8px" }}>
+                    <input
+                      type={showExportPassword ? "text" : "password"}
+                      placeholder="Пароль для шифрования"
+                      value={exportPassword}
+                      onChange={(e) => setExportPassword(e.target.value)}
+                      style={{ flex: 1, background: "transparent", border: "none", color: "inherit", padding: "6px 0", outline: "none" }}
+                    />
+                    <button
+                      type="button"
+                      className="btn icon"
+                      onClick={() => setShowExportPassword((v) => !v)}
+                      style={{ background: "none", border: "none", cursor: "pointer", opacity: 0.7 }}
+                    >
+                      {showExportPassword ? "👁️" : "👁️‍🗨️"}
+                    </button>
+                  </div>
+
+                  <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 6, padding: "0 8px" }}>
+                    <input
+                      type={showExportPassword ? "text" : "password"}
+                      placeholder="Повторите пароль"
+                      value={exportPasswordConfirm}
+                      onChange={(e) => setExportPasswordConfirm(e.target.value)}
+                      style={{ flex: 1, background: "transparent", border: "none", color: "inherit", padding: "6px 0", outline: "none" }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="modalActions" style={{ marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setShowExportModal(false)}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  if (exportMode === "encrypted") {
+                    if (!exportPassword.trim()) {
+                      setExportModalError("Введите пароль для шифрования");
+                      return;
+                    }
+                    if (exportPassword !== exportPasswordConfirm) {
+                      setExportModalError("Пароли не совпадают");
+                      return;
+                    }
+                  }
+                  setShowExportModal(false);
+                  await exportAllConfig(exportMode === "encrypted" ? exportPassword : undefined);
+                }}
+              >
+                Экспортировать
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Decrypt Encrypted Import */}
+      {decryptImportModal && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 420 }}>
+            <div className="modalTitle">
+              <b>Зашифрованная конфигурация</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Файл защищен паролем. Введите пароль для импорта.
+              </span>
+            </div>
+
+            {decryptImportError && (
+              <div style={{ color: "rgba(255,77,79,0.9)", fontSize: 12, margin: "6px 0" }}>
+                {decryptImportError}
+              </div>
+            )}
+
+            <div style={{ margin: "14px 0" }}>
+              <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 6, padding: "0 8px" }}>
+                <input
+                  type={showDecryptPassword ? "text" : "password"}
+                  placeholder="Пароль для расшифровки"
+                  value={decryptImportPassword}
+                  onChange={(e) => setDecryptImportPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleDecryptImportSubmit();
+                  }}
+                  autoFocus
+                  style={{ flex: 1, background: "transparent", border: "none", color: "inherit", padding: "8px 0", outline: "none" }}
+                />
+                <button
+                  type="button"
+                  className="btn icon"
+                  onClick={() => setShowDecryptPassword((v) => !v)}
+                  style={{ background: "none", border: "none", cursor: "pointer", opacity: 0.7 }}
+                >
+                  {showDecryptPassword ? "👁️" : "👁️‍🗨️"}
+                </button>
+              </div>
+            </div>
+
+            <div className="modalActions">
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setDecryptImportModal(null)}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={decryptImportLoading || !decryptImportPassword.trim()}
+                onClick={async () => {
+                  setDecryptImportLoading(true);
+                  setDecryptImportError(null);
+                  try {
+                    const res = await window.api.transferDecryptExport({
+                      envelope: decryptImportModal.envelope,
+                      password: decryptImportPassword
+                    });
+                    if (!res.ok || !res.data) {
+                      setDecryptImportError(res.error || "Неверный пароль для расшифровки");
+                      return;
+                    }
+                    const out = await applyImportedSessionsPayload(res.data);
+                    setDecryptImportModal(null);
+                    setDecryptImportPassword("");
+                    if (!out.ok) {
+                      setToast("В расшифрованном файле нет сессий для импорта");
+                    } else {
+                      setToast(`Импорт успешно выполнен: ${out.count} хостов`);
+                    }
+                  } catch (e: any) {
+                    setDecryptImportError(e?.message || "Ошибка расшифровки");
+                  } finally {
+                    setDecryptImportLoading(false);
+                  }
+                }}
+              >
+                {decryptImportLoading ? "Расшифровка..." : "Расшифровать и импортировать"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: KeepAlive / ServerAliveInterval Setting */}
+      {serverAliveModalOpen && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modalTitle">
+              <b>Таймаут сессии SSH (ServerAliveInterval)</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Интервал проверки активности SSH сессии для защиты от разрыва при простое
+              </span>
+            </div>
+
+            <div style={{ margin: "14px 0" }}>
+              <div className="field">
+                <label>Интервал ServerAliveInterval (секунды):</label>
+                <input
+                  type="number"
+                  min="5"
+                  max="3600"
+                  value={serverAliveDraftSec}
+                  onChange={(e) => setServerAliveDraftSec(Math.max(5, parseInt(e.target.value, 10) || 60))}
+                  style={{ width: "100%" }}
+                />
+              </div>
+              <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+                По умолчанию 60 сек. Клиент SSH будет отправлять KeepAlive пакеты каждые {serverAliveDraftSec}с, сессия не будет разрываться при простое.
+              </div>
+            </div>
+
+            <div className="modalActions">
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setServerAliveModalOpen(false)}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setGlobalServerAliveInterval(serverAliveDraftSec);
+                  localStorage.setItem("dmterm:serverAliveInterval", String(serverAliveDraftSec));
+                  setServerAliveModalOpen(false);
+                  setToast(`Таймаут KeepAlive установлен: ${serverAliveDraftSec} сек`);
+                }}
+              >
+                Сохранить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Batch Assign Password */}
+      {assignBatchPasswordModal && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modalTitle">
+              <b>Назначить пароль на все хосты</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Ветка «{assignBatchPasswordModal.leafName}» ({assignBatchPasswordModal.count} хостов)
+              </span>
+            </div>
+
+            <div style={{ margin: "14px 0" }}>
+              <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 6, padding: "0 8px" }}>
+                <input
+                  type={showBatchPassword ? "text" : "password"}
+                  placeholder="Введите пароль для всех хостов ветки"
+                  value={batchPasswordVal}
+                  onChange={(e) => setBatchPasswordVal(e.target.value)}
+                  autoFocus
+                  style={{ flex: 1, background: "transparent", border: "none", color: "inherit", padding: "8px 0", outline: "none" }}
+                />
+                <button
+                  type="button"
+                  className="btn icon"
+                  onClick={() => setShowBatchPassword((v) => !v)}
+                  style={{ background: "none", border: "none", cursor: "pointer", opacity: 0.7 }}
+                >
+                  {showBatchPassword ? "👁️" : "👁️‍🗨️"}
+                </button>
+              </div>
+              <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+                Пароль будет сохранен в защищенное хранилище (Vault) и назначен для авторизации на всех хостах данной группы.
+              </div>
+            </div>
+
+            <div className="modalActions">
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setAssignBatchPasswordModal(null)}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={!batchPasswordVal.trim()}
+                onClick={async () => {
+                  const m = assignBatchPasswordModal;
+                  const targetList = sessionsInSubtree(sessions, m.pathKey);
+                  const targetIds = new Set(targetList.map((s) => s.id));
+                  const nextSessions = sessions.map((s) => {
+                    if (targetIds.has(s.id)) {
+                      return { ...s, authType: "password" as const };
+                    }
+                    return s;
+                  });
+                  await persist(nextSessions, groups);
+                  for (const s of targetList) {
+                    const uh = s.user ? `${s.user}@${s.host}` : s.host;
+                    if (vaultUnlocked) {
+                      void window.api.vaultSetSessionSecrets({
+                        sessionId: s.id,
+                        userHost: uh,
+                        password: batchPasswordVal
+                      });
+                    }
+                  }
+                  setAssignBatchPasswordModal(null);
+                  setBatchPasswordVal("");
+                  setToast(`Пароль назначен для ${targetList.length} хостов ветки «${m.leafName}»`);
+                }}
+              >
+                Применить пароль
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Batch Assign SSH Key */}
+      {assignBatchKeyModal && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modalTitle">
+              <b>Назначить SSH Key на все хосты</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Ветка «{assignBatchKeyModal.leafName}» ({assignBatchKeyModal.count} хостов)
+              </span>
+            </div>
+
+            <div style={{ margin: "14px 0" }}>
+              <div className="field">
+                <label>Выберите SSH ключ из доступных:</label>
+                <select
+                  value={batchKeyVal}
+                  onChange={(e) => setBatchKeyVal(e.target.value)}
+                  style={{ width: "100%", padding: "8px" }}
+                >
+                  {identityCandidates.map((k) => (
+                    <option key={k.path} value={k.path}>
+                      {k.name} ({k.path})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+                Выбранный ключ будет установлен для авторизации на всех хостах данной группы.
+              </div>
+            </div>
+
+            <div className="modalActions">
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setAssignBatchKeyModal(null)}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={!batchKeyVal}
+                onClick={async () => {
+                  const m = assignBatchKeyModal;
+                  const targetList = sessionsInSubtree(sessions, m.pathKey);
+                  const targetIds = new Set(targetList.map((s) => s.id));
+                  const nextSessions = sessions.map((s) => {
+                    if (targetIds.has(s.id)) {
+                      return { ...s, authType: "privateKey" as const, identityFile: batchKeyVal };
+                    }
+                    return s;
+                  });
+                  await persist(nextSessions, groups);
+                  setAssignBatchKeyModal(null);
+                  setBatchKeyVal("");
+                  setToast(`SSH ключ назначен для ${targetList.length} хостов ветки «${m.leafName}»`);
+                }}
+              >
+                Применить SSH ключ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <KeychainIdentitiesModal
         open={keychainIdentitiesOpen}
         onClose={() => {
@@ -3672,6 +4158,7 @@ export function App() {
           refreshIdentities();
         }}
         identities={savedIdentities}
+        identityCandidates={identityCandidates}
         onSaveIdentities={(items) => {
           setSavedIdentities(items);
           localStorage.setItem("dmterm:identities", JSON.stringify(items));
@@ -3902,6 +4389,47 @@ export function App() {
                 }}
               >
                 Мульти режим
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  const leaf = gm.pathKey.split("|").pop()?.trim() || gm.pathKey;
+                  const branchSessions = sessionsInSubtree(sessions, gm.pathKey);
+                  setBatchPasswordVal("");
+                  setShowBatchPassword(false);
+                  setAssignBatchPasswordModal({
+                    pathKey: gm.pathKey,
+                    leafName: leaf,
+                    count: branchSessions.length
+                  });
+                }}
+              >
+                Назначить пароль на все хосты…
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  const leaf = gm.pathKey.split("|").pop()?.trim() || gm.pathKey;
+                  const branchSessions = sessionsInSubtree(sessions, gm.pathKey);
+                  setBatchKeyVal(identityCandidates[0]?.path || "");
+                  setAssignBatchKeyModal({
+                    pathKey: gm.pathKey,
+                    leafName: leaf,
+                    count: branchSessions.length
+                  });
+                }}
+              >
+                Назначить SSH Key на все хосты…
               </button>
               <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "6px 0" }} />
               <button
@@ -4222,6 +4750,39 @@ export function App() {
                       />
                     </div>
                   </div>
+                  <div className="field" style={{ marginBottom: 6 }}>
+                    <label>Профиль (Identity)</label>
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        if (val === "__new__") {
+                          setKeychainIdentitiesOpen(true);
+                          return;
+                        }
+                        const idObj = savedIdentities.find((i) => i.id === val);
+                        if (idObj) {
+                          setDraft((d) => ({
+                            ...d,
+                            user: idObj.username,
+                            password: idObj.password || d.password,
+                            identityFile: idObj.identityFile || undefined,
+                            authType: idObj.identityFile ? "privateKey" : "password"
+                          }));
+                          setToast(`Применен профиль «${idObj.name}»`);
+                        }
+                      }}
+                    >
+                      <option value="">-- Выбрать сохраненный профиль --</option>
+                      {savedIdentities.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.name} ({i.username})
+                        </option>
+                      ))}
+                      <option value="__new__">+ Создать новый профиль…</option>
+                    </select>
+                  </div>
                   <div className="row cols2">
                     <div className="field">
                       <label>User</label>
@@ -4233,7 +4794,7 @@ export function App() {
                       />
                       <datalist id="dmterm-identities-list">
                         {savedIdentities.map((u) => (
-                          <option key={u} value={u} />
+                          <option key={u.id} value={u.username} />
                         ))}
                       </datalist>
                     </div>
@@ -4458,27 +5019,29 @@ export function App() {
                   })()}
                 </>
               )}
-              <button
-                type="button"
-                className={`tabActionBtn ${isTabBroadcast ? "broadcastActive" : ""}`}
-                onClick={toggleBroadcast}
-                title={
-                  isTabBroadcast
-                    ? "Синхронный ввод (Broadcast input) включен во все терминалы вкладки (Ctrl+Alt+B)"
-                    : "Включить Broadcast input во все терминалы вкладки (Ctrl+Alt+B)"
-                }
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "middle" }}>
-                  <path d="M4 12h7" />
-                  <path d="M11 12l6-6" />
-                  <path d="M11 12l6 6" />
-                  <circle cx="19" cy="6" r="2.5" fill="currentColor" />
-                  <circle cx="19" cy="18" r="2.5" fill="currentColor" />
-                  <circle cx="3" cy="12" r="2" fill="currentColor" />
-                </svg>
-                <span>{isTabBroadcast ? "Broadcast: ВКЛ" : "Broadcast"}</span>
-                <span style={{ fontSize: 10, opacity: 0.65, marginLeft: 3, padding: "1px 4px", background: "rgba(255,255,255,0.08)", borderRadius: 3 }}>Ctrl Alt B</span>
-              </button>
+              {(activeTab?.panes?.length ?? 0) > 1 && (
+                <button
+                  type="button"
+                  className={`tabActionBtn ${isTabBroadcast ? "broadcastActive" : ""}`}
+                  onClick={toggleBroadcast}
+                  title={
+                    isTabBroadcast
+                      ? "Синхронный ввод (Broadcast input) включен во все терминалы вкладки (Ctrl+Alt+B)"
+                      : "Включить Broadcast input во все терминалы вкладки (Ctrl+Alt+B)"
+                  }
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "middle" }}>
+                    <path d="M4 12h7" />
+                    <path d="M11 12l6-6" />
+                    <path d="M11 12l6 6" />
+                    <circle cx="19" cy="6" r="2.5" fill="currentColor" />
+                    <circle cx="19" cy="18" r="2.5" fill="currentColor" />
+                    <circle cx="3" cy="12" r="2" fill="currentColor" />
+                  </svg>
+                  <span>{isTabBroadcast ? "Broadcast: ВКЛ" : "Broadcast"}</span>
+                  <span style={{ fontSize: 10, opacity: 0.65, marginLeft: 3, padding: "1px 4px", background: "rgba(255,255,255,0.08)", borderRadius: 3 }}>Ctrl Alt B</span>
+                </button>
+              )}
             </div>
           )}
         </div>
