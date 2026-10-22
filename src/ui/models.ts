@@ -15,6 +15,14 @@ export type LocalForwardConfig = {
   remotePort: string;
 };
 
+export type UserIdentity = {
+  id: string;
+  name: string;
+  username: string;
+  password?: string;
+  identityFile?: string;
+};
+
 export type Session = {
   id: string;
   kind?: string;
@@ -35,6 +43,7 @@ export type Session = {
   forwardAgent?: boolean;
   serverAliveInterval?: number;
   serverAliveCountMax?: number;
+  globalServerAliveInterval?: number;
   jumpProxies?: JumpProxyConfig[];
   localForwardsList?: LocalForwardConfig[];
   authType?: "password" | "privateKey" | "agent";

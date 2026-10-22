@@ -1390,14 +1390,37 @@ ipcMain.handle("screenLock:idleSec", async () => {
   }
 });
 
-ipcMain.handle("transfer:export", async (_evt, { data, defaultName }) => {
+ipcMain.handle("transfer:export", async (_evt, { data, defaultName, password }) => {
   try {
-    const result = await dialog.showSaveDialog({
-      defaultPath: defaultName || "dmterm-export.json",
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+    const defaultPath = path.join(realUserHomeDir(), defaultName || "dmterm-export.json");
+    const result = await dialog.showSaveDialog(win || undefined, {
+      defaultPath,
       filters: [{ name: "JSON", extensions: ["json"] }]
     });
     if (result.canceled || !result.filePath) return { ok: false, error: "cancelled" };
-    await fs.writeFile(result.filePath, JSON.stringify(data, null, 2), "utf8");
+    let contentToSave;
+    if (password && typeof password === "string" && password.trim().length > 0) {
+      const salt = crypto.randomBytes(16);
+      const iv = crypto.randomBytes(12);
+      const key = crypto.scryptSync(password.trim(), salt, 32);
+      const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+      const jsonStr = JSON.stringify(data);
+      const ciphertext = Buffer.concat([cipher.update(jsonStr, "utf8"), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      const envelope = {
+        kind: "dmterm-encrypted-export",
+        version: 1,
+        salt: salt.toString("base64"),
+        iv: iv.toString("base64"),
+        tag: tag.toString("base64"),
+        ciphertext: ciphertext.toString("base64")
+      };
+      contentToSave = JSON.stringify(envelope, null, 2);
+    } else {
+      contentToSave = JSON.stringify(data, null, 2);
+    }
+    await fs.writeFile(result.filePath, contentToSave, "utf8");
     return { ok: true, path: result.filePath };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
@@ -1422,6 +1445,9 @@ ipcMain.handle("transfer:import", async () => {
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       try {
         const parsed = JSON.parse(raw);
+        if (parsed && parsed.kind === "dmterm-encrypted-export") {
+          return { ok: true, path: filePath, encrypted: true, envelope: parsed };
+        }
         const data = Array.isArray(parsed) ? { sessions: parsed } : parsed;
         return { ok: true, path: filePath, data };
       } catch {
@@ -1437,6 +1463,27 @@ ipcMain.handle("transfer:import", async () => {
     return { ok: false, error: "unknown_format", path: filePath };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("transfer:decryptExport", async (_evt, { envelope, password }) => {
+  try {
+    if (!envelope || envelope.kind !== "dmterm-encrypted-export") {
+      return { ok: false, error: "Неверный формат зашифрованного файла" };
+    }
+    const salt = Buffer.from(envelope.salt, "base64");
+    const iv = Buffer.from(envelope.iv, "base64");
+    const tag = Buffer.from(envelope.tag, "base64");
+    const ciphertext = Buffer.from(envelope.ciphertext, "base64");
+    const key = crypto.scryptSync(String(password || "").trim(), salt, 32);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    const parsed = JSON.parse(decrypted.toString("utf8"));
+    const data = Array.isArray(parsed) ? { sessions: parsed } : parsed;
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: "Неверный пароль для расшифровки файла" };
   }
 });
 
@@ -1829,8 +1876,10 @@ ipcMain.handle("pty:start", async (_evt, req) => {
         for (const d of dfs) args.push("-D", d);
       }
       if (session.forwardAgent) args.push("-A");
-      if (session.serverAliveInterval) args.push("-o", `ServerAliveInterval=${session.serverAliveInterval}`);
-      if (session.serverAliveCountMax) args.push("-o", `ServerAliveCountMax=${session.serverAliveCountMax}`);
+      const aliveInterval = session.serverAliveInterval || session.globalServerAliveInterval || 60;
+      args.push("-o", `ServerAliveInterval=${aliveInterval}`);
+      const aliveCountMax = session.serverAliveCountMax ?? 3;
+      args.push("-o", `ServerAliveCountMax=${aliveCountMax}`);
       if (session.forwardX11) args.push("-X");
       if (session.forwardX11Trusted) args.push("-Y");
       const target = session.user ? `${session.user}@${session.host}` : session.host;

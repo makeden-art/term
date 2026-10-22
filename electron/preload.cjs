@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("api", {
   screenLockIdleSec: () => ipcRenderer.invoke("screenLock:idleSec"),
   transferExport: (req) => ipcRenderer.invoke("transfer:export", req),
   transferImport: () => ipcRenderer.invoke("transfer:import"),
+  transferDecryptExport: (req) => ipcRenderer.invoke("transfer:decryptExport", req),
   transferImportSshConfig: () => ipcRenderer.invoke("transfer:importSshConfig"),
   ptyStart: (req) => ipcRenderer.invoke("pty:start", req),
   ptyWrite: (req) => ipcRenderer.invoke("pty:write", req),
