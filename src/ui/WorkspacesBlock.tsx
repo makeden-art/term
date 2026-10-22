@@ -102,31 +102,35 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
 
   return (
     <>
-      <div className="card row" style={{ marginBottom: 8 }}>
+      <div className="card row" style={{ marginBottom: 8, boxSizing: "border-box" }}>
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             cursor: "pointer",
-            userSelect: "none"
+            userSelect: "none",
+            gap: 8,
+            minWidth: 0
           }}
           onClick={() => setCollapsed((v) => !v)}
         >
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <span className="icon" style={{ fontSize: 11 }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0, flex: "1 1 auto", overflow: "hidden" }}>
+            <span className="icon" style={{ fontSize: 11, flexShrink: 0 }}>
               {collapsed ? "▸" : "▾"}
             </span>
-            <span style={{ fontSize: 13, fontWeight: 600 }}>🗂️ Рабочие пространства</span>
-            <span className="miniBadge" style={{ fontSize: 10, padding: "1px 6px" }}>
+            <span style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              🗂️ Рабочие пространства
+            </span>
+            <span className="miniBadge" style={{ fontSize: 10, padding: "1px 6px", flexShrink: 0 }}>
               {workspaces.length}
             </span>
           </div>
-          <div style={{ display: "flex", gap: 4 }} onClick={(e) => e.stopPropagation()}>
+          <div style={{ display: "flex", gap: 4, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               className="iconBtn"
-              style={{ padding: "2px 6px", fontSize: 12 }}
+              style={{ padding: "2px 7px", fontSize: 12, flexShrink: 0 }}
               onClick={openCreateModal}
               title="Создать новое рабочее пространство"
             >
