@@ -2714,10 +2714,33 @@ export function App() {
     };
   };
 
+  /** Проверка на идентичность/дубликат сессии */
+  const isDuplicateSession = (imported: any, existingList: Session[]): boolean => {
+    const impHost = String(imported.host || "").trim().toLowerCase();
+    const impPort = Number(imported.port) || 22;
+    const impUser = String(imported.user || "").trim().toLowerCase();
+    const impGroup = String(imported.group || "").trim().toLowerCase();
+    const impName = String(imported.name || "").trim().toLowerCase();
+
+    return existingList.some((s) => {
+      if (imported.id && s.id === imported.id) return true;
+      const sHost = String(s.host || "").trim().toLowerCase();
+      const sPort = Number(s.port) || 22;
+      const sUser = String(s.user || "").trim().toLowerCase();
+      const sGroup = String(s.group || "").trim().toLowerCase();
+      const sName = String(s.name || "").trim().toLowerCase();
+
+      if (impHost && sHost && impHost === sHost && impPort === sPort && impUser === sUser && impGroup === sGroup) {
+        if (!impName || !sName || impName === sName) return true;
+      }
+      return false;
+    });
+  };
+
   /** Импорт сессий из экспорта DMTerm/AstraTerm или фрагмента конфига `{ version?, groups?, sessions? }`. */
   const applyImportedSessionsPayload = async (
     data: any
-  ): Promise<{ ok: true; count: number; mergedGroups: number } | { ok: false; reason: string }> => {
+  ): Promise<{ ok: true; count: number; mergedGroups: number; skipped?: number } | { ok: false; reason: string }> => {
     if (!data || typeof data !== "object") return { ok: false, reason: "empty" };
     if (data.kind === "dmterm-commands") return { ok: false, reason: "commands_file" };
 
@@ -2745,9 +2768,20 @@ export function App() {
       });
     }
 
+    // Filter out duplicates (Ticket #63)
+    const nonDuplicateList: any[] = [];
+    let skippedDuplicates = 0;
+    for (const raw of sessionList) {
+      if (isDuplicateSession(raw, sessions) || isDuplicateSession(raw, nonDuplicateList)) {
+        skippedDuplicates++;
+      } else {
+        nonDuplicateList.push(raw);
+      }
+    }
+
     const existingIds = new Set(sessions.map((s) => s.id));
     const makeId = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const importedSessions: Session[] = sessionList.map((s) => mapImportedRawSession(s, existingIds, makeId));
+    const importedSessions: Session[] = nonDuplicateList.map((s) => mapImportedRawSession(s, existingIds, makeId));
 
     const nextSessions = [...sessions, ...importedSessions];
     const nextGroups = [
@@ -2758,7 +2792,7 @@ export function App() {
       ])
     ];
     await persist(nextSessions, nextGroups);
-    return { ok: true, count: importedSessions.length, mergedGroups: groupFromData.length };
+    return { ok: true, count: importedSessions.length, mergedGroups: groupFromData.length, skipped: skippedDuplicates };
   };
 
   const doImport = async () => {
@@ -2838,7 +2872,26 @@ export function App() {
     const existingIds = new Set(sessions.map((s) => s.id));
     const makeId = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-    const importedSessions: Session[] = rawList.map((s) => {
+    // Filter out duplicate hosts from ssh config (Ticket #63)
+    const nonDuplicateRaw: any[] = [];
+    let skippedDuplicates = 0;
+    for (const s of rawList) {
+      const candidate = { ...s, group: targetGroup };
+      if (isDuplicateSession(candidate, sessions) || isDuplicateSession(candidate, nonDuplicateRaw)) {
+        skippedDuplicates++;
+      } else {
+        nonDuplicateRaw.push(s);
+      }
+    }
+
+    if (nonDuplicateRaw.length === 0 && rawList.length > 0) {
+      setSshImportModal(null);
+      setToast(`Все хосты (${rawList.length}) уже добавлены в список, дубликаты пропущены.`);
+      window.setTimeout(() => setToast(""), 3000);
+      return;
+    }
+
+    const importedSessions: Session[] = nonDuplicateRaw.map((s) => {
       const mapped = mapImportedRawSession(s, existingIds, makeId);
       mapped.group = targetGroup;
       delete (mapped as any).subgroup;

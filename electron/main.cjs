@@ -2699,13 +2699,19 @@ ipcMain.handle("logs:read", async (_evt, { logId }) => {
   }
 });
 
-ipcMain.handle("logs:delete", async (_evt, { logId }) => {
+ipcMain.handle("logs:delete", async (_evt, { logId, logIds }) => {
   try {
-    if (!logId) return { ok: false, error: "Missing logId" };
     const logsDir = getSessionLogsDir();
-    const filePath = path.join(logsDir, `${logId}.dmterm_log`);
-    await fs.unlink(filePath);
-    return { ok: true };
+    const ids = Array.isArray(logIds) ? logIds : logId ? [logId] : [];
+    if (ids.length === 0) return { ok: false, error: "Missing logId" };
+    for (const id of ids) {
+      const cleanId = path.basename(String(id || ""));
+      const filePath = path.join(logsDir, `${cleanId}.dmterm_log`);
+      try {
+        await fs.unlink(filePath);
+      } catch {}
+    }
+    return { ok: true, count: ids.length };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
