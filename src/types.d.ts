@@ -111,7 +111,7 @@ declare global {
         };
         error?: string;
       }>;
-      logsDelete: (req: { logId: string }) => Promise<{ ok: boolean; error?: string }>;
+      logsDelete: (req: { logId?: string; logIds?: string[] }) => Promise<{ ok: boolean; count?: number; error?: string }>;
       logsClear: (req?: { sessionId?: string }) => Promise<{ ok: boolean; error?: string }>;
     };
   }

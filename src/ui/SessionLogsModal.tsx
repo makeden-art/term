@@ -59,6 +59,27 @@ export function SessionLogsModal({
   const [inLogSearch, setInLogSearch] = useState<string>("");
   const [toast, setToast] = useState<string>("");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [selectedLogIds, setSelectedLogIds] = useState<Set<string>>(new Set());
+
+  const handleDeleteSelected = async () => {
+    if (selectedLogIds.size === 0) return;
+    if (!window.confirm(`Удалить выбранные записи (${selectedLogIds.size} шт.)?`)) return;
+    const res = await window.api.logsDelete({ logIds: Array.from(selectedLogIds) });
+    if (res?.ok) {
+      setToast(`Удалено записей: ${res.count || selectedLogIds.size}`);
+      window.setTimeout(() => setToast(""), 1500);
+      setSelectedLogIds(new Set());
+      void loadLogs();
+    }
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedLogIds.size === filteredLogs.length && filteredLogs.length > 0) {
+      setSelectedLogIds(new Set());
+    } else {
+      setSelectedLogIds(new Set(filteredLogs.map((l) => l.id)));
+    }
+  };
 
   useEffect(() => {
     if (initialSessionId) {
@@ -288,15 +309,37 @@ export function SessionLogsModal({
           <button type="button" className="btn secondary" style={{ fontSize: 12, padding: "4px 10px" }} onClick={loadLogs}>
             ⟳ Обновить
           </button>
+          {filteredLogs.length > 0 && (
+            <button
+              type="button"
+              className="btn secondary"
+              style={{ fontSize: 11, padding: "4px 8px" }}
+              onClick={toggleSelectAll}
+              title="Выбрать все записи"
+            >
+              {selectedLogIds.size === filteredLogs.length && filteredLogs.length > 0 ? "Снять выбор" : "Выбрать все"}
+            </button>
+          )}
+          {selectedLogIds.size > 0 && (
+            <button
+              type="button"
+              className="btn danger"
+              style={{ fontSize: 11, padding: "4px 10px", background: "rgba(255, 77, 79, 0.25)", borderColor: "#ff4d4f" }}
+              onClick={handleDeleteSelected}
+              title="Удалить выбранные записи"
+            >
+              🗑️ Удалить выбранные ({selectedLogIds.size})
+            </button>
+          )}
           {logs.length > 0 && (
             <button
               type="button"
               className="btn secondary"
               style={{ fontSize: 12, padding: "4px 10px", color: "#f87171" }}
               onClick={handleClearAll}
-              title="Очистить все записи"
+              title="Очистить все записи для текущего фильтра"
             >
-              🗑️ Очистить
+              Очистить все…
             </button>
           )}
         </div>
@@ -329,6 +372,7 @@ export function SessionLogsModal({
             ) : (
               filteredLogs.map((log) => {
                 const isSelected = selectedLogId === log.id;
+                const isChecked = selectedLogIds.has(log.id);
                 return (
                   <div
                     key={log.id}
@@ -339,24 +383,55 @@ export function SessionLogsModal({
                       cursor: "pointer",
                       display: "flex",
                       flexDirection: "column",
-                      gap: 2,
-                      background: isSelected ? "rgba(78, 161, 255, 0.2)" : "rgba(255,255,255,0.02)",
-                      border: isSelected ? "1px solid rgba(78, 161, 255, 0.5)" : "1px solid transparent"
+                      gap: 4,
+                      background: isSelected ? "rgba(78, 161, 255, 0.2)" : isChecked ? "rgba(78, 161, 255, 0.08)" : "rgba(255,255,255,0.02)",
+                      border: isSelected ? "1px solid rgba(78, 161, 255, 0.5)" : isChecked ? "1px solid rgba(78, 161, 255, 0.3)" : "1px solid transparent"
                     }}
                     onClick={() => setSelectedLogId(log.id)}
                   >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                      <span style={{ fontWeight: 600, fontSize: 12 }}>
-                        {log.sessionName || log.host}
-                      </span>
-                      <span className="muted" style={{ fontSize: 10 }}>
-                        {formatDuration(log.durationSec)}
-                      </span>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            e.stopPropagation();
+                            setSelectedLogIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(log.id)) next.delete(log.id);
+                              else next.add(log.id);
+                              return next;
+                            });
+                          }}
+                          style={{ cursor: "pointer", flexShrink: 0 }}
+                          title="Отметить для удаления"
+                        />
+                        <span style={{ fontWeight: 600, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {log.sessionName || log.host}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                        <span className="muted" style={{ fontSize: 10 }}>
+                          {formatDuration(log.durationSec)}
+                        </span>
+                        <button
+                          type="button"
+                          className="iconBtn"
+                          style={{ padding: "1px 5px", fontSize: 11, color: "#f87171", opacity: 0.8 }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDelete(log.id);
+                          }}
+                          title="Удалить эту запись"
+                        >
+                          🗑️
+                        </button>
+                      </div>
                     </div>
-                    <div className="muted" style={{ fontSize: 11 }}>
+                    <div className="muted" style={{ fontSize: 11, paddingLeft: 22 }}>
                       {log.user ? `${log.user}@` : ""}{log.host}
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 2 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 2, paddingLeft: 22 }}>
                       <span className="muted" style={{ fontSize: 10 }}>
                         {formatDate(log.startTime)}
                       </span>

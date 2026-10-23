@@ -102,7 +102,18 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
 
   return (
     <>
-      <div className="card row" style={{ marginBottom: 8, boxSizing: "border-box" }}>
+      <div
+        className="card row"
+        style={{
+          margin: "0 8px 8px 8px",
+          padding: "8px 10px",
+          minWidth: 0,
+          maxWidth: "calc(100% - 16px)",
+          width: "calc(100% - 16px)",
+          boxSizing: "border-box",
+          overflow: "hidden"
+        }}
+      >
         <div
           style={{
             display: "flex",
@@ -111,7 +122,10 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
             cursor: "pointer",
             userSelect: "none",
             gap: 8,
-            minWidth: 0
+            minWidth: 0,
+            maxWidth: "100%",
+            width: "100%",
+            boxSizing: "border-box"
           }}
           onClick={() => setCollapsed((v) => !v)}
         >
@@ -140,7 +154,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
         </div>
 
         {!collapsed && (
-          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4, minWidth: 0, maxWidth: "100%", width: "100%", boxSizing: "border-box", overflow: "hidden" }}>
             {workspaces.length === 0 ? (
               <div className="muted" style={{ fontSize: 11, padding: "4px 2px" }}>
                 Нет сохранённых пространств. Нажмите <b>+</b> для создания набора серверов.
@@ -200,6 +214,11 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                       alignItems: "center",
                       justifyContent: "space-between",
                       gap: 6,
+                      minWidth: 0,
+                      maxWidth: "100%",
+                      width: "100%",
+                      boxSizing: "border-box",
+                      overflow: "hidden",
                       cursor: "grab",
                       borderTop: dragOverWsId === ws.id ? "2px solid #4ea1ff" : "1px solid transparent",
                       opacity: draggedWsId === ws.id ? 0.4 : 1,
@@ -237,7 +256,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 3, flex: "0 0 auto" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
                       <button
                         type="button"
                         className="iconBtn"
