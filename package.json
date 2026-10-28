@@ -1,7 +1,7 @@
 {
   "name": "dmterm",
   "private": true,
-  "version": "0.1.31",
+  "version": "0.1.32",
   "description": "Portable SSH tabs + SFTP panel (Electron + xterm).",
   "author": "makeden",
   "license": "MIT",
@@ -69,6 +69,7 @@
         "portable"
       ],
       "artifactName": "${productName}-${version}-${arch}.${ext}"
-    }
+    },
+    "npmRebuild": false
   }
 }

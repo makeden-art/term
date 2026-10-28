@@ -118,18 +118,24 @@ select {
 }
 
 .sidebar {
-  display: grid;
-  grid-template-rows: auto auto 1fr auto;
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px 10px 12px 12px;
   min-height: 0;
+  height: 100%;
   min-width: 300px;
   /* Развернутый сайдбар — узкая колонка (~как раньше 350px), без растягивания на весь экран */
   max-width: min(380px, 92vw);
   width: max-content;
   overflow-x: hidden;
   overflow-y: hidden;
-  justify-items: stretch;
+  box-sizing: border-box;
+}
+
+.sidebar:not(.compact) > .brand,
+.sidebar:not(.compact) > .localConnectionCard {
+  flex-shrink: 0;
 }
 
 .sidebar.compact {
@@ -157,6 +163,7 @@ select {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .compactSessions {
@@ -886,6 +893,7 @@ select {
   align-content: start;
   grid-auto-rows: max-content;
   min-height: 0;
+  flex: 1 1 0;
   min-width: 0;
   width: 100%;
   max-width: 100%;
