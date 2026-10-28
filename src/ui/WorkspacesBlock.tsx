@@ -154,7 +154,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
         </div>
 
         {!collapsed && (
-          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4, minWidth: 0, maxWidth: "100%", width: "100%", boxSizing: "border-box", maxHeight: "180px", overflowY: "auto", overflowX: "hidden", paddingRight: 4 }}>
+          <div className="workspacesScrollList" style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4, minWidth: 0, maxWidth: "100%", width: "100%", boxSizing: "border-box", maxHeight: "200px", overflowY: "auto", overflowX: "hidden", paddingRight: 4, scrollbarWidth: "thin" }}>
             {workspaces.length === 0 ? (
               <div className="muted" style={{ fontSize: 11, padding: "4px 2px" }}>
                 Нет сохранённых пространств. Нажмите <b>+</b> для создания набора серверов.
@@ -220,6 +220,8 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                       boxSizing: "border-box",
                       overflow: "hidden",
                       cursor: "grab",
+                      flexShrink: 0,
+                      minHeight: 34,
                       borderTop: dragOverWsId === ws.id ? "2px solid #4ea1ff" : "1px solid transparent",
                       opacity: draggedWsId === ws.id ? 0.4 : 1,
                       transition: "opacity 0.15s ease"
