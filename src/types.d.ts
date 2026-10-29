@@ -1,4 +1,4 @@
-import type { Session } from "./ui/models";
+import type { Session, Workspace } from "./ui/models";
 export {};
 
 declare global {
@@ -9,13 +9,22 @@ declare global {
         ok: boolean;
         groups: string[];
         sessions: Session[];
+        workspaces?: Workspace[];
+        uiState?: Record<string, any>;
         vault: { exists: boolean; unlocked: boolean; legacyImportAvailable?: boolean };
       }>;
-      configSave: (req: { groups: string[]; sessions: Session[] }) => Promise<{
+      configSave: (req: {
+        groups?: string[];
+        sessions?: Session[];
+        workspaces?: Workspace[];
+        uiState?: Record<string, any>;
+      }) => Promise<{
         ok: boolean;
         vault?: { exists: boolean; unlocked: boolean };
         error?: string;
       }>;
+      configSaveWorkspaces: (workspaces: Workspace[]) => Promise<{ ok: boolean; error?: string }>;
+      configSaveUiState: (patch: Record<string, any>) => Promise<{ ok: boolean; error?: string }>;
       vaultStatus: () => Promise<{ ok: boolean; exists: boolean; unlocked: boolean }>;
       vaultSetup: (req: { password: string }) => Promise<{ ok: boolean; exists?: boolean; unlocked?: boolean; error?: string }>;
       vaultUnlock: (req: { password: string }) => Promise<{ ok: boolean; exists?: boolean; unlocked?: boolean; error?: string }>;

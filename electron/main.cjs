@@ -1541,6 +1541,8 @@ ipcMain.handle("config:load", async () => {
     ok: true,
     groups,
     sessions,
+    workspaces: Array.isArray(cfg.workspaces) ? cfg.workspaces : [],
+    uiState: cfg.uiState && typeof cfg.uiState === "object" ? cfg.uiState : {},
     vault: {
       exists: vaultExists(),
       unlocked: vaultUnlocked(),
@@ -1549,7 +1551,8 @@ ipcMain.handle("config:load", async () => {
   };
 });
 
-ipcMain.handle("config:save", async (_evt, { groups, sessions }) => {
+ipcMain.handle("config:save", async (_evt, payload) => {
+  const { groups, sessions, workspaces, uiState } = payload || {};
   const tIpc = dmtermPerfNow();
   try {
     const nextGroups = Array.isArray(groups) ? groups.filter((x) => typeof x === "string") : [];
@@ -1594,17 +1597,63 @@ ipcMain.handle("config:save", async (_evt, { groups, sessions }) => {
     }
     dmtermPerfLog("config:save vault prune", dmtermPerfNow() - t);
 
+    const existingCfg = (await readConfigFile()) || {};
     const cfg = {
+      ...existingCfg,
       version: 2,
       groups: nextGroups,
       sessions: cleanSessions,
       vault: vaultBlob || null
     };
+    if (workspaces !== undefined) {
+      cfg.workspaces = Array.isArray(workspaces) ? workspaces : [];
+    }
+    if (uiState !== undefined && typeof uiState === "object") {
+      cfg.uiState = { ...(existingCfg.uiState || {}), ...uiState };
+    }
     t = dmtermPerfNow();
     await writeConfigFile(cfg);
     dmtermPerfLog("config:save writeConfigFile", dmtermPerfNow() - t);
     dmtermPerfLog("config:save IPC total", dmtermPerfNow() - tIpc);
     return { ok: true, vault: { exists: vaultExists(), unlocked: vaultUnlocked() } };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("config:saveWorkspaces", async (_evt, workspaces) => {
+  try {
+    const existingCfg = (await readConfigFile()) || { version: 2, groups: [], sessions: [] };
+    existingCfg.workspaces = Array.isArray(workspaces) ? workspaces : [];
+    await writeConfigFile(existingCfg);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+let uiStateSaveTimer = null;
+let pendingUiStatePatch = {};
+ipcMain.handle("config:saveUiState", async (_evt, patch) => {
+  try {
+    if (!patch || typeof patch !== "object") return { ok: true };
+    pendingUiStatePatch = { ...pendingUiStatePatch, ...patch };
+    if (!uiStateSaveTimer) {
+      uiStateSaveTimer = setTimeout(async () => {
+        uiStateSaveTimer = null;
+        try {
+          const toSave = pendingUiStatePatch;
+          pendingUiStatePatch = {};
+          const existingCfg = (await readConfigFile()) || { version: 2, groups: [], sessions: [] };
+          existingCfg.uiState = {
+            ...(existingCfg.uiState && typeof existingCfg.uiState === "object" ? existingCfg.uiState : {}),
+            ...toSave
+          };
+          await writeConfigFile(existingCfg);
+        } catch {}
+      }, 150);
+    }
+    return { ok: true };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }

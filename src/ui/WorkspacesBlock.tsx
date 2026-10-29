@@ -20,7 +20,20 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
   onDeleteWorkspace,
   onReorderWorkspaces
 }: WorkspacesBlockProps) {
-  const [collapsed, setCollapsed] = useState<boolean>(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("dmterm:ui:workspacesCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dmterm:ui:workspacesCollapsed", collapsed ? "1" : "0");
+    } catch {}
+    window.api?.configSaveUiState?.({ workspacesCollapsed: collapsed });
+  }, [collapsed]);
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [editingWs, setEditingWs] = useState<Workspace | null>(null);
   const [draggedWsId, setDraggedWsId] = useState<string | null>(null);
