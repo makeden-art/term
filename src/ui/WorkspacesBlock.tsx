@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { Session, Tab, Workspace } from "./models";
 
 export interface WorkspacesBlockProps {

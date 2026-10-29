@@ -210,7 +210,7 @@ function realUserHomeDir() {
 // Otherwise secrets may appear "not saved" when switching between npm run dev and AppImage.
 try {
   app.setName("DMTerm");
-  if (!app.isPackaged) {
+  if (!app.isPackaged && !process.env.DMTERM_LOAD_DIST) {
     app.setPath("userData", path.join(app.getPath("appData"), "DMTerm"));
   }
   // Helps on Windows; harmless on Linux.
@@ -1054,7 +1054,7 @@ function createWindow() {
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
-  if (!app.isPackaged) {
+  if (!app.isPackaged && !process.env.DMTERM_LOAD_DIST) {
     win.loadURL(devUrl);
     win.webContents.openDevTools({ mode: "detach" });
   } else {
