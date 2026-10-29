@@ -248,6 +248,9 @@ export function App() {
     try {
       localStorage.setItem("dmterm:workspaces", JSON.stringify(workspaces));
     } catch {}
+    if (window.api?.configSaveWorkspaces) {
+      window.api.configSaveWorkspaces(workspaces).catch(() => {});
+    }
   }, [workspaces]);
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
@@ -452,12 +455,12 @@ export function App() {
 
   const [showSftp, setShowSftp] = useState<boolean>(() => {
     const raw = localStorage.getItem("dmterm:ui:showSftp") ?? localStorage.getItem("astraterm:ui:showSftp");
-    return raw === null ? true : raw === "1";
+    return raw === "1";
   });
   const [showSessionSettings, setShowSessionSettings] = useState<boolean>(() => {
     const raw =
       localStorage.getItem("dmterm:ui:showSessionSettings") ?? localStorage.getItem("astraterm:ui:showSessionSettings");
-    return raw === null ? true : raw === "1";
+    return raw === "1";
   });
 
   useEffect(() => {
@@ -471,7 +474,7 @@ export function App() {
 
   const [showNewSession, setShowNewSession] = useState<boolean>(() => {
     const raw = localStorage.getItem("dmterm:ui:showNewSession") ?? localStorage.getItem("astraterm:ui:showNewSession");
-    return raw === null ? true : raw === "1";
+    return raw === "1";
   });
   const [showCommandsPanel, setShowCommandsPanel] = useState<boolean>(() => {
     const raw = localStorage.getItem("dmterm:ui:showCommands");
@@ -989,6 +992,33 @@ export function App() {
 
       const groupsNext = sanitizeGroupList(Array.isArray(res.groups) ? res.groups : []);
 
+      if (Array.isArray(res.workspaces) && res.workspaces.length > 0) {
+        setWorkspaces(res.workspaces);
+      } else {
+        try {
+          const rawWs = localStorage.getItem("dmterm:workspaces");
+          if (rawWs) {
+            const parsedWs = JSON.parse(rawWs);
+            if (Array.isArray(parsedWs) && parsedWs.length > 0) {
+              setWorkspaces(parsedWs);
+              void window.api?.configSaveWorkspaces?.(parsedWs);
+            }
+          }
+        } catch {}
+      }
+
+      if (res.uiState && typeof res.uiState === "object") {
+        const u = res.uiState;
+        if (typeof u.showSftp === "boolean") setShowSftp(u.showSftp);
+        if (typeof u.showNewSession === "boolean") setShowNewSession(u.showNewSession);
+        if (typeof u.showSessionSettings === "boolean") setShowSessionSettings(u.showSessionSettings);
+        if (typeof u.sidebarCollapsed === "boolean") setSidebarCollapsed(u.sidebarCollapsed);
+        if (typeof u.sidebarHidden === "boolean") setSidebarHidden(u.sidebarHidden);
+        if (u.collapsedGroups && typeof u.collapsedGroups === "object") setCollapsedGroups(u.collapsedGroups);
+        if (u.collapsedBranches && typeof u.collapsedBranches === "object") setCollapsedBranches(u.collapsedBranches);
+        if (u.collapsedCommandGroups && typeof u.collapsedCommandGroups === "object") setCollapsedCommandGroups(u.collapsedCommandGroups);
+      }
+
       if (needVaultModalFirst) {
         await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
         if (cancelled) return;
@@ -1265,14 +1295,17 @@ export function App() {
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:showSftp", showSftp ? "1" : "0");
+    window.api?.configSaveUiState?.({ showSftp });
   }, [showSftp]);
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:showSessionSettings", showSessionSettings ? "1" : "0");
+    window.api?.configSaveUiState?.({ showSessionSettings });
   }, [showSessionSettings]);
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:showNewSession", showNewSession ? "1" : "0");
+    window.api?.configSaveUiState?.({ showNewSession });
   }, [showNewSession]);
 
   useEffect(() => {
@@ -1289,22 +1322,27 @@ export function App() {
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:collapsedGroups", JSON.stringify(collapsedGroups));
+    window.api?.configSaveUiState?.({ collapsedGroups });
   }, [collapsedGroups]);
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:collapsedBranches", JSON.stringify(collapsedBranches));
+    window.api?.configSaveUiState?.({ collapsedBranches });
   }, [collapsedBranches]);
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:collapsedCommandGroups", JSON.stringify(collapsedCommandGroups));
+    window.api?.configSaveUiState?.({ collapsedCommandGroups });
   }, [collapsedCommandGroups]);
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:sidebarCollapsed", sidebarCollapsed ? "1" : "0");
+    window.api?.configSaveUiState?.({ sidebarCollapsed });
   }, [sidebarCollapsed]);
 
   useEffect(() => {
     localStorage.setItem("dmterm:ui:sidebarHidden", sidebarHidden ? "1" : "0");
+    window.api?.configSaveUiState?.({ sidebarHidden });
   }, [sidebarHidden]);
 
   const addSession = () => {
@@ -1554,8 +1592,13 @@ export function App() {
     setWorkspaces((prev) => prev.filter((w) => w.id !== id));
   }, []);
 
-  const handleReorderWorkspaces = useCallback((draggedId: string, targetId: string) => {
-    if (draggedId === targetId) return;
+  const handleReorderWorkspaces = useCallback((param: Workspace[] | string, targetId?: string) => {
+    if (Array.isArray(param)) {
+      setWorkspaces(param);
+      return;
+    }
+    const draggedId = param;
+    if (!targetId || draggedId === targetId) return;
     setWorkspaces((prev) => {
       const draggedIdx = prev.findIndex((w) => w.id === draggedId);
       const targetIdx = prev.findIndex((w) => w.id === targetId);

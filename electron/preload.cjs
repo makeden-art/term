@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld("api", {
   perfFlags: () => ipcRenderer.invoke("app:perfFlags"),
   configLoad: () => ipcRenderer.invoke("config:load"),
   configSave: (req) => ipcRenderer.invoke("config:save", req),
+  configSaveWorkspaces: (workspaces) => ipcRenderer.invoke("config:saveWorkspaces", workspaces),
+  configSaveUiState: (patch) => ipcRenderer.invoke("config:saveUiState", patch),
   vaultStatus: () => ipcRenderer.invoke("vault:status"),
   vaultSetup: (req) => ipcRenderer.invoke("vault:setup", req),
   vaultUnlock: (req) => ipcRenderer.invoke("vault:unlock", req),

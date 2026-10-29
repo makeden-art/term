@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import path from "path";
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
@@ -116,7 +117,7 @@ Host internal-srv
         host: "10.0.0.1",
         port: 2222,
         user: "jumpuser",
-        identityFile: "/home/user/.ssh/jump_key"
+        identityFile: path.join("/home/user", ".ssh/jump_key")
       }
     ]);
   });
