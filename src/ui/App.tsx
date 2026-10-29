@@ -124,6 +124,11 @@ export function App() {
   const [dragOver, setDragOver] = useState<null | { targetId: string; intent: "split" | "merge" | "before" | "after" }>(null);
   const [paneDragOver, setPaneDragOver] = useState<null | { ptyId: string; side: "top" | "bottom" | "left" | "right" }>(null);
   const [toast, setToast] = useState<string>("");
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 2800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   const [topMenuOpen, setTopMenuOpen] = useState<null | "file" | "edit" | "view" | "window" | "keychain" | "settings" | "help">(null);
   const [keychainKeysOpen, setKeychainKeysOpen] = useState(false);
   const [keychainIdentitiesOpen, setKeychainIdentitiesOpen] = useState(false);
@@ -215,6 +220,13 @@ export function App() {
     count: number;
   } | null>(null);
   const [batchKeyVal, setBatchKeyVal] = useState("");
+
+  const [assignBatchIdentityModal, setAssignBatchIdentityModal] = useState<{
+    pathKey: string;
+    leafName: string;
+    count: number;
+  } | null>(null);
+  const [batchIdentityVal, setBatchIdentityVal] = useState("");
 
   const refreshIdentityCandidates = useCallback(async () => {
     try {
@@ -3045,26 +3057,75 @@ export function App() {
   );
 
   const handleReorderGroups = useCallback(
-    (draggedPathKey: string, targetPathKey: string) => {
+    (draggedPathKey: string, targetPathKey: string, position: "before" | "after" = "before") => {
       if (!draggedPathKey || !targetPathKey || draggedPathKey === targetPathKey) return;
       const fromPath = normalizeGroupPath(pathKeyToStoredGroup(draggedPathKey));
       const toPath = normalizeGroupPath(pathKeyToStoredGroup(targetPathKey));
       if (!fromPath || !toPath || fromPath === toPath) return;
 
+      const visiblePaths: string[] = [];
+      const collectForestPaths = (nodes: typeof groupForest) => {
+        for (const n of nodes) {
+          const stored = normalizeGroupPath(pathKeyToStoredGroup(n.pathKey));
+          if (stored && !visiblePaths.includes(stored)) visiblePaths.push(stored);
+          if (n.children && n.children.length) collectForestPaths(n.children);
+        }
+      };
+      collectForestPaths(groupForest);
+
       const declared = [...groups];
+      for (const vp of visiblePaths) {
+        if (!declared.includes(vp)) declared.push(vp);
+      }
       if (!declared.includes(fromPath)) declared.push(fromPath);
       if (!declared.includes(toPath)) declared.push(toPath);
 
       const fromIdx = declared.indexOf(fromPath);
-      const toIdx = declared.indexOf(toPath);
-      if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
-        const [moved] = declared.splice(fromIdx, 1);
-        declared.splice(toIdx, 0, moved);
-        setGroups(declared);
-        void persist(undefined, declared);
-      }
+      if (fromIdx < 0) return;
+      const [moved] = declared.splice(fromIdx, 1);
+
+      let toIdx = declared.indexOf(toPath);
+      if (toIdx < 0) toIdx = declared.length;
+      const insertIdx = position === "after" ? toIdx + 1 : toIdx;
+      declared.splice(insertIdx, 0, moved);
+
+      setGroups(declared);
+      void persist(undefined, declared);
     },
-    [groups, persist, setGroups]
+    [groups, groupForest, persist, setGroups]
+  );
+
+  const handleReorderSessions = useCallback(
+    (draggedIds: string[], targetId: string, position: "before" | "after") => {
+      if (!draggedIds.length || !targetId || draggedIds.includes(targetId)) return;
+      const targetSession = sessions.find((s) => s.id === targetId);
+      if (!targetSession) return;
+
+      const targetGroup = targetSession.group || "";
+      const draggedSet = new Set(draggedIds);
+      const draggedObjects = sessions.filter((s) => draggedSet.has(s.id));
+      if (!draggedObjects.length) return;
+
+      const updatedDragged = draggedObjects.map((s) => ({
+        ...s,
+        group: targetGroup
+      }));
+
+      const remaining = sessions.filter((s) => !draggedSet.has(s.id));
+      const targetIdx = remaining.findIndex((s) => s.id === targetId);
+      if (targetIdx < 0) return;
+
+      const insertIdx = position === "after" ? targetIdx + 1 : targetIdx;
+      const nextSessions = [
+        ...remaining.slice(0, insertIdx),
+        ...updatedDragged,
+        ...remaining.slice(insertIdx)
+      ];
+
+      setSessions(nextSessions);
+      void persist(nextSessions, groups);
+    },
+    [sessions, groups, persist, setSessions]
   );
 
   const sidebarTreeProps = useMemo(
@@ -3100,7 +3161,8 @@ export function App() {
       setCollapsedBranches,
       moveSessionToGroupPath,
       moveSessionsToGroupPath,
-      onReorderGroups: handleReorderGroups
+      onReorderGroups: handleReorderGroups,
+      onReorderSessions: handleReorderSessions
     }),
     [
       sessions,
@@ -3124,13 +3186,23 @@ export function App() {
       collapsedBranches,
       moveSessionToGroupPath,
       moveSessionsToGroupPath,
-      handleReorderGroups
+      handleReorderGroups,
+      handleReorderSessions
     ]
   );
 
   return (
     <div className={`app ${sidebarCollapsed ? "sidebarCollapsed" : ""}`}>
-      {toast ? <div className="toast">{toast}</div> : null}
+      {toast ? (
+        <div
+          className="toast"
+          onClick={() => setToast("")}
+          style={{ cursor: "pointer" }}
+          title="Нажмите, чтобы скрыть"
+        >
+          {toast}
+        </div>
+      ) : null}
       <div className="topMenuBar" role="menubar" aria-label="Application menu">
         {(["file", "edit", "view", "window", "keychain", "settings", "help"] as const).map((id) => (
           <button
@@ -4247,6 +4319,117 @@ export function App() {
         </div>
       )}
 
+      {/* Modal: Batch Assign User Profile (Identity) */}
+      {assignBatchIdentityModal && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modalTitle">
+              <b>Назначить профиль на все хосты</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Ветка «{assignBatchIdentityModal.leafName}» ({assignBatchIdentityModal.count} хостов)
+              </span>
+            </div>
+
+            <div style={{ margin: "14px 0" }}>
+              {savedIdentities.length === 0 ? (
+                <div style={{ textAlign: "center", padding: "16px 0" }}>
+                  <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
+                    Нет сохранённых профилей пользователей (Identities).
+                  </p>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      setAssignBatchIdentityModal(null);
+                      setKeychainIdentitiesOpen(true);
+                    }}
+                  >
+                    + Создать профиль…
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="field">
+                    <label>Выберите профиль пользователя (Identity):</label>
+                    <select
+                      value={batchIdentityVal}
+                      onChange={(e) => setBatchIdentityVal(e.target.value)}
+                      style={{ width: "100%", padding: "8px" }}
+                    >
+                      {savedIdentities.map((idObj) => (
+                        <option key={idObj.id} value={idObj.id}>
+                          {idObj.name} ({idObj.username}){idObj.identityFile ? " · [SSH ключ]" : idObj.password ? " · [пароль]" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+                    Выбранный профиль пользователя (логин, пароль или SSH-ключ) будет назначен всем хостам в данной ветке.
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="modalActions">
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setAssignBatchIdentityModal(null)}
+              >
+                Отмена
+              </button>
+              {savedIdentities.length > 0 && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!batchIdentityVal}
+                  onClick={async () => {
+                    const m = assignBatchIdentityModal;
+                    const idObj = savedIdentities.find((i) => i.id === batchIdentityVal);
+                    if (!idObj) return;
+
+                    const targetList = sessionsInSubtree(sessions, m.pathKey);
+                    const targetIds = new Set(targetList.map((s) => s.id));
+                    const nextSessions = sessions.map((s) => {
+                      if (targetIds.has(s.id)) {
+                        return {
+                          ...s,
+                          user: idObj.username || s.user,
+                          password: idObj.password || s.password,
+                          identityFile: idObj.identityFile || undefined,
+                          authType: (idObj.identityFile ? "privateKey" : (idObj.password ? "password" : s.authType)) as "password" | "privateKey" | "agent"
+                        };
+                      }
+                      return s;
+                    });
+
+                    await persist(nextSessions, groups);
+
+                    if (window.api?.vaultSetSessionSecrets && idObj.password) {
+                      for (const s of targetList) {
+                        const user = idObj.username || s.user || "";
+                        const uh = user ? `${user}@${s.host}` : s.host;
+                        void window.api.vaultSetSessionSecrets({
+                          sessionId: s.id,
+                          userHost: uh,
+                          password: idObj.password
+                        });
+                      }
+                    }
+
+                    setAssignBatchIdentityModal(null);
+                    setBatchIdentityVal("");
+                    setToast(`Профиль «${idObj.name}» назначен для ${targetList.length} хостов ветки «${m.leafName}»`);
+                  }}
+                >
+                  Применить профиль
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       <KeychainIdentitiesModal
         open={keychainIdentitiesOpen}
         onClose={() => {
@@ -4539,6 +4722,26 @@ export function App() {
                 }}
               >
                 Назначить SSH Key на все хосты…
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  const leaf = gm.pathKey.split("|").pop()?.trim() || gm.pathKey;
+                  const branchSessions = sessionsInSubtree(sessions, gm.pathKey);
+                  setBatchIdentityVal(savedIdentities[0]?.id || "");
+                  setAssignBatchIdentityModal({
+                    pathKey: gm.pathKey,
+                    leafName: leaf,
+                    count: branchSessions.length
+                  });
+                }}
+              >
+                Назначить профиль на все хосты…
               </button>
               <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "6px 0" }} />
               <button
@@ -5395,6 +5598,8 @@ export function App() {
             identityCandidates={identityCandidates}
             chooseIdentity={chooseIdentity}
             sessionSettingsRef={sessionSettingsRef}
+            identities={savedIdentities}
+            onManageIdentities={() => setKeychainIdentitiesOpen(true)}
             onOpenLogs={() => {
               setLogsModalSessionId(activeSession?.id);
               setShowLogsModal(true);
