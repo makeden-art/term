@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from "react";
-import type { Session } from "./models";
+import type { Session, UserIdentity } from "./models";
 
 export function SessionSettings({
   isExpanded,
@@ -15,7 +15,9 @@ export function SessionSettings({
   identityCandidates,
   chooseIdentity,
   sessionSettingsRef,
-  onOpenLogs
+  onOpenLogs,
+  identities,
+  onManageIdentities
 }: {
   isExpanded: boolean;
   onToggle: () => void;
@@ -31,6 +33,8 @@ export function SessionSettings({
   chooseIdentity: (kind: "target" | string) => Promise<void>;
   sessionSettingsRef: React.RefObject<HTMLDivElement>;
   onOpenLogs?: () => void;
+  identities?: UserIdentity[];
+  onManageIdentities?: () => void;
 }) {
   const jumpCount = activeSession.jumpProxies?.length || 0;
   const fwCount = activeSession.localForwardsList?.length || 0;
@@ -102,7 +106,57 @@ export function SessionSettings({
       </div>
 
       <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
-        <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>Target Connection</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+          <span className="muted" style={{ fontSize: 12 }}>Target Connection</span>
+          {onManageIdentities && (
+            <span
+              style={{ fontSize: 11, color: "var(--accent, #4ea1ff)", cursor: "pointer" }}
+              onClick={onManageIdentities}
+              title="Открыть управление профилями пользователей (Identities)"
+            >
+              👤 Профили пользователей (Identities)
+            </span>
+          )}
+        </div>
+
+        {identities && identities.length > 0 && (
+          <div className="field" style={{ marginBottom: 10 }}>
+            <label style={{ fontSize: 11 }}>Выбрать профиль для заполнения (Identities)</label>
+            <select
+              value=""
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) return;
+                const idObj = identities.find((i) => i.id === val);
+                if (idObj) {
+                  updateActive({
+                    user: idObj.username,
+                    password: idObj.password || activeSession.password,
+                    identityFile: idObj.identityFile || undefined,
+                    authType: (idObj.identityFile ? "privateKey" : (idObj.password ? "password" : activeSession.authType)) as "password" | "privateKey" | "agent"
+                  });
+                  if (idObj.password && window.api?.vaultSetSessionSecrets) {
+                    const uh = `${idObj.username}@${activeSession.host || ""}`;
+                    void window.api.vaultSetSessionSecrets({
+                      sessionId: activeSession.id,
+                      userHost: uh,
+                      password: idObj.password
+                    });
+                  }
+                  setToast(`Применен профиль «${idObj.name}»`);
+                }
+              }}
+            >
+              <option value="">-- Выбрать сохраненный профиль пользователя --</option>
+              {identities.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name} ({i.username}){i.identityFile ? " · [SSH ключ]" : i.password ? " · [пароль]" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="row cols3">
           <div className="field">
             <label>Host</label>
@@ -114,7 +168,21 @@ export function SessionSettings({
           </div>
           <div className="field">
             <label>User</label>
-            <input value={activeSession.user ?? ""} onChange={(e) => updateActive({ user: e.target.value })} />
+            <input
+              list="session-settings-identities-datalist"
+              value={activeSession.user ?? ""}
+              onChange={(e) => updateActive({ user: e.target.value })}
+              placeholder="root"
+            />
+            {identities && identities.length > 0 && (
+              <datalist id="session-settings-identities-datalist">
+                {identities.map((u) => (
+                  <option key={u.id} value={u.username}>
+                    {u.name}
+                  </option>
+                ))}
+              </datalist>
+            )}
           </div>
         </div>
 

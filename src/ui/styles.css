@@ -1096,6 +1096,22 @@ select {
   box-shadow: 0 0 0 2px rgba(78, 161, 255, 0.22);
 }
 
+.sessionGroupRow--dropBefore,
+.compactGroupRow--dropBefore,
+.compactSubgroupRow--dropBefore,
+.sessionItem--dropBefore,
+.miniSessionBtn--dropBefore {
+  border-top: 2px solid #4ea1ff !important;
+}
+
+.sessionGroupRow--dropAfter,
+.compactGroupRow--dropAfter,
+.compactSubgroupRow--dropAfter,
+.sessionItem--dropAfter,
+.miniSessionBtn--dropAfter {
+  border-bottom: 2px solid #4ea1ff !important;
+}
+
 .sessionGroupRow--nested .sessionGroup {
   margin-top: 0;
   margin-bottom: 0;

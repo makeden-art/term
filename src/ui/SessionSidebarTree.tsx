@@ -36,14 +36,24 @@ export type SidebarShared = {
   /** Перенос сессии в ветку (pathKey как в дереве, напр. PROXMOX|DEV) */
   moveSessionToGroupPath?: (sessionId: string, targetPathKey: string) => void;
   moveSessionsToGroupPath?: (sessionIds: string[], targetPathKey: string) => void;
-  onReorderGroups?: (fromPathKey: string, toPathKey: string) => void;
+  onReorderGroups?: (fromPathKey: string, toPathKey: string, position?: "before" | "after") => void;
+  onReorderSessions?: (draggedIds: string[], targetId: string, position: "before" | "after") => void;
   searchQuery?: string;
 };
 
 export type DndUi = {
   dragOverPathKey: string | null;
+  dragOverSession: { id: string; position: "before" | "after" } | null;
+  dragOverGroup: { pathKey: string; position: "before" | "after" } | null;
   onSessionDragStart: (e: DragEvent, sessionId: string) => void;
   onSessionDragEnd: () => void;
+  onSessionReorderDragOver: (e: DragEvent, targetSessionId: string) => void;
+  onSessionReorderDragLeave: (e: DragEvent, targetSessionId: string) => void;
+  onSessionReorderDrop: (e: DragEvent, targetSessionId: string, folderPathKey: string) => void;
+  onGroupDragStart: (e: DragEvent, pathKey: string) => void;
+  onGroupReorderDragOver: (e: DragEvent, pathKey: string) => void;
+  onGroupReorderDragLeave: (e: DragEvent, pathKey: string) => void;
+  onGroupReorderDrop: (e: DragEvent, pathKey: string) => void;
   onGroupDragOver: (e: DragEvent, pathKey: string) => void;
   onGroupDragLeave: (e: DragEvent, pathKey: string) => void;
   onGroupDrop: (e: DragEvent, pathKey: string) => void;
@@ -52,6 +62,8 @@ export type DndUi = {
 
 function useSessionTreeDnD(shared: SidebarShared): DndUi | null {
   const [dragOverPathKey, setDragOverPathKey] = useState<string | null>(null);
+  const [dragOverSession, setDragOverSession] = useState<{ id: string; position: "before" | "after" } | null>(null);
+  const [dragOverGroup, setDragOverGroup] = useState<{ pathKey: string; position: "before" | "after" } | null>(null);
   const skipGroupClickRef = useRef(false);
 
   const onSessionDragStart = useCallback(
@@ -71,13 +83,94 @@ function useSessionTreeDnD(shared: SidebarShared): DndUi | null {
 
   const onSessionDragEnd = useCallback(() => {
     setDragOverPathKey(null);
+    setDragOverSession(null);
+    setDragOverGroup(null);
   }, []);
+
+  const onSessionReorderDragOver = useCallback((e: DragEvent, targetSessionId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const position = (e.clientY - rect.top) > (rect.height / 2) ? "after" : "before";
+    setDragOverSession((prev) => (prev?.id === targetSessionId && prev?.position === position ? prev : { id: targetSessionId, position }));
+  }, []);
+
+  const onSessionReorderDragLeave = useCallback((e: DragEvent, targetSessionId: string) => {
+    const rel = e.relatedTarget as Node | null;
+    if (rel && (e.currentTarget as HTMLElement).contains(rel)) return;
+    setDragOverSession((prev) => (prev?.id === targetSessionId ? null : prev));
+  }, []);
+
+  const onSessionReorderDrop = useCallback((e: DragEvent, targetSessionId: string, folderPathKey: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const isAfter = (e.clientY - rect.top) > (rect.height / 2);
+    const position = dragOverSession?.id === targetSessionId ? dragOverSession.position : (isAfter ? "after" : "before");
+    setDragOverSession(null);
+    setDragOverPathKey(null);
+
+    const rawData = e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.getData("text/plain").trim();
+    if (!rawData) return;
+    try {
+      const payload = JSON.parse(rawData);
+      const ids: string[] = Array.isArray(payload) ? payload : [String(payload)];
+      if (ids.length > 0 && shared.onReorderSessions) {
+        shared.onReorderSessions(ids, targetSessionId, position);
+        shared.setCtrlSelectedSessions(() => ({}));
+        return;
+      }
+    } catch {
+      if (shared.onReorderSessions) {
+        shared.onReorderSessions([rawData], targetSessionId, position);
+        return;
+      }
+    }
+    if (shared.moveSessionToGroupPath) {
+      shared.moveSessionToGroupPath(rawData, folderPathKey);
+    }
+  }, [dragOverSession, shared]);
+
+  const onGroupDragStart = useCallback((e: DragEvent, pathKey: string) => {
+    e.dataTransfer.setData("application/x-dmterm-group", pathKey);
+    e.dataTransfer.effectAllowed = "move";
+  }, []);
+
+  const onGroupReorderDragOver = useCallback((e: DragEvent, pathKey: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const position = (e.clientY - rect.top) > (rect.height / 2) ? "after" : "before";
+    setDragOverGroup((prev) => (prev?.pathKey === pathKey && prev?.position === position ? prev : { pathKey, position }));
+  }, []);
+
+  const onGroupReorderDragLeave = useCallback((e: DragEvent, pathKey: string) => {
+    const rel = e.relatedTarget as Node | null;
+    if (rel && (e.currentTarget as HTMLElement).contains(rel)) return;
+    setDragOverGroup((prev) => (prev?.pathKey === pathKey ? null : prev));
+  }, []);
+
+  const onGroupReorderDrop = useCallback((e: DragEvent, pathKey: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    skipGroupClickRef.current = true;
+    const position = dragOverGroup?.pathKey === pathKey ? dragOverGroup.position : "before";
+    setDragOverGroup(null);
+    setDragOverPathKey(null);
+
+    const fromKey = e.dataTransfer.getData("application/x-dmterm-group");
+    if (fromKey && fromKey !== pathKey && shared.onReorderGroups) {
+      shared.onReorderGroups(fromKey, pathKey, position);
+      return;
+    }
+  }, [dragOverGroup, shared]);
 
   const onGroupDragOver = useCallback((e: DragEvent, pathKey: string) => {
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
-    // dragover срабатывает очень часто — без проверки React перерисовывает всё дерево на каждый тик
     setDragOverPathKey((prev) => (prev === pathKey ? prev : pathKey));
   }, []);
 
@@ -93,6 +186,15 @@ function useSessionTreeDnD(shared: SidebarShared): DndUi | null {
       e.stopPropagation();
       skipGroupClickRef.current = true;
       setDragOverPathKey(null);
+      setDragOverGroup(null);
+      setDragOverSession(null);
+
+      const grp = e.dataTransfer.getData("application/x-dmterm-group");
+      if (grp && grp !== pathKey) {
+        shared.onReorderGroups?.(grp, pathKey, "before");
+        return;
+      }
+
       const rawData =
         e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.getData("text/plain").trim();
       if (!rawData) return;
@@ -105,7 +207,6 @@ function useSessionTreeDnD(shared: SidebarShared): DndUi | null {
           return;
         }
       } catch (err) {
-        // Fallback for single ID (older version format or pure text DND)
         if (shared.moveSessionToGroupPath) {
           shared.moveSessionToGroupPath(rawData, pathKey);
         }
@@ -124,8 +225,17 @@ function useSessionTreeDnD(shared: SidebarShared): DndUi | null {
 
   return {
     dragOverPathKey,
+    dragOverSession,
+    dragOverGroup,
     onSessionDragStart,
     onSessionDragEnd,
+    onSessionReorderDragOver,
+    onSessionReorderDragLeave,
+    onSessionReorderDrop,
+    onGroupDragStart,
+    onGroupReorderDragOver,
+    onGroupReorderDragLeave,
+    onGroupReorderDrop,
     onGroupDragOver,
     onGroupDragLeave,
     onGroupDrop,
@@ -278,16 +388,37 @@ function sessionRowFull(
     );
   }
 
+  const isDropBefore = dnd?.dragOverSession?.id === s.id && dnd.dragOverSession.position === "before";
+  const isDropAfter = dnd?.dragOverSession?.id === s.id && dnd.dragOverSession.position === "after";
+
   return (
     <div
       key={s.id}
       className={`${rowClass}${
         rowDropActive ? " sessionItem--folderDropTarget" : ""
-      }`}
-      title="Перетащите на другую папку или на сессию в нужной папке (Ctrl+Клик для множественного выделения)"
-      onDragOver={(e) => dnd!.onGroupDragOver(e, folderPathKey)}
-      onDragLeave={(e) => dnd!.onGroupDragLeave(e, folderPathKey)}
-      onDrop={(e) => dnd!.onGroupDrop(e, folderPathKey)}
+      }${isDropBefore ? " sessionItem--dropBefore" : ""}${isDropAfter ? " sessionItem--dropAfter" : ""}`}
+      title="Перетащите для изменения порядка хостов или переноса в другую ветку (Ctrl+Клик для множественного выделения)"
+      onDragOver={(e) => {
+        if (!dnd) return;
+        if (e.dataTransfer.types.includes(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.types.includes("text/plain")) {
+          dnd.onSessionReorderDragOver(e, s.id);
+        } else {
+          dnd.onGroupDragOver(e, folderPathKey);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!dnd) return;
+        dnd.onSessionReorderDragLeave(e, s.id);
+        dnd.onGroupDragLeave(e, folderPathKey);
+      }}
+      onDrop={(e) => {
+        if (!dnd) return;
+        if (e.dataTransfer.types.includes(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME)) {
+          dnd.onSessionReorderDrop(e, s.id, folderPathKey);
+        } else {
+          dnd.onGroupDrop(e, folderPathKey);
+        }
+      }}
       onClick={() => setActiveSessionId(s.id)}
       onMouseDown={(e) => {
         if (e.button === 2) {
@@ -346,6 +477,8 @@ function sessionRowFull(
 
 function folderHeaderFull(ch: GroupNode, p: SidebarShared, dnd: DndUi | null) {
   const dragOver = !!(dnd && dnd.dragOverPathKey === ch.pathKey);
+  const isGroupDropBefore = dnd?.dragOverGroup?.pathKey === ch.pathKey && dnd.dragOverGroup.position === "before";
+  const isGroupDropAfter = dnd?.dragOverGroup?.pathKey === ch.pathKey && dnd.dragOverGroup.position === "after";
   const {
     transferMode,
     multiMode,
@@ -364,15 +497,32 @@ function folderHeaderFull(ch: GroupNode, p: SidebarShared, dnd: DndUi | null) {
   const collapsed = p.searchQuery ? false : (collapsedBranches[ch.pathKey] !== undefined ? !!collapsedBranches[ch.pathKey] : true);
   return (
     <div
-      className={`sessionGroupRow sessionGroupRow--nested${dragOver ? " sessionGroupRow--dragOver" : ""}`}
-      title={dnd ? "Ветка · цель для переноса · ПКМ: меню" : "Ветка (ПКМ: меню)"}
+      className={`sessionGroupRow sessionGroupRow--nested${dragOver ? " sessionGroupRow--dragOver" : ""}${isGroupDropBefore ? " sessionGroupRow--dropBefore" : ""}${isGroupDropAfter ? " sessionGroupRow--dropAfter" : ""}`}
+      draggable={!transferMode && !multiMode}
+      onDragStart={dnd ? (e) => dnd.onGroupDragStart(e, ch.pathKey) : undefined}
+      title={dnd ? "Ветка · перетащите для смены порядка веток · цель для переноса хостов · ПКМ: меню" : "Ветка (ПКМ: меню)"}
       onClick={() => {
         if (dnd?.ignoreNextGroupClick()) return;
         setCollapsedBranches((m) => ({ ...m, [ch.pathKey]: !collapsed }));
       }}
-      onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, ch.pathKey) : undefined}
-      onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, ch.pathKey) : undefined}
-      onDrop={dnd ? (e) => dnd.onGroupDrop(e, ch.pathKey) : undefined}
+      onDragOver={dnd ? (e) => {
+        if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+          dnd.onGroupReorderDragOver(e, ch.pathKey);
+        } else {
+          dnd.onGroupDragOver(e, ch.pathKey);
+        }
+      } : undefined}
+      onDragLeave={dnd ? (e) => {
+        dnd.onGroupReorderDragLeave(e, ch.pathKey);
+        dnd.onGroupDragLeave(e, ch.pathKey);
+      } : undefined}
+      onDrop={dnd ? (e) => {
+        if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+          dnd.onGroupReorderDrop(e, ch.pathKey);
+        } else {
+          dnd.onGroupDrop(e, ch.pathKey);
+        }
+      } : undefined}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -452,11 +602,15 @@ export const FullSessionSidebarTree = memo(function FullSessionSidebarTree(p: Si
     <div className="sessions">
       {groupForest.map((top) => {
         const rootDragOver = !!(dnd && dnd.dragOverPathKey === top.pathKey);
+        const isGroupDropBefore = dnd?.dragOverGroup?.pathKey === top.pathKey && dnd.dragOverGroup.position === "before";
+        const isGroupDropAfter = dnd?.dragOverGroup?.pathKey === top.pathKey && dnd.dragOverGroup.position === "after";
         const groupCollapsed = shared.searchQuery ? false : (shared.collapsedGroups[top.pathKey] !== undefined ? !!shared.collapsedGroups[top.pathKey] : true);
         return (
         <div key={top.pathKey} className="sessionTreeRoot">
           <div
-            className={`sessionGroupRow sessionGroupRow--root${rootDragOver ? " sessionGroupRow--dragOver" : ""}`}
+            className={`sessionGroupRow sessionGroupRow--root${rootDragOver ? " sessionGroupRow--dragOver" : ""}${isGroupDropBefore ? " sessionGroupRow--dropBefore" : ""}${isGroupDropAfter ? " sessionGroupRow--dropAfter" : ""}`}
+            draggable={!shared.transferMode && !shared.multiMode}
+            onDragStart={dnd ? (e) => dnd.onGroupDragStart(e, top.pathKey) : undefined}
             onClick={() => {
               if (dnd?.ignoreNextGroupClick()) return;
               shared.setCollapsedGroups((m) => ({
@@ -464,12 +618,28 @@ export const FullSessionSidebarTree = memo(function FullSessionSidebarTree(p: Si
                 [top.pathKey]: !groupCollapsed
               }));
             }}
-            onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, top.pathKey) : undefined}
-            onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, top.pathKey) : undefined}
-            onDrop={dnd ? (e) => dnd.onGroupDrop(e, top.pathKey) : undefined}
+            onDragOver={dnd ? (e) => {
+              if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+                dnd.onGroupReorderDragOver(e, top.pathKey);
+              } else {
+                dnd.onGroupDragOver(e, top.pathKey);
+              }
+            } : undefined}
+            onDragLeave={dnd ? (e) => {
+              dnd.onGroupReorderDragLeave(e, top.pathKey);
+              dnd.onGroupDragLeave(e, top.pathKey);
+            } : undefined}
+            onDrop={dnd ? (e) => {
+              if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+                dnd.onGroupReorderDrop(e, top.pathKey);
+              } else {
+                dnd.onGroupDrop(e, top.pathKey);
+              }
+            } : undefined}
             title={
               (groupCollapsed ? "Развернуть группу" : "Свернуть группу") +
-              (dnd ? " · цель переноса" : "") +
+              " · Перетащите для смены порядка веток" +
+              (dnd ? " · цель переноса хостов" : "") +
               " · ПКМ: меню"
             }
             onContextMenu={(e) => {
@@ -698,13 +868,30 @@ function miniSessionBtn(
     </button>
   );
   if (dnd && fk) {
+    const isDropBefore = dnd.dragOverSession?.id === s.id && dnd.dragOverSession.position === "before";
+    const isDropAfter = dnd.dragOverSession?.id === s.id && dnd.dragOverSession.position === "after";
     return (
       <div
         key={`miniWrap:${s.id}`}
-        className="miniSessionDndWrap"
-        onDragOver={(e) => dnd.onGroupDragOver(e, fk)}
-        onDragLeave={(e) => dnd.onGroupDragLeave(e, fk)}
-        onDrop={(e) => dnd.onGroupDrop(e, fk)}
+        className={`miniSessionDndWrap${isDropBefore ? " miniSessionBtn--dropBefore" : ""}${isDropAfter ? " miniSessionBtn--dropAfter" : ""}`}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.types.includes("text/plain")) {
+            dnd.onSessionReorderDragOver(e, s.id);
+          } else {
+            dnd.onGroupDragOver(e, fk);
+          }
+        }}
+        onDragLeave={(e) => {
+          dnd.onSessionReorderDragLeave(e, s.id);
+          dnd.onGroupDragLeave(e, fk);
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.types.includes(DMTERM_SESSION_DRAG_MIME) || e.dataTransfer.getData(DMTERM_SESSION_DRAG_MIME)) {
+            dnd.onSessionReorderDrop(e, s.id, fk);
+          } else {
+            dnd.onGroupDrop(e, fk);
+          }
+        }}
       >
         {btn}
       </div>
@@ -718,20 +905,39 @@ function renderCompactBranches(node: GroupNode, p: SidebarShared, dnd: DndUi | n
     <>
       {node.children.map((ch) => {
         const subDragOver = !!(dnd && dnd.dragOverPathKey === ch.pathKey);
+        const isGroupDropBefore = dnd?.dragOverGroup?.pathKey === ch.pathKey && dnd.dragOverGroup.position === "before";
+        const isGroupDropAfter = dnd?.dragOverGroup?.pathKey === ch.pathKey && dnd.dragOverGroup.position === "after";
         const branchCollapsed = p.searchQuery ? false : (p.collapsedBranches[ch.pathKey] !== undefined ? !!p.collapsedBranches[ch.pathKey] : true);
         return (
         <div key={ch.pathKey} className="compactSubgroup">
           <button
             type="button"
-            className={`compactSubgroupRow compactSubgroupRow--nested${subDragOver ? " compactSubgroupRow--dragOver" : ""}`}
-            title={(branchCollapsed ? "Развернуть" : "Свернуть") + (dnd ? " · цель переноса" : "") + " · ПКМ: меню"}
+            className={`compactSubgroupRow compactSubgroupRow--nested${subDragOver ? " compactSubgroupRow--dragOver" : ""}${isGroupDropBefore ? " compactSubgroupRow--dropBefore" : ""}${isGroupDropAfter ? " compactSubgroupRow--dropAfter" : ""}`}
+            draggable={!p.transferMode && !p.multiMode}
+            onDragStart={dnd ? (e) => dnd.onGroupDragStart(e, ch.pathKey) : undefined}
+            title={(branchCollapsed ? "Развернуть" : "Свернуть") + " · Перетащите для смены порядка веток" + (dnd ? " · цель переноса хостов" : "") + " · ПКМ: меню"}
             onClick={() => {
               if (dnd?.ignoreNextGroupClick()) return;
               p.setCollapsedBranches((m) => ({ ...m, [ch.pathKey]: !branchCollapsed }));
             }}
-            onDragOver={dnd ? (e) => dnd.onGroupDragOver(e, ch.pathKey) : undefined}
-            onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, ch.pathKey) : undefined}
-            onDrop={dnd ? (e) => dnd.onGroupDrop(e, ch.pathKey) : undefined}
+            onDragOver={dnd ? (e) => {
+              if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+                dnd.onGroupReorderDragOver(e, ch.pathKey);
+              } else {
+                dnd.onGroupDragOver(e, ch.pathKey);
+              }
+            } : undefined}
+            onDragLeave={dnd ? (e) => {
+              dnd.onGroupReorderDragLeave(e, ch.pathKey);
+              dnd.onGroupDragLeave(e, ch.pathKey);
+            } : undefined}
+            onDrop={dnd ? (e) => {
+              if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+                dnd.onGroupReorderDrop(e, ch.pathKey);
+              } else {
+                dnd.onGroupDrop(e, ch.pathKey);
+              }
+            } : undefined}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -797,16 +1003,21 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
     <>
       {groupForest.map((top) => {
         const rootDragOver = !!(dnd && dnd.dragOverPathKey === top.pathKey);
+        const isGroupDropBefore = dnd?.dragOverGroup?.pathKey === top.pathKey && dnd.dragOverGroup.position === "before";
+        const isGroupDropAfter = dnd?.dragOverGroup?.pathKey === top.pathKey && dnd.dragOverGroup.position === "after";
         const groupCollapsed = shared.searchQuery ? false : (shared.collapsedGroups[top.pathKey] !== undefined ? !!shared.collapsedGroups[top.pathKey] : true);
         return (
         <div key={`miniGroup:${top.pathKey}`} className="compactGroup compactTreeRoot">
           <button
             type="button"
-            className={`compactGroupRow compactGroupRow--root${rootDragOver ? " compactGroupRow--dragOver" : ""}`}
+            className={`compactGroupRow compactGroupRow--root${rootDragOver ? " compactGroupRow--dragOver" : ""}${isGroupDropBefore ? " compactGroupRow--dropBefore" : ""}${isGroupDropAfter ? " compactGroupRow--dropAfter" : ""}`}
             draggable={!shared.transferMode && !shared.multiMode}
             onDragStart={(e) => {
-              e.dataTransfer.setData("application/x-dmterm-group", top.pathKey);
-              e.dataTransfer.effectAllowed = "all";
+              if (dnd) dnd.onGroupDragStart(e, top.pathKey);
+              else {
+                e.dataTransfer.setData("application/x-dmterm-group", top.pathKey);
+                e.dataTransfer.effectAllowed = "all";
+              }
             }}
             onClick={() => {
               if (dnd?.ignoreNextGroupClick()) return;
@@ -814,19 +1025,30 @@ export const CompactSessionSidebarBlock = memo(function CompactSessionSidebarBlo
             }}
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
+                if (dnd) dnd.onGroupReorderDragOver(e, top.pathKey);
+                else {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                }
               } else if (dnd) {
                 dnd.onGroupDragOver(e, top.pathKey);
               }
             }}
-            onDragLeave={dnd ? (e) => dnd.onGroupDragLeave(e, top.pathKey) : undefined}
+            onDragLeave={dnd ? (e) => {
+              dnd.onGroupReorderDragLeave(e, top.pathKey);
+              dnd.onGroupDragLeave(e, top.pathKey);
+            } : undefined}
             onDrop={(e) => {
-              const grp = e.dataTransfer.getData("application/x-dmterm-group");
-              if (grp && grp !== top.pathKey) {
-                e.preventDefault();
-                e.stopPropagation();
-                shared.onReorderGroups?.(grp, top.pathKey);
+              if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+                if (dnd) dnd.onGroupReorderDrop(e, top.pathKey);
+                else {
+                  const grp = e.dataTransfer.getData("application/x-dmterm-group");
+                  if (grp && grp !== top.pathKey) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    shared.onReorderGroups?.(grp, top.pathKey);
+                  }
+                }
                 return;
               }
               if (dnd) dnd.onGroupDrop(e, top.pathKey);

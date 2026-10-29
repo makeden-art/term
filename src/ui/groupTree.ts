@@ -97,14 +97,26 @@ function sortTree(node: GroupNode, declaredGroupPaths?: string[]) {
   if (declaredGroupPaths && declaredGroupPaths.length > 0) {
     const orderMap = new Map<string, number>();
     declaredGroupPaths.forEach((p, idx) => {
-      const topSeg = pathSegments(normalizeGroupPath(p))[0];
+      const gNorm = normalizeGroupPath(p);
+      const parts = pathSegments(gNorm);
+      const fullKey = parts.join("|");
+      const topSeg = parts[0];
+      if (fullKey && !orderMap.has(fullKey)) orderMap.set(fullKey, idx);
       if (topSeg && !orderMap.has(topSeg)) orderMap.set(topSeg, idx);
     });
     node.children.sort((a, b) => {
       if (a.segment === EMPTY_GROUP) return 1;
       if (b.segment === EMPTY_GROUP) return -1;
-      const idxA = orderMap.has(a.segment) ? orderMap.get(a.segment)! : 9999;
-      const idxB = orderMap.has(b.segment) ? orderMap.get(b.segment)! : 9999;
+      const idxA = orderMap.has(a.pathKey)
+        ? orderMap.get(a.pathKey)!
+        : orderMap.has(a.segment)
+        ? orderMap.get(a.segment)!
+        : 9999;
+      const idxB = orderMap.has(b.pathKey)
+        ? orderMap.get(b.pathKey)!
+        : orderMap.has(b.segment)
+        ? orderMap.get(b.segment)!
+        : 9999;
       if (idxA !== idxB) return idxA - idxB;
       return a.segment.localeCompare(b.segment, "ru");
     });
@@ -115,8 +127,8 @@ function sortTree(node: GroupNode, declaredGroupPaths?: string[]) {
       return a.segment.localeCompare(b.segment, "ru");
     });
   }
-  node.sessions.sort(sessionSort);
-  for (const c of node.children) sortTree(c);
+  // Preserve user-defined session order from sessions array
+  for (const c of node.children) sortTree(c, declaredGroupPaths);
 }
 
 /** Нужна ли строка из конфига `groups` для дерева: только если к ней привязана хотя бы одна сессия (или это префикс пути сессии). Иначе в сайдбаре появлялись пустые «папки» из опечаток и недопечатанных групп. */

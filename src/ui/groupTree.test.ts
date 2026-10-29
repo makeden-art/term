@@ -94,6 +94,64 @@ describe("buildGroupForest", () => {
     expect(forest[0].children[0].segment).toBe("Sub");
     expect(forest[0].children[0].sessions.length).toBe(2);
   });
+
+  it("preserves manual session order inside branch instead of force-sorting alphabetically", () => {
+    const sessions: Session[] = [
+      {
+        id: "2",
+        name: "Zebra (should be first)",
+        group: "MyGroup",
+        authType: "password",
+        host: "h2",
+        port: 22,
+        user: "u"
+      },
+      {
+        id: "1",
+        name: "Alpha (should be second)",
+        group: "MyGroup",
+        authType: "password",
+        host: "h1",
+        port: 22,
+        user: "u"
+      }
+    ];
+    const forest = buildGroupForest(sessions, ["MyGroup"]);
+    expect(forest[0].sessions[0].name).toBe("Zebra (should be first)");
+    expect(forest[0].sessions[1].name).toBe("Alpha (should be second)");
+  });
+
+  it("orders groups according to declaredGroupPaths order", () => {
+    const sessions: Session[] = [
+      {
+        id: "1",
+        name: "h1",
+        group: "Group B",
+        authType: "password",
+        host: "h1",
+        port: 22,
+        user: "u"
+      },
+      {
+        id: "2",
+        name: "h2",
+        group: "Group A",
+        authType: "password",
+        host: "h2",
+        port: 22,
+        user: "u"
+      }
+    ];
+    // User wants Group B first, then Group A
+    const forest1 = buildGroupForest(sessions, ["Group B", "Group A"]);
+    expect(forest1[0].segment).toBe("Group B");
+    expect(forest1[1].segment).toBe("Group A");
+
+    // User swaps them: Group A first, then Group B
+    const forest2 = buildGroupForest(sessions, ["Group A", "Group B"]);
+    expect(forest2[0].segment).toBe("Group A");
+    expect(forest2[1].segment).toBe("Group B");
+  });
 });
 
 describe("pathSegments", () => {
