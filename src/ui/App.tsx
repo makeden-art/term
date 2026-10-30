@@ -845,8 +845,9 @@ export function App() {
   ];
 
   const persist = useCallback(
-    async (nextSessions: Session[], nextGroups = groups, opts?: { debounceMs?: number }) => {
-      const sanitized = nextSessions.map((s) => {
+    async (nextSessions: Session[] = sessions, nextGroups = groups, opts?: { debounceMs?: number }) => {
+      const targetSessions = Array.isArray(nextSessions) ? nextSessions : sessions;
+      const sanitized = targetSessions.map((s) => {
         const merged = mergeLegacyGroup(s);
         const { subgroup: _drop, ...rest } = s as Session & { subgroup?: string };
         return { ...rest, group: merged } as Session;
@@ -3090,9 +3091,9 @@ export function App() {
       declared.splice(insertIdx, 0, moved);
 
       setGroups(declared);
-      void persist(undefined, declared);
+      void persist(sessions, declared);
     },
-    [groups, groupForest, persist, setGroups]
+    [groups, groupForest, persist, sessions, setGroups]
   );
 
   const handleReorderSessions = useCallback(
