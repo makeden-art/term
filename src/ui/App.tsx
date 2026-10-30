@@ -134,6 +134,8 @@ export function App() {
   const [keychainIdentitiesOpen, setKeychainIdentitiesOpen] = useState(false);
   const [deleteBranchModal, setDeleteBranchModal] = useState<null | { pathKey: string; branchLeafName: string; count: number }>(null);
   const [deleteBranchInput, setDeleteBranchInput] = useState<string>("");
+  const [renameBranchModal, setRenameBranchModal] = useState<null | { pathKey: string; oldName: string; parentPrefix: string }>(null);
+  const [renameBranchInput, setRenameBranchInput] = useState<string>("");
   const [screenLockModalOpen, setScreenLockModalOpen] = useState(false);
   const [screenLockDraftMin, setScreenLockDraftMin] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -3815,6 +3817,91 @@ export function App() {
           </div>
         </div>
       ) : null}
+      {renameBranchModal ? (
+        <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modalTitle">
+              <b>Изменить имя ветки</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {formatPathDisplay(renameBranchModal.pathKey)}
+              </span>
+            </div>
+            <div className="row">
+              <div className="field" style={{ marginTop: 8 }}>
+                <label>Новое имя ветки:</label>
+                <input
+                  autoFocus
+                  value={renameBranchInput}
+                  onChange={(e) => setRenameBranchInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && renameBranchInput.trim() && renameBranchInput.trim() !== renameBranchModal.oldName) {
+                      e.preventDefault();
+                      const saveBtn = document.getElementById("dmterm-rename-branch-submit");
+                      saveBtn?.click();
+                    }
+                  }}
+                  placeholder="Введите новое название ветки"
+                />
+              </div>
+              <div className="modalActions">
+                <button
+                  className="btn secondary"
+                  onClick={() => {
+                    setRenameBranchModal(null);
+                    setRenameBranchInput("");
+                  }}
+                >
+                  Отмена
+                </button>
+                <button
+                  id="dmterm-rename-branch-submit"
+                  className="btn"
+                  disabled={!renameBranchInput.trim() || renameBranchInput.trim() === renameBranchModal.oldName}
+                  onClick={() => {
+                    const m = renameBranchModal;
+                    const newLeaf = renameBranchInput.trim().replace(/\|/g, "/");
+                    const oldPk = m.pathKey;
+                    const newPk = m.parentPrefix ? `${m.parentPrefix}|${newLeaf}` : newLeaf;
+
+                    setRenameBranchModal(null);
+                    setRenameBranchInput("");
+
+                    const nextSessions = sessions.map((s) => {
+                      const curKey = sessionPathKey(s);
+                      if (curKey === oldPk) {
+                        return { ...s, group: pathKeyToStoredGroup(newPk) };
+                      }
+                      if (curKey.startsWith(oldPk + "|")) {
+                        const subSuffix = curKey.slice(oldPk.length + 1);
+                        const updatedPk = `${newPk}|${subSuffix}`;
+                        return { ...s, group: pathKeyToStoredGroup(updatedPk) };
+                      }
+                      return s;
+                    });
+
+                    const nextGroups = groups.map((g) => {
+                      const normG = g.split("|").map((x) => x.trim()).join("|");
+                      if (normG === oldPk) {
+                        return pathKeyToStoredGroup(newPk);
+                      }
+                      if (normG.startsWith(oldPk + "|")) {
+                        const subSuffix = normG.slice(oldPk.length + 1);
+                        return pathKeyToStoredGroup(`${newPk}|${subSuffix}`);
+                      }
+                      return g;
+                    });
+
+                    void persist(nextSessions, nextGroups);
+                    setToast(`Ветка «${m.oldName}» переименована в «${newLeaf}»`);
+                  }}
+                >
+                  Сохранить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {deleteBranchModal ? (
         <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
           <div className="modal" style={{ maxWidth: 440 }}>
@@ -4743,6 +4830,27 @@ export function App() {
                 }}
               >
                 Назначить профиль на все хосты…
+              </button>
+              <button
+                className="btn secondary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const gm = groupMenu;
+                  setGroupMenu(null);
+                  const parts = gm.pathKey.split("|").map((x) => x.trim()).filter(Boolean);
+                  const leaf = parts.pop() || gm.pathKey;
+                  const parentPrefix = parts.join("|");
+                  setRenameBranchInput(leaf);
+                  setRenameBranchModal({
+                    pathKey: gm.pathKey,
+                    oldName: leaf,
+                    parentPrefix
+                  });
+                }}
+              >
+                Изменить имя ветки…
               </button>
               <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "6px 0" }} />
               <button
