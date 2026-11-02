@@ -1071,6 +1071,15 @@ select {
   box-sizing: border-box;
 }
 
+.sessionGroupRow > * {
+  pointer-events: none;
+}
+.sessionGroupRow > .sessionItemActions,
+.sessionGroupRow > button,
+.sessionGroupRow > input {
+  pointer-events: auto;
+}
+
 .sessionGroupRow:hover {
   background: rgba(255, 255, 255, 0.04);
 }
@@ -1579,6 +1588,71 @@ select {
   border: 1px solid rgba(78, 161, 255, 0.3);
   border-radius: 4px;
   padding: 2px 8px;
+}
+
+.sftpDownloadProgressPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+  font-size: 11px;
+  background: rgba(14, 28, 48, 0.95);
+  border: 1px solid rgba(78, 161, 255, 0.4);
+  border-radius: 6px;
+  padding: 3px 10px;
+  color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.sftpDownloadName {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: #a5d8ff;
+}
+
+.sftpProgressBarTrack {
+  width: 90px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.sftpProgressBarFill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  border-radius: 3px;
+  transition: width 0.2s ease;
+}
+
+.sftpProgressStats {
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.sftpProgressStats b {
+  color: #60a5fa;
+}
+
+.sftpCancelDownloadBtn {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #f87171;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sftpCancelDownloadBtn:hover {
+  background: rgba(239, 68, 68, 0.35);
+  border-color: #ef4444;
+  color: #fff;
 }
 
 .sftpPanesGrid {

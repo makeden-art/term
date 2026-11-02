@@ -600,7 +600,31 @@ export const FullSessionSidebarTree = memo(function FullSessionSidebarTree(p: Si
   const { groupForest, ...shared } = p;
   const dnd = useSessionTreeDnD(shared);
   return (
-    <div className="sessions">
+    <div
+      className="sessions"
+      onDragOver={dnd ? (e) => {
+        if (e.dataTransfer.types.includes("application/x-dmterm-group")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }
+      } : undefined}
+      onDrop={dnd ? (e) => {
+        if (e.dataTransfer.types.includes("application/x-dmterm-group") && groupForest.length > 0) {
+          const fromKey = e.dataTransfer.getData("application/x-dmterm-group");
+          if (!fromKey) return;
+          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          if (e.clientY < rect.top + 36 && shared.onReorderGroups) {
+            e.preventDefault();
+            e.stopPropagation();
+            shared.onReorderGroups(fromKey, groupForest[0].pathKey, "before");
+          } else if (e.clientY > rect.bottom - 36 && shared.onReorderGroups) {
+            e.preventDefault();
+            e.stopPropagation();
+            shared.onReorderGroups(fromKey, groupForest[groupForest.length - 1].pathKey, "after");
+          }
+        }
+      } : undefined}
+    >
       {groupForest.map((top) => {
         const rootDragOver = !!(dnd && dnd.dragOverPathKey === top.pathKey);
         const isGroupDropBefore = dnd?.dragOverGroup?.pathKey === top.pathKey && dnd.dragOverGroup.position === "before";

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Session } from "./models";
+import { useI18n } from "./i18n";
 
 type LogMeta = {
   id: string;
@@ -18,17 +19,19 @@ type FullLog = LogMeta & {
   text: string;
 };
 
-function formatDuration(sec: number): string {
-  if (sec < 60) return `${sec} сек`;
+function formatDuration(sec: number, lang: "ru" | "en"): string {
+  if (sec < 60) {
+    return lang === "en" ? `${sec}s` : `${sec} сек`;
+  }
   const m = Math.floor(sec / 60);
   const s = sec % 60;
-  return `${m} мин ${s} сек`;
+  return lang === "en" ? `${m}m ${s}s` : `${m} мин ${s} сек`;
 }
 
-function formatDate(ts: number): string {
+function formatDate(ts: number, lang: "ru" | "en"): string {
   if (!ts) return "—";
   const d = new Date(ts);
-  return d.toLocaleString("ru-RU", {
+  return d.toLocaleString(lang === "en" ? "en-US" : "ru-RU", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -49,6 +52,7 @@ export function SessionLogsModal({
   sessions?: Session[];
   onClose: () => void;
 }) {
+  const { lang, t } = useI18n();
   const [filterSessionId, setFilterSessionId] = useState<string>(initialSessionId || "");
   const [logs, setLogs] = useState<LogMeta[]>([]);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
@@ -63,10 +67,14 @@ export function SessionLogsModal({
 
   const handleDeleteSelected = async () => {
     if (selectedLogIds.size === 0) return;
-    if (!window.confirm(`Удалить выбранные записи (${selectedLogIds.size} шт.)?`)) return;
+    const confirmPrompt = t(
+      `Удалить выбранные записи (${selectedLogIds.size} шт.)?`,
+      `Delete selected logs (${selectedLogIds.size})?`
+    );
+    if (!window.confirm(confirmPrompt)) return;
     const res = await window.api.logsDelete({ logIds: Array.from(selectedLogIds) });
     if (res?.ok) {
-      setToast(`Удалено записей: ${res.count || selectedLogIds.size}`);
+      setToast(t(`Удалено записей: ${res.count || selectedLogIds.size}`, `Deleted logs: ${res.count || selectedLogIds.size}`));
       window.setTimeout(() => setToast(""), 1500);
       setSelectedLogIds(new Set());
       void loadLogs();
@@ -94,7 +102,6 @@ export function SessionLogsModal({
       if (res?.ok) {
         setLogs(res.logs || []);
         if (res.logs && res.logs.length > 0) {
-          // If previous selection still exists in the new list, keep it, else pick the first
           if (!selectedLogId || !res.logs.some((l) => l.id === selectedLogId)) {
             setSelectedLogId(res.logs[0].id);
           }
@@ -139,10 +146,10 @@ export function SessionLogsModal({
   }, [selectedLogId, open]);
 
   const handleDelete = async (logId: string) => {
-    if (!window.confirm("Удалить эту запись журнала?")) return;
+    if (!window.confirm(t("Удалить эту запись журнала?", "Delete this log entry?"))) return;
     const res = await window.api.logsDelete({ logId });
     if (res?.ok) {
-      setToast("Запись удалена");
+      setToast(t("Запись удалена", "Log deleted"));
       window.setTimeout(() => setToast(""), 1200);
       void loadLogs();
     }
@@ -150,12 +157,12 @@ export function SessionLogsModal({
 
   const handleClearAll = async () => {
     const msg = filterSessionId
-      ? "Очистить все сохранённые логи для выбранной сессии?"
-      : "Очистить весь защищённый журнал сессий?";
+      ? t("Очистить все сохранённые логи для выбранной сессии?", "Clear all saved logs for the selected session?")
+      : t("Очистить весь защищённый журнал сессий?", "Clear all encrypted session logs?");
     if (!window.confirm(msg)) return;
     const res = await window.api.logsClear(filterSessionId ? { sessionId: filterSessionId } : undefined);
     if (res?.ok) {
-      setToast("Журнал очищен");
+      setToast(t("Журнал очищен", "Logs cleared"));
       window.setTimeout(() => setToast(""), 1200);
       void loadLogs();
     }
@@ -164,7 +171,7 @@ export function SessionLogsModal({
   const handleCopy = async () => {
     if (!activeLog?.text) return;
     await navigator.clipboard.writeText(activeLog.text);
-    setToast("Лог скопирован в буфер");
+    setToast(t("Лог скопирован в буфер", "Log copied to clipboard"));
     window.setTimeout(() => setToast(""), 1200);
   };
 
@@ -177,7 +184,7 @@ export function SessionLogsModal({
     a.download = `dmterm_log_${activeLog.host}_${activeLog.startTime}.txt`;
     a.click();
     URL.revokeObjectURL(url);
-    setToast("Файл сохранён");
+    setToast(t("Файл сохранён", "File saved"));
     window.setTimeout(() => setToast(""), 1200);
   };
 
@@ -188,10 +195,10 @@ export function SessionLogsModal({
       const n = (l.sessionName || "").toLowerCase();
       const h = (l.host || "").toLowerCase();
       const u = (l.user || "").toLowerCase();
-      const d = formatDate(l.startTime).toLowerCase();
+      const d = formatDate(l.startTime, lang).toLowerCase();
       return n.includes(q) || h.includes(q) || u.includes(q) || d.includes(q);
     });
-  }, [logs, searchQuery]);
+  }, [logs, searchQuery, lang]);
 
   const displayedText = useMemo(() => {
     if (!activeLog?.text) return "";
@@ -239,7 +246,7 @@ export function SessionLogsModal({
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: 18 }}>📜</span>
-            <span style={{ fontSize: 15, fontWeight: 600 }}>Защищённый журнал сессий</span>
+            <span style={{ fontSize: 15, fontWeight: 600 }}>{t("Защищённый журнал сессий", "Encrypted Session Logs")}</span>
             <span
               style={{
                 fontSize: 11,
@@ -266,7 +273,7 @@ export function SessionLogsModal({
               type="button"
               className="iconBtn"
               onClick={() => setIsFullscreen((v) => !v)}
-              title={isFullscreen ? "Восстановить размер окна" : "Развернуть во весь экран"}
+              title={isFullscreen ? t("Восстановить размер окна", "Restore window size") : t("Развернуть во весь экран", "Toggle fullscreen")}
               style={{ fontSize: 14, padding: "2px 8px" }}
             >
               {isFullscreen ? "🗗" : "⛶"}
@@ -281,14 +288,14 @@ export function SessionLogsModal({
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "0 0 260px" }}>
             <label className="muted" style={{ fontSize: 11, margin: 0, whiteSpace: "nowrap" }}>
-              Сервер:
+              {t("Сервер:", "Server:")}
             </label>
             <select
               style={{ flex: 1, minWidth: 0, fontSize: 12, padding: "4px 8px" }}
               value={filterSessionId}
               onChange={(e) => setFilterSessionId(e.target.value)}
             >
-              <option value="">-- Все серверы ({logs.length}) --</option>
+              <option value="">{t(`-- Все серверы (${logs.length}) --`, `-- All servers (${logs.length}) --`)}</option>
               {sessions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name || s.host} ({s.host})
@@ -302,12 +309,12 @@ export function SessionLogsModal({
               style={{ width: "100%", fontSize: 12, padding: "4px 8px" }}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Поиск по журналу (хост, имя, дата)..."
+              placeholder={t("Поиск по журналу (хост, имя, дата)...", "Search logs (host, name, date)...")}
             />
           </div>
 
           <button type="button" className="btn secondary" style={{ fontSize: 12, padding: "4px 10px" }} onClick={loadLogs}>
-            ⟳ Обновить
+            {t("⟳ Обновить", "⟳ Refresh")}
           </button>
           {filteredLogs.length > 0 && (
             <button
@@ -315,9 +322,9 @@ export function SessionLogsModal({
               className="btn secondary"
               style={{ fontSize: 11, padding: "4px 8px" }}
               onClick={toggleSelectAll}
-              title="Выбрать все записи"
+              title={t("Выбрать все записи", "Select all logs")}
             >
-              {selectedLogIds.size === filteredLogs.length && filteredLogs.length > 0 ? "Снять выбор" : "Выбрать все"}
+              {selectedLogIds.size === filteredLogs.length && filteredLogs.length > 0 ? t("Снять выбор", "Deselect all") : t("Выбрать все", "Select all")}
             </button>
           )}
           {selectedLogIds.size > 0 && (
@@ -326,9 +333,9 @@ export function SessionLogsModal({
               className="btn danger"
               style={{ fontSize: 11, padding: "4px 10px", background: "rgba(255, 77, 79, 0.25)", borderColor: "#ff4d4f" }}
               onClick={handleDeleteSelected}
-              title="Удалить выбранные записи"
+              title={t("Удалить выбранные записи", "Delete selected logs")}
             >
-              🗑️ Удалить выбранные ({selectedLogIds.size})
+              {t(`🗑️ Удалить выбранные (${selectedLogIds.size})`, `🗑️ Delete selected (${selectedLogIds.size})`)}
             </button>
           )}
           {logs.length > 0 && (
@@ -337,9 +344,9 @@ export function SessionLogsModal({
               className="btn secondary"
               style={{ fontSize: 12, padding: "4px 10px", color: "#f87171" }}
               onClick={handleClearAll}
-              title="Очистить все записи для текущего фильтра"
+              title={t("Очистить все записи для текущего фильтра", "Clear all logs for current filter")}
             >
-              Очистить все…
+              {t("Очистить все…", "Clear all…")}
             </button>
           )}
         </div>
@@ -361,13 +368,13 @@ export function SessionLogsModal({
           >
             {loading ? (
               <div className="muted" style={{ padding: 20, textAlign: "center", fontSize: 12 }}>
-                Загрузка записей…
+                {t("Загрузка записей…", "Loading logs…")}
               </div>
             ) : filteredLogs.length === 0 ? (
               <div className="muted" style={{ padding: 20, textAlign: "center", fontSize: 12 }}>
                 {logs.length === 0
-                  ? "Журнал пуст. Записи создаются автоматически при завершении сессий и шифруются AES-256."
-                  : "Ничего не найдено по фильтру."}
+                  ? t("Журнал пуст. Записи создаются автоматически при завершении сессий и шифруются AES-256.", "Logs are empty. Entries are created automatically when sessions end and encrypted with AES-256.")
+                  : t("Ничего не найдено по фильтру.", "No logs found matching filter.")}
               </div>
             ) : (
               filteredLogs.map((log) => {
@@ -404,7 +411,7 @@ export function SessionLogsModal({
                             });
                           }}
                           style={{ cursor: "pointer", flexShrink: 0 }}
-                          title="Отметить для удаления"
+                          title={t("Отметить для удаления", "Select for deletion")}
                         />
                         <span style={{ fontWeight: 600, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {log.sessionName || log.host}
@@ -412,7 +419,7 @@ export function SessionLogsModal({
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                         <span className="muted" style={{ fontSize: 10 }}>
-                          {formatDuration(log.durationSec)}
+                          {formatDuration(log.durationSec, lang)}
                         </span>
                         <button
                           type="button"
@@ -422,7 +429,7 @@ export function SessionLogsModal({
                             e.stopPropagation();
                             void handleDelete(log.id);
                           }}
-                          title="Удалить эту запись"
+                          title={t("Удалить эту запись", "Delete this log")}
                         >
                           🗑️
                         </button>
@@ -433,10 +440,10 @@ export function SessionLogsModal({
                     </div>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 2, paddingLeft: 22 }}>
                       <span className="muted" style={{ fontSize: 10 }}>
-                        {formatDate(log.startTime)}
+                        {formatDate(log.startTime, lang)}
                       </span>
                       <span className="muted" style={{ fontSize: 10 }}>
-                        {log.linesCount} строк
+                        {t(`${log.linesCount} строк`, `${log.linesCount} lines`)}
                       </span>
                     </div>
                   </div>
@@ -478,7 +485,7 @@ export function SessionLogsModal({
                       </span>
                     </div>
                     <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
-                      Начало: {formatDate(activeLog.startTime)} • Длительность: {formatDuration(activeLog.durationSec)} • {activeLog.linesCount} строк
+                      {t("Начало:", "Start:")} {formatDate(activeLog.startTime, lang)} • {t("Длительность:", "Duration:")} {formatDuration(activeLog.durationSec, lang)} • {t(`${activeLog.linesCount} строк`, `${activeLog.linesCount} lines`)}
                     </div>
                   </div>
 
@@ -487,20 +494,20 @@ export function SessionLogsModal({
                       style={{ fontSize: 11, padding: "3px 8px", width: 140 }}
                       value={inLogSearch}
                       onChange={(e) => setInLogSearch(e.target.value)}
-                      placeholder="Поиск в тексте..."
+                      placeholder={t("Поиск в тексте...", "Search in text...")}
                     />
-                    <button type="button" className="btn secondary" style={{ fontSize: 11, padding: "3px 8px" }} onClick={handleCopy} title="Скопировать лог">
-                      📋 Копировать
+                    <button type="button" className="btn secondary" style={{ fontSize: 11, padding: "3px 8px" }} onClick={handleCopy} title={t("Скопировать лог", "Copy log")}>
+                      {t("📋 Копировать", "📋 Copy")}
                     </button>
-                    <button type="button" className="btn secondary" style={{ fontSize: 11, padding: "3px 8px" }} onClick={handleExport} title="Сохранить в файл">
-                      💾 Экспорт
+                    <button type="button" className="btn secondary" style={{ fontSize: 11, padding: "3px 8px" }} onClick={handleExport} title={t("Сохранить в файл", "Save to file")}>
+                      {t("💾 Экспорт", "💾 Export")}
                     </button>
                     <button
                       type="button"
                       className="iconBtn"
                       style={{ padding: "3px 6px", color: "#f87171" }}
                       onClick={() => handleDelete(activeLog.id)}
-                      title="Удалить запись"
+                      title={t("Удалить запись", "Delete log")}
                     >
                       🗑️
                     </button>
@@ -524,13 +531,13 @@ export function SessionLogsModal({
                 >
                   {loadingText ? (
                     <div className="muted" style={{ textAlign: "center", padding: 20 }}>
-                      Расшифровка лога…
+                      {t("Расшифровка лога…", "Decrypting log…")}
                     </div>
                   ) : displayedText ? (
                     displayedText
                   ) : (
                     <div className="muted" style={{ textAlign: "center", padding: 20 }}>
-                      В этой сессии не зафиксировано вывода терминала.
+                      {t("В этой сессии не зафиксировано вывода терминала.", "No terminal output recorded for this session.")}
                     </div>
                   )}
                 </div>
@@ -551,9 +558,12 @@ export function SessionLogsModal({
                 }}
               >
                 <span style={{ fontSize: 32 }}>📜</span>
-                <span>Выберите запись сессии слева для просмотра зашифрованного журнала</span>
+                <span>{t("Выберите запись сессии слева для просмотра зашифрованного журнала", "Select a session record on the left to view encrypted transcript")}</span>
                 <span style={{ fontSize: 11, maxWidth: 400 }}>
-                  Все действия и вывод терминала надёжно зашифрованы алгоритмом AES-256-GCM. Их невозможно просмотреть через блокнот или системные утилиты.
+                  {t(
+                    "Все действия и вывод терминала надёжно зашифрованы алгоритмом AES-256-GCM. Их невозможно просмотреть через блокнот или системные утилиты.",
+                    "All terminal actions and outputs are securely encrypted using AES-256-GCM. They cannot be viewed with notepad or standard tools."
+                  )}
                 </span>
               </div>
             )}
@@ -563,7 +573,7 @@ export function SessionLogsModal({
         {/* Footer */}
         <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: 4 }}>
           <button type="button" className="btn secondary" onClick={onClose}>
-            Закрыть
+            {t("Закрыть", "Close")}
           </button>
         </div>
       </div>

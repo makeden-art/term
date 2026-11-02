@@ -5,6 +5,7 @@ import {
   normalizeGroupPath,
   pathKeyToStoredGroup,
   pathSegments,
+  reorderGroupBranch,
   sessionPathKey
 } from "./groupTree";
 import type { Session } from "./models";
@@ -158,5 +159,79 @@ describe("pathSegments", () => {
   it("splits spaced pipes", () => {
     expect(pathSegments("a | b")).toEqual(["a", "b"]);
     expect(pathSegments("a|b")).toEqual(["a", "b"]);
+  });
+});
+
+describe("reorderGroupBranch", () => {
+  const groups = [
+    "SFR",
+    "09-SOCHI",
+    "12-MET",
+    "19-ИНМЕД",
+    "20-НАС",
+    "IKNOWIT",
+    "GDC_PODVAL",
+    "HOMELAB",
+    "SSH CONFIG"
+  ];
+
+  it("moves a branch from the bottom (IKNOWIT, SSH CONFIG) to the very top before SFR without limitation", () => {
+    const reordered = reorderGroupBranch(groups, groups, "IKNOWIT", "SFR", "before");
+    expect(reordered[0]).toBe("IKNOWIT");
+    expect(reordered[1]).toBe("SFR");
+    expect(reordered).toHaveLength(9);
+
+    const reorderedBottom = reorderGroupBranch(groups, groups, "SSH CONFIG", "SFR", "before");
+    expect(reorderedBottom[0]).toBe("SSH CONFIG");
+    expect(reorderedBottom[1]).toBe("SFR");
+    expect(reorderedBottom).toHaveLength(9);
+  });
+
+  it("moves a branch with sub-branches together", () => {
+    const withSubs = [
+      "SFR",
+      "SFR | DEV",
+      "SFR | PROD",
+      "09-SOCHI",
+      "IKNOWIT",
+      "IKNOWIT | CLIENTS"
+    ];
+    // Move IKNOWIT before SFR
+    const res = reorderGroupBranch(withSubs, withSubs, "IKNOWIT", "SFR", "before");
+    expect(res).toEqual([
+      "IKNOWIT",
+      "IKNOWIT | CLIENTS",
+      "SFR",
+      "SFR | DEV",
+      "SFR | PROD",
+      "09-SOCHI"
+    ]);
+
+    // Move SFR after IKNOWIT
+    const res2 = reorderGroupBranch(withSubs, withSubs, "SFR", "IKNOWIT", "after");
+    expect(res2).toEqual([
+      "09-SOCHI",
+      "IKNOWIT",
+      "IKNOWIT | CLIENTS",
+      "SFR",
+      "SFR | DEV",
+      "SFR | PROD"
+    ]);
+  });
+
+  it("reflects in buildGroupForest correctly", () => {
+    const sessions: Session[] = [
+      { id: "1", name: "sfr1", group: "SFR", host: "h1", port: 22, user: "u" } as any,
+      { id: "2", name: "ik1", group: "IKNOWIT", host: "h2", port: 22, user: "u" } as any,
+      { id: "3", name: "sochi1", group: "09-SOCHI", host: "h3", port: 22, user: "u" } as any
+    ];
+    const initialForest = buildGroupForest(sessions, ["SFR", "09-SOCHI", "IKNOWIT"]);
+    expect(initialForest[0].segment).toBe("SFR");
+
+    const reorderedGroups = reorderGroupBranch(["SFR", "09-SOCHI", "IKNOWIT"], ["SFR", "09-SOCHI", "IKNOWIT"], "IKNOWIT", "SFR", "before");
+    const newForest = buildGroupForest(sessions, reorderedGroups);
+    expect(newForest[0].segment).toBe("IKNOWIT");
+    expect(newForest[1].segment).toBe("SFR");
+    expect(newForest[2].segment).toBe("09-SOCHI");
   });
 });
