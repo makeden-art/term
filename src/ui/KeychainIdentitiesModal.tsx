@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { UserIdentity } from "./models";
+import { useI18n } from "./i18n";
 
 type KeyCandidate = {
   path: string;
@@ -23,6 +24,7 @@ export function KeychainIdentitiesModal({
   identityCandidates = [],
   setToast
 }: Props) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -37,7 +39,7 @@ export function KeychainIdentitiesModal({
     const uName = name.trim();
     const uUser = username.trim();
     if (!uName && !uUser) {
-      setError("Укажите хотя бы имя профиля или пользователя.");
+      setError(t("Укажите хотя бы имя профиля или пользователя.", "Specify at least profile name or username."));
       return;
     }
 
@@ -45,7 +47,7 @@ export function KeychainIdentitiesModal({
     const finalUser = uUser || uName;
 
     if (identities.some((i) => i.name.toLowerCase() === finalName.toLowerCase())) {
-      setError(`Профиль «${finalName}» уже существует.`);
+      setError(t(`Профиль «${finalName}» уже существует.`, `Profile "${finalName}" already exists.`));
       return;
     }
 
@@ -64,22 +66,22 @@ export function KeychainIdentitiesModal({
     setPassword("");
     setIdentityFile("");
     setError(null);
-    setToast?.(`Профиль «${finalName}» добавлен в Identities`);
+    setToast?.(t(`Профиль «${finalName}» добавлен в Identities`, `Profile "${finalName}" added to Identities`));
   };
 
   const handleRemove = (id: string, profileName: string) => {
     const next = identities.filter((u) => u.id !== id);
     onSaveIdentities(next);
-    setToast?.(`Профиль «${profileName}» удален`);
+    setToast?.(t(`Профиль «${profileName}» удален`, `Profile "${profileName}" removed`));
   };
 
   return (
     <div className="modalOverlay" style={{ zIndex: 12000 }}>
       <div className="modal" style={{ maxWidth: 480, width: "100%" }}>
         <div className="modalTitle">
-          <b>Профили пользователей (Identities)</b>
+          <b>{t("Профили пользователей (Identities)", "User Profiles (Identities)")}</b>
           <span className="muted" style={{ fontSize: 12 }}>
-            Сохраненные профили (логин, пароль, SSH ключ) для быстрого выбора
+            {t("Сохраненные профили (логин, пароль, SSH ключ) для быстрого выбора", "Saved profiles (login, password, SSH key) for quick selection")}
           </span>
         </div>
 
@@ -92,12 +94,12 @@ export function KeychainIdentitiesModal({
         <form onSubmit={handleAdd} style={{ display: "flex", flexDirection: "column", gap: 8, margin: "14px 0" }}>
           {/* 1. Profile Name */}
           <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, padding: "0 10px" }}>
-            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title="Имя профиля">
+            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title={t("Имя профиля", "Profile name")}>
               🪪
             </span>
             <input
               type="text"
-              placeholder="Имя профиля (например: administrator, devops)"
+              placeholder={t("Имя профиля (например: administrator, devops)", "Profile name (e.g. administrator, devops)")}
               value={name}
               onChange={(e) => setName(e.target.value)}
               style={{ flex: 1, background: "transparent", border: "none", color: "inherit", padding: "8px 0", outline: "none" }}
@@ -106,12 +108,12 @@ export function KeychainIdentitiesModal({
 
           {/* 2. Username */}
           <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, padding: "0 10px" }}>
-            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title="Имя пользователя">
+            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title={t("Имя пользователя", "Username")}>
               👤
             </span>
             <input
               type="text"
-              placeholder="Имя пользователя (username, например: root, admin)"
+              placeholder={t("Имя пользователя (username, например: root, admin)", "Username (e.g. root, admin)")}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               style={{ flex: 1, background: "transparent", border: "none", color: "inherit", padding: "8px 0", outline: "none" }}
@@ -120,12 +122,12 @@ export function KeychainIdentitiesModal({
 
           {/* 3. Password */}
           <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, padding: "0 10px" }}>
-            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title="Пароль">
+            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title={t("Пароль", "Password")}>
               💬
             </span>
             <input
               type={showPassword ? "text" : "password"}
-              placeholder="Пароль (опционально)"
+              placeholder={t("Пароль (опционально)", "Password (optional)")}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               style={{ flex: 1, background: "transparent", border: "none", color: "inherit", padding: "8px 0", outline: "none" }}
@@ -135,7 +137,7 @@ export function KeychainIdentitiesModal({
               className="btn icon"
               onClick={() => setShowPassword((v) => !v)}
               style={{ background: "none", border: "none", cursor: "pointer", opacity: 0.7, padding: "4px" }}
-              title={showPassword ? "Скрыть пароль" : "Показать пароль"}
+              title={showPassword ? t("Скрыть пароль", "Hide password") : t("Показать пароль", "Show password")}
             >
               {showPassword ? "👁️" : "👁️‍🗨️"}
             </button>
@@ -143,7 +145,7 @@ export function KeychainIdentitiesModal({
 
           {/* 4. SSH Key Selector */}
           <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, padding: "0 10px" }}>
-            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title="SSH ключ">
+            <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title={t("SSH ключ", "SSH key")}>
               🔑
             </span>
             <select
@@ -159,7 +161,7 @@ export function KeychainIdentitiesModal({
                 cursor: "pointer"
               }}
             >
-              <option value="" style={{ background: "#1a2233" }}>-- Без SSH ключа --</option>
+              <option value="" style={{ background: "#1a2233" }}>{t("-- Без SSH ключа --", "-- No SSH key --")}</option>
               {identityCandidates.map((k) => (
                 <option key={k.path} value={k.path} style={{ background: "#1a2233" }}>
                   {k.name} ({k.path})
@@ -174,18 +176,18 @@ export function KeychainIdentitiesModal({
             style={{ marginTop: 6 }}
             disabled={!name.trim() && !username.trim()}
           >
-            + Добавить профиль
+            {t("+ Добавить профиль", "+ Add profile")}
           </button>
         </form>
 
         <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-          Сохраненные профили ({identities.length}):
+          {t("Сохраненные профили", "Saved profiles")} ({identities.length}):
         </div>
 
         <div style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
           {identities.length === 0 ? (
             <div className="muted" style={{ fontSize: 13, padding: "12px 0", textAlign: "center" }}>
-              Список профилей пуст. Заполните форму выше для добавления.
+              {t("Список профилей пуст. Заполните форму выше для добавления.", "Profile list is empty. Fill out the form above to add.")}
             </div>
           ) : (
             identities.map((item) => (
@@ -207,8 +209,8 @@ export function KeychainIdentitiesModal({
                     <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>({item.username})</span>
                   </div>
                   <div className="muted" style={{ fontSize: 11, display: "flex", gap: 10 }}>
-                    <span>{item.password ? "🔑 Пароль: ••••••••" : "Пароль: нет"}</span>
-                    <span>{item.identityFile ? `🗝️ Ключ: ${item.identityFile.split(/[/\\]/).pop()}` : "Ключ: нет"}</span>
+                    <span>{item.password ? t("🔑 Пароль: ••••••••", "🔑 Password: ••••••••") : t("Пароль: нет", "Password: none")}</span>
+                    <span>{item.identityFile ? `🗝️ ${t("Ключ", "Key")}: ${item.identityFile.split(/[/\\]/).pop()}` : t("Ключ: нет", "Key: none")}</span>
                   </div>
                 </div>
                 <button
@@ -216,7 +218,7 @@ export function KeychainIdentitiesModal({
                   className="btn icon"
                   style={{ color: "rgba(255,100,100,0.8)", fontSize: 14, padding: "0 6px" }}
                   onClick={() => handleRemove(item.id, item.name)}
-                  title="Удалить"
+                  title={t("Удалить", "Delete")}
                 >
                   ×
                 </button>
@@ -227,7 +229,7 @@ export function KeychainIdentitiesModal({
 
         <div className="modalActions" style={{ marginTop: 14 }}>
           <button type="button" className="btn secondary" onClick={onClose}>
-            Закрыть
+            {t("Закрыть", "Close")}
           </button>
         </div>
       </div>

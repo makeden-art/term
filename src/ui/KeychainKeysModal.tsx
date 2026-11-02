@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "./i18n";
 
 type KeyItem = {
   path: string;
@@ -13,6 +14,7 @@ type Props = {
 };
 
 export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Props) {
+  const { t } = useI18n();
   const [keys, setKeys] = useState<KeyItem[]>([]);
   const [sshDir, setSshDir] = useState<string>("~/.ssh");
   const [loading, setLoading] = useState(false);
@@ -37,7 +39,7 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
         setKeys(res.files);
         if (res.dir) setSshDir(res.dir);
       } else {
-        setError(res.error || "Не удалось загрузить список ключей");
+        setError(res.error || t("Не удалось загрузить список ключей", "Failed to load keys list"));
       }
     } catch (e: any) {
       setError(e.message);
@@ -67,14 +69,14 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
         passphrase: genPassphrase
       });
       if (res.ok) {
-        setToast?.(`SSH ключ «${res.name}» успешно создан`);
+        setToast?.(t(`SSH ключ «${res.name}» успешно создан`, `SSH key "${res.name}" successfully created`));
         setShowGen(false);
         setGenName("");
         setGenPassphrase("");
         await loadKeys();
         onKeysChanged?.();
       } else {
-        setError(res.error || "Ошибка генерации ключа");
+        setError(res.error || t("Ошибка генерации ключа", "Key generation error"));
       }
     } catch (e: any) {
       setError(e.message);
@@ -89,7 +91,7 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
       if (res.ok && res.content) {
         setViewPub({ name: k.name, content: res.content });
       } else {
-        setToast?.(res.error || "Файл открытого ключа (.pub) отсутствует");
+        setToast?.(res.error || t("Файл открытого ключа (.pub) отсутствует", "Public key (.pub) file not found"));
       }
     } catch (e: any) {
       setToast?.(e.message);
@@ -98,16 +100,16 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
 
   const handleCopy = async (text: string) => {
     await navigator.clipboard.writeText(text);
-    setToast?.("Открытый ключ скопирован в буфер обмена!");
+    setToast?.(t("Открытый ключ скопирован в буфер обмена!", "Public key copied to clipboard!"));
   };
 
   return (
     <div className="modalOverlay" style={{ zIndex: 12000 }}>
       <div className="modal" style={{ maxWidth: 540 }}>
         <div className="modalTitle">
-          <b>SSH Ключи (Keychain / Keys)</b>
+          <b>{t("SSH Ключи (Keychain / Keys)", "SSH Keys (Keychain / Keys)")}</b>
           <span className="muted" style={{ fontSize: 12 }}>
-            Каталог: {sshDir}
+            {t("Каталог", "Directory")}: {sshDir}
           </span>
         </div>
 
@@ -121,9 +123,9 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
           <>
             <div style={{ maxHeight: 280, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, margin: "8px 0" }}>
               {loading ? (
-                <div className="muted" style={{ fontSize: 13, padding: 12 }}>Чтение ключей…</div>
+                <div className="muted" style={{ fontSize: 13, padding: 12 }}>{t("Чтение ключей…", "Reading keys…")}</div>
               ) : keys.length === 0 ? (
-                <div className="muted" style={{ fontSize: 13, padding: 12 }}>В каталоге ~/.ssh нет приватных ключей.</div>
+                <div className="muted" style={{ fontSize: 13, padding: 12 }}>{t("В каталоге ~/.ssh нет приватных ключей.", "No private keys found in ~/.ssh directory.")}</div>
               ) : (
                 keys.map((k) => (
                   <div
@@ -148,7 +150,7 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
                         className="btn secondary"
                         style={{ fontSize: 11, padding: "2px 8px" }}
                         onClick={() => void handleReadPub(k)}
-                        title="Просмотреть открытый ключ (.pub)"
+                        title={t("Просмотреть открытый ключ (.pub)", "View public key (.pub)")}
                       >
                         .pub
                       </button>
@@ -161,14 +163,14 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
             {viewPub && (
               <div style={{ marginTop: 8, padding: 8, background: "rgba(0,0,0,0.3)", borderRadius: 6, border: "1px solid rgba(255,255,255,0.08)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600 }}>Открытый ключ ({viewPub.name}.pub):</span>
+                  <span style={{ fontSize: 12, fontWeight: 600 }}>{t("Открытый ключ", "Public key")} ({viewPub.name}.pub):</span>
                   <button
                     type="button"
                     className="btn secondary"
                     style={{ fontSize: 10, padding: "2px 6px" }}
                     onClick={() => void handleCopy(viewPub.content)}
                   >
-                    Копировать
+                    {t("Копировать", "Copy")}
                   </button>
                 </div>
                 <textarea
@@ -183,7 +185,7 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
 
             <div className="modalActions" style={{ marginTop: 12 }}>
               <button type="button" className="btn secondary" onClick={onClose}>
-                Закрыть
+                {t("Закрыть", "Close")}
               </button>
               <button
                 type="button"
@@ -193,7 +195,7 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
                   setError(null);
                 }}
               >
-                + Создать новый SSH ключ
+                {t("+ Создать новый SSH ключ", "+ Create new SSH key")}
               </button>
             </div>
           </>
@@ -201,31 +203,31 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
           <form onSubmit={handleGenerate}>
             <div className="row" style={{ marginTop: 8 }}>
               <div className="field">
-                <label>Тип ключа</label>
+                <label>{t("Тип ключа", "Key type")}</label>
                 <select
                   value={genType}
                   onChange={(e) => setGenType(e.target.value as "ed25519" | "rsa")}
                 >
-                  <option value="ed25519">Ed25519 (Рекомендуется, быстрый и современный)</option>
-                  <option value="rsa">RSA 3072-bit (Совместимость со старыми системами)</option>
+                  <option value="ed25519">Ed25519 ({t("Рекомендуется, быстрый и современный", "Recommended, fast & modern")})</option>
+                  <option value="rsa">RSA 3072-bit ({t("Совместимость со старыми системами", "Legacy compatibility")})</option>
                 </select>
               </div>
 
               <div className="field">
-                <label>Имя файла ключа</label>
+                <label>{t("Имя файла ключа", "Key file name")}</label>
                 <input
                   type="text"
-                  placeholder={`например: id_${genType}_dmterm`}
+                  placeholder={t(`например: id_${genType}_dmterm`, `e.g. id_${genType}_dmterm`)}
                   value={genName}
                   onChange={(e) => setGenName(e.target.value)}
                 />
               </div>
 
               <div className="field">
-                <label>Пароль ключа / Passphrase (опционально)</label>
+                <label>{t("Пароль ключа / Passphrase (опционально)", "Key passphrase (optional)")}</label>
                 <input
                   type="password"
-                  placeholder="Оставьте пустым для ключа без пароля"
+                  placeholder={t("Оставьте пустым для ключа без пароля", "Leave empty for key without password")}
                   value={genPassphrase}
                   onChange={(e) => setGenPassphrase(e.target.value)}
                 />
@@ -238,10 +240,10 @@ export function KeychainKeysModal({ open, onClose, onKeysChanged, setToast }: Pr
                   disabled={genLoading}
                   onClick={() => setShowGen(false)}
                 >
-                  Назад
+                  {t("Назад", "Back")}
                 </button>
                 <button type="submit" className="btn" disabled={genLoading}>
-                  {genLoading ? "Генерация…" : "Сгенерировать (ssh-keygen)"}
+                  {genLoading ? t("Генерация…", "Generating…") : t("Сгенерировать (ssh-keygen)", "Generate (ssh-keygen)")}
                 </button>
               </div>
             </div>

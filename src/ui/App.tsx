@@ -23,6 +23,7 @@ import { WorkspacesBlock } from "./WorkspacesBlock";
 import { SessionLogsModal } from "./SessionLogsModal";
 import { KeychainKeysModal } from "./KeychainKeysModal";
 import { KeychainIdentitiesModal } from "./KeychainIdentitiesModal";
+import { useI18n } from "./i18n";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -89,6 +90,7 @@ function mergeIdentityFileOptions(
 }
 
 export function App() {
+  const { lang, setLang, toggleLang, t } = useI18n();
   const { groups, setGroups, sessions, setSessions, activeSessionId, setActiveSessionId, activeSession, draft, setDraft } = useSessionContext();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -3219,9 +3221,24 @@ export function App() {
               openTopMenu(id, el);
             }}
           >
-            {id === "file" ? "File" : id === "edit" ? "Edit" : id === "view" ? "View" : id === "window" ? "Window" : id === "keychain" ? "Keychain" : id === "settings" ? "Settings" : "Help"}
+            {id === "file" ? t("Файл", "File") :
+             id === "edit" ? t("Правка", "Edit") :
+             id === "view" ? t("Вид", "View") :
+             id === "window" ? t("Окно", "Window") :
+             id === "keychain" ? t("Связка ключей", "Keychain") :
+             id === "settings" ? t("Настройки", "Settings") :
+             t("Справка", "Help")}
           </button>
         ))}
+        <button
+          type="button"
+          className="topMenuBtn langSwitchBtn"
+          style={{ marginLeft: "auto", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}
+          onClick={() => toggleLang()}
+          title={t("Переключить язык (RU / EN)", "Switch language (RU / EN)")}
+        >
+          <span style={{ fontSize: 13 }}>{lang === "ru" ? "🇷🇺 RU" : "🇬🇧 EN"}</span>
+        </button>
       </div>
       {topMenuOpen && topMenuPos ? (
         <div
@@ -3243,7 +3260,7 @@ export function App() {
                   setExportModalError(null);
                 }}
               >
-                Экспорт конфигурации (JSON)…
+                {t("Экспорт конфигурации (JSON)…", "Export configuration (JSON)…")}
               </button>
               <button
                 className="topMenuItem"
@@ -3252,7 +3269,7 @@ export function App() {
                   void doImport();
                 }}
               >
-                Импорт конфигурации (JSON)…
+                {t("Импорт конфигурации (JSON)…", "Import configuration (JSON)…")}
               </button>
               <button
                 className="topMenuItem"
@@ -3261,60 +3278,60 @@ export function App() {
                   void startImportSshConfig();
                 }}
               >
-                Импорт файла конфигурации SSH…
+                {t("Импорт файла конфигурации SSH…", "Import SSH config file…")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("app:quit"))}>
-                Выход
+                {t("Выход", "Exit")}
               </button>
             </>
           ) : topMenuOpen === "edit" ? (
             <>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:undo"))}>
-                Undo
+                {t("Отменить", "Undo")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:redo"))}>
-                Redo
+                {t("Повторить", "Redo")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:cut"))}>
-                Cut
+                {t("Вырезать", "Cut")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:copy"))}>
-                Copy
+                {t("Копировать", "Copy")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:paste"))}>
-                Paste
+                {t("Вставить", "Paste")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("edit:selectAll"))}>
-                Select all
+                {t("Выделить всё", "Select all")}
               </button>
             </>
           ) : topMenuOpen === "view" ? (
             <>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:reload"))}>
-                Reload
+                {t("Перезагрузить", "Reload")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:forceReload"))}>
-                Force reload
+                {t("Принудительная перезагрузка", "Force reload")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:toggleDevTools"))}>
-                Toggle DevTools
+                {t("Инструменты разработчика", "Toggle DevTools")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:resetZoom"))}>
-                Reset zoom
+                {t("Сбросить масштаб", "Reset zoom")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:zoomIn"))}>
-                Zoom in
+                {t("Увеличить", "Zoom in")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:zoomOut"))}>
-                Zoom out
+                {t("Уменьшить", "Zoom out")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("view:toggleFullscreen"))}>
-                Toggle fullscreen
+                {t("Полноэкранный режим", "Toggle fullscreen")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => {
@@ -3323,16 +3340,16 @@ export function App() {
                 setAppTheme(next);
                 localStorage.setItem("dmterm:ui:theme", next);
               }}>
-                {appTheme === "dark" ? "Светлая тема" : "Темная тема"}
+                {appTheme === "dark" ? t("Светлая тема", "Light theme") : t("Темная тема", "Dark theme")}
               </button>
             </>
           ) : topMenuOpen === "window" ? (
             <>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("window:minimize"))}>
-                Minimize
+                {t("Свернуть", "Minimize")}
               </button>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("window:close"))}>
-                Close
+                {t("Закрыть", "Close")}
               </button>
             </>
           ) : topMenuOpen === "keychain" ? (
@@ -3345,7 +3362,7 @@ export function App() {
                   setKeychainKeysOpen(true);
                 }}
               >
-                SSH ключи (Keys)…
+                {t("SSH ключи (Keys)…", "SSH Keys…")}
               </button>
               <button
                 className="topMenuItem"
@@ -3355,7 +3372,7 @@ export function App() {
                   setKeychainIdentitiesOpen(true);
                 }}
               >
-                Пользователи (Identities)…
+                {t("Пользователи (Identities)…", "Users (Identities)…")}
               </button>
             </>
           ) : topMenuOpen === "settings" ? (
@@ -3371,7 +3388,7 @@ export function App() {
                   setChangeMasterOpen(true);
                 }}
               >
-                Сменить мастер-пароль…
+                {t("Сменить мастер-пароль…", "Change master password…")}
               </button>
               <button
                 className="topMenuItem"
@@ -3381,7 +3398,7 @@ export function App() {
                   setScreenLockModalOpen(true);
                 }}
               >
-                Автоблокировка экрана ({screenLockMinutes === 0 ? "откл." : `${screenLockMinutes} мин`})…
+                {t("Автоблокировка экрана", "Screen auto-lock")} ({screenLockMinutes === 0 ? t("откл.", "off") : `${screenLockMinutes} ${t("мин", "min")}`})…
               </button>
               <button
                 className="topMenuItem"
@@ -3391,7 +3408,17 @@ export function App() {
                   setServerAliveModalOpen(true);
                 }}
               >
-                Таймаут сессии SSH (KeepAlive: ${globalServerAliveInterval}с)…
+                {t("Таймаут сессии SSH", "SSH session timeout")} (KeepAlive: ${globalServerAliveInterval}{t("с", "s")})…
+              </button>
+              <div className="topMenuSep" />
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  toggleLang();
+                }}
+              >
+                {lang === "ru" ? "Язык: Русский (переключить на English)" : "Language: English (switch to Russian)"}
               </button>
               <div className="topMenuSep" />
               <button
@@ -3401,13 +3428,13 @@ export function App() {
                   void lockScreenNow();
                 }}
               >
-                Заблокировать экран сейчас
+                {t("Заблокировать экран сейчас", "Lock screen now")}
               </button>
             </>
           ) : (
             <>
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("help:about"))}>
-                About DMTerm
+                {t("О программе DMTerm", "About DMTerm")}
               </button>
             </>
           )}
@@ -3821,14 +3848,14 @@ export function App() {
         <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
           <div className="modal" style={{ maxWidth: 440 }}>
             <div className="modalTitle">
-              <b>Изменить имя ветки</b>
+              <b>{t("Изменить имя ветки", "Rename branch")}</b>
               <span className="muted" style={{ fontSize: 12 }}>
                 {formatPathDisplay(renameBranchModal.pathKey)}
               </span>
             </div>
             <div className="row">
               <div className="field" style={{ marginTop: 8 }}>
-                <label>Новое имя ветки:</label>
+                <label>{t("Новое имя ветки:", "New branch name:")}</label>
                 <input
                   autoFocus
                   value={renameBranchInput}
@@ -3840,7 +3867,7 @@ export function App() {
                       saveBtn?.click();
                     }
                   }}
-                  placeholder="Введите новое название ветки"
+                  placeholder={t("Введите новое название ветки", "Enter new branch name")}
                 />
               </div>
               <div className="modalActions">
@@ -3851,7 +3878,7 @@ export function App() {
                     setRenameBranchInput("");
                   }}
                 >
-                  Отмена
+                  {t("Отмена", "Cancel")}
                 </button>
                 <button
                   id="dmterm-rename-branch-submit"
@@ -3892,10 +3919,10 @@ export function App() {
                     });
 
                     void persist(nextSessions, nextGroups);
-                    setToast(`Ветка «${m.oldName}» переименована в «${newLeaf}»`);
+                    setToast(lang === "ru" ? `Ветка «${m.oldName}» переименована в «${newLeaf}»` : `Branch "${m.oldName}" renamed to "${newLeaf}"`);
                   }}
                 >
-                  Сохранить
+                  {t("Сохранить", "Save")}
                 </button>
               </div>
             </div>
@@ -3906,19 +3933,19 @@ export function App() {
         <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
           <div className="modal" style={{ maxWidth: 440 }}>
             <div className="modalTitle">
-              <b style={{ color: "var(--danger, #ff4d4f)" }}>Удалить ветку «{deleteBranchModal.branchLeafName}»</b>
+              <b style={{ color: "var(--danger, #ff4d4f)" }}>{t("Удалить ветку", "Delete branch")} «{deleteBranchModal.branchLeafName}»</b>
               <span className="muted" style={{ fontSize: 12 }}>
                 {formatPathDisplay(deleteBranchModal.pathKey)}
               </span>
             </div>
             <div className="row">
               <div style={{ fontSize: 13, lineHeight: 1.5 }}>
-                Ветка содержит <b>{deleteBranchModal.count}</b> хост(ов).
+                {lang === "ru" ? `Ветка содержит ` : `Branch contains `}<b>{deleteBranchModal.count}</b>{lang === "ru" ? ` хост(ов).` : ` host(s).`}
                 <br />
-                Все хосты в этой ветке и её подпапках будут <b>безвозвратно удалены</b>.
+                {lang === "ru" ? "Все хосты в этой ветке и её подпапках будут " : "All hosts in this branch and subfolders will be "}<b>{t("безвозвратно удалены", "permanently deleted")}</b>.
               </div>
               <div className="field" style={{ marginTop: 8 }}>
-                <label>Для подтверждения введите имя ветки (<b>{deleteBranchModal.branchLeafName}</b>):</label>
+                <label>{t("Для подтверждения введите имя ветки", "Type branch name to confirm")} (<b>{deleteBranchModal.branchLeafName}</b>):</label>
                 <input
                   autoFocus
                   value={deleteBranchInput}
@@ -3934,7 +3961,7 @@ export function App() {
                     setDeleteBranchInput("");
                   }}
                 >
-                  Отмена
+                  {t("Отмена", "Cancel")}
                 </button>
                 <button
                   className="btn danger"
@@ -3950,11 +3977,11 @@ export function App() {
                       return normG !== pk && !normG.startsWith(pk + "|");
                     });
                     void persist(remainingSessions, remainingGroups);
-                    setToast(`Ветка «${deleteBranchModal.branchLeafName}» удалена`);
+                    setToast(lang === "ru" ? `Ветка «${deleteBranchModal.branchLeafName}» удалена` : `Branch "${deleteBranchModal.branchLeafName}" deleted`);
                     window.setTimeout(() => setToast(""), 2000);
                   }}
                 >
-                  Удалить ветку
+                  {t("Удалить ветку", "Delete branch")}
                 </button>
               </div>
             </div>
@@ -3965,40 +3992,40 @@ export function App() {
         <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
           <div className="modal" style={{ maxWidth: 380 }}>
             <div className="modalTitle">
-              <b>Автоблокировка экрана</b>
+              <b>{t("Автоблокировка экрана", "Screen Auto-Lock")}</b>
               <span className="muted" style={{ fontSize: 12 }}>
-                Блокировать интерфейс при отсутствии активности
+                {t("Блокировать интерфейс при отсутствии активности", "Lock interface after inactivity")}
               </span>
             </div>
             <div className="row">
               <div className="field">
-                <label>Таймаут неактивности</label>
+                <label>{t("Таймаут неактивности", "Inactivity timeout")}</label>
                 <select
                   value={screenLockDraftMin}
                   onChange={(e) => setScreenLockDraftMin(Number(e.target.value))}
                 >
-                  <option value={0}>Отключено</option>
-                  <option value={1}>1 минута</option>
-                  <option value={5}>5 минут</option>
-                  <option value={15}>15 минут</option>
-                  <option value={30}>30 минут</option>
-                  <option value={60}>1 час</option>
+                  <option value={0}>{t("Отключено", "Disabled")}</option>
+                  <option value={1}>{t("1 минута", "1 minute")}</option>
+                  <option value={5}>{t("5 минут", "5 minutes")}</option>
+                  <option value={15}>{t("15 минут", "15 minutes")}</option>
+                  <option value={30}>{t("30 минут", "30 minutes")}</option>
+                  <option value={60}>{t("1 час", "1 hour")}</option>
                 </select>
               </div>
               <div className="modalActions">
                 <button className="btn secondary" onClick={() => setScreenLockModalOpen(false)}>
-                  Отмена
+                  {t("Отмена", "Cancel")}
                 </button>
                 <button
                   className="btn"
                   onClick={() => {
                     setScreenLockMinutes(screenLockDraftMin);
                     setScreenLockModalOpen(false);
-                    setToast(screenLockDraftMin === 0 ? "Автоблокировка отключена" : `Автоблокировка: ${screenLockDraftMin} мин`);
+                    setToast(screenLockDraftMin === 0 ? t("Автоблокировка отключена", "Auto-lock disabled") : (lang === "ru" ? `Автоблокировка: ${screenLockDraftMin} мин` : `Auto-lock: ${screenLockDraftMin} min`));
                     window.setTimeout(() => setToast(""), 1600);
                   }}
                 >
-                  Применить
+                  {t("Применить", "Apply")}
                 </button>
               </div>
             </div>
@@ -4567,7 +4594,7 @@ export function App() {
                   setCtrlSelectedSessions({});
                 }}
               >
-                Открыть выделенные
+                {t("Открыть выделенные", "Open selected")}
               </button>
               <button
                 className="btn secondary"
@@ -4579,7 +4606,7 @@ export function App() {
                   void openSelectedAsMux();
                 }}
               >
-                Объединенный режим
+                {t("Объединенный режим", "Combined mode")}
               </button>
             </>
           ) : (
@@ -4594,7 +4621,7 @@ export function App() {
                 duplicateSession(sid);
               }}
             >
-              Копировать
+              {t("Копировать", "Duplicate")}
             </button>
           )}
           <button
@@ -4614,7 +4641,7 @@ export function App() {
               }, 0);
             }}
           >
-            Настройки
+            {t("Настройки", "Settings")}
           </button>
           <button
             className="btn secondary"
@@ -4642,7 +4669,7 @@ export function App() {
               deleteSessionById(sid);
             }}
           >
-            Удалить
+            {t("Удалить", "Delete")}
           </button>
         </div>
       ) : null}
@@ -4678,7 +4705,7 @@ export function App() {
             }}
             title={formatPathDisplay(groupMenu.pathKey)}
           >
-            Ветка: {formatPathDisplay(groupMenu.pathKey)}
+            {t("Ветка", "Branch")}: {formatPathDisplay(groupMenu.pathKey)}
           </div>
           {multiMode && anyMultiSelected ? (
             <>
@@ -4692,7 +4719,7 @@ export function App() {
                   void openSelectedAsMux();
                 }}
               >
-                Запустить Mux ({Object.values(multiSelectedSessions).filter(Boolean).length})
+                {t("Запустить Mux", "Launch Mux")} ({Object.values(multiSelectedSessions).filter(Boolean).length})
               </button>
               <button
                 className="btn secondary"
@@ -4704,7 +4731,7 @@ export function App() {
                   void openSelectedAsTabs();
                 }}
               >
-                Открыть отдельными вкладками
+                {t("Открыть отдельными вкладками", "Open as separate tabs")}
               </button>
               <button
                 className="btn secondary"
@@ -4718,7 +4745,7 @@ export function App() {
                   else setMultiBranchSelected(gm.pathKey, true);
                 }}
               >
-                Выбрать всю ветку
+                {t("Выбрать всю ветку", "Select whole branch")}
               </button>
               <button
                 className="btn secondary"
@@ -4730,7 +4757,7 @@ export function App() {
                   cancelMultiMode();
                 }}
               >
-                Сбросить выбор
+                {t("Сбросить выбор", "Clear selection")}
               </button>
             </>
           ) : (
@@ -4746,7 +4773,7 @@ export function App() {
                   void openAllAtPath(gm.pathKey);
                 }}
               >
-                Открыть
+                {t("Открыть", "Open")}
               </button>
               <button
                 className="btn"
@@ -4768,7 +4795,7 @@ export function App() {
                   });
                 }}
               >
-                Мульти режим
+                {t("Мульти режим", "Multi mode")}
               </button>
               <button
                 className="btn secondary"
@@ -4789,7 +4816,7 @@ export function App() {
                   });
                 }}
               >
-                Назначить пароль на все хосты…
+                {t("Назначить пароль на все хосты…", "Assign password to all hosts…")}
               </button>
               <button
                 className="btn secondary"
@@ -4809,7 +4836,7 @@ export function App() {
                   });
                 }}
               >
-                Назначить SSH Key на все хосты…
+                {t("Назначить SSH Key на все хосты…", "Assign SSH key to all hosts…")}
               </button>
               <button
                 className="btn secondary"
@@ -4829,7 +4856,7 @@ export function App() {
                   });
                 }}
               >
-                Назначить профиль на все хосты…
+                {t("Назначить профиль на все хосты…", "Assign identity to all hosts…")}
               </button>
               <button
                 className="btn secondary"
@@ -4850,7 +4877,7 @@ export function App() {
                   });
                 }}
               >
-                Изменить имя ветки…
+                {t("Изменить имя ветки…", "Rename branch…")}
               </button>
               <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "6px 0" }} />
               <button
@@ -4871,7 +4898,7 @@ export function App() {
                   });
                 }}
               >
-                Удалить ветку…
+                {t("Удалить ветку…", "Delete branch…")}
               </button>
             </>
           )}
@@ -5002,12 +5029,12 @@ export function App() {
             justifyContent: "space-between",
             userSelect: "none"
           }}
-          title="Клик: открыть локальный терминал · Перетащите в терминал для сплита"
+          title={t("Клик: открыть локальный терминал · Перетащите в терминал для сплита", "Click: open local terminal · Drag into terminal to split")}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontSize: 16 }}>💻</span>
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13, color: "var(--foreground, #e6eaf2)" }}>Локальный терминал</div>
+              <div style={{ fontWeight: 600, fontSize: 13, color: "var(--foreground, #e6eaf2)" }}>{t("Локальный терминал", "Local Terminal")}</div>
               <div className="muted" style={{ fontSize: 11 }}>Local shell {localTmuxUi ? "(tmux)" : ""}</div>
             </div>
           </div>
@@ -5024,7 +5051,7 @@ export function App() {
                 const on = e.target.checked;
                 localStorage.setItem("dmterm:ui:localTmux", on ? "1" : "0");
                 setLocalTmuxUi(on);
-                setToast(on ? "Local tmux: вкл" : "Local tmux: выкл");
+                setToast(on ? t("Local tmux: вкл", "Local tmux: on") : t("Local tmux: выкл", "Local tmux: off"));
                 window.setTimeout(() => setToast(""), 900);
               }}
             />
@@ -5035,16 +5062,16 @@ export function App() {
         {vaultExists && !vaultUnlocked ? (
           <div className="card row" style={{ margin: "10px 8px", textAlign: "center", padding: "20px 14px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8 }}>
             <div style={{ fontSize: 28, marginBottom: 8 }}>🔒</div>
-            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, color: "var(--foreground, #e6eaf2)" }}>Хранилище заблокировано</div>
+            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, color: "var(--foreground, #e6eaf2)" }}>{t("Хранилище заблокировано", "Vault Locked")}</div>
             <div className="muted" style={{ fontSize: 11, marginBottom: 14, lineHeight: 1.4 }}>
-              Хосты и настройки скрыты. Для доступа введите мастер-пароль.
+              {t("Хосты и настройки скрыты. Для доступа введите мастер-пароль.", "Hosts and settings are hidden. Enter master password to access.")}
             </div>
             <button
               className="btn"
               style={{ width: "100%" }}
               onClick={() => setVaultModal({ mode: "unlock" })}
             >
-              Ввести мастер-пароль
+              {t("Ввести мастер-пароль", "Enter Master Password")}
             </button>
           </div>
         ) : (
@@ -5052,8 +5079,8 @@ export function App() {
             {multiMode ? (
               <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
                 <div style={{ fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span>Мульти-режим:</span>
-                  <b>{Object.values(multiSelectedSessions).filter(Boolean).length} выбрано</b>
+                  <span>{t("Мульти-режим:", "Multi-mode:")}</span>
+                  <b>{Object.values(multiSelectedSessions).filter(Boolean).length} {t("выбрано", "selected")}</b>
                 </div>
                 <div className="row cols2">
                   <button
@@ -5061,13 +5088,13 @@ export function App() {
                     onClick={() => void openSelectedAsMux()}
                     disabled={!Object.values(multiSelectedSessions).some(Boolean)}
                   >
-                    Запустить Mux
+                    {t("Запустить Mux", "Launch Mux")}
                   </button>
                   <button
                     className="btn secondary"
                     onClick={() => cancelMultiMode()}
                   >
-                    Отмена (Esc)
+                    {t("Отмена (Esc)", "Cancel (Esc)")}
                   </button>
                 </div>
               </div>
@@ -5076,14 +5103,14 @@ export function App() {
             {transferMode ? (
               <div className="card row" style={{ margin: "0 8px 8px 8px" }}>
                 <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-                  Отметьте группы, ветки и хосты галочками.
+                  {t("Отметьте группы, ветки и хосты галочками.", "Check groups, branches, and hosts.")}
                 </div>
                 <div className="row cols2">
                   <button className="btn secondary" onClick={cancelTransferMode}>
-                    Отмена
+                    {t("Отмена", "Cancel")}
                   </button>
                   <button className="btn" onClick={() => void doExportSelected()} disabled={!anyTransferSelected}>
-                    Выгрузить
+                    {t("Выгрузить", "Export")}
                   </button>
                 </div>
               </div>
@@ -5302,7 +5329,7 @@ export function App() {
             }}>
             {tabs.length === 0 ? (
               <div className="muted" style={{ padding: "8px 10px" }}>
-                Откройте SSH вкладку слева
+                {t("Откройте SSH вкладку слева", "Open an SSH tab on the left")}
               </div>
             ) : null}
             {tabs.map((t) => (
@@ -5762,9 +5789,9 @@ export function App() {
               return next;
             });
           }}
-          title="Команды"
+          title={t("Команды", "Commands")}
         >
-          Команды
+          {t("Команды", "Commands")}
         </button>
         <button 
           type="button" 
@@ -5787,9 +5814,9 @@ export function App() {
             setLogsModalSessionId(activeSession?.id);
             setShowLogsModal(true);
           }}
-          title="Защищённый журнал сессий (AES-256)"
+          title={t("Защищённый журнал сессий (AES-256)", "Secure session logs (AES-256)")}
         >
-          Логи
+          {t("Логи", "Logs")}
         </button>
       </div>
       <CommandsPanel

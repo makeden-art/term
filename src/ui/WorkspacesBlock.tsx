@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { Session, Tab, Workspace } from "./models";
+import { useI18n } from "./i18n";
 
 export interface WorkspacesBlockProps {
   workspaces: Workspace[];
@@ -20,6 +21,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
   onDeleteWorkspace,
   onReorderWorkspaces
 }: WorkspacesBlockProps) {
+  const { t, lang } = useI18n();
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem("dmterm:ui:workspacesCollapsed") === "1";
@@ -147,7 +149,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
               {collapsed ? "▸" : "▾"}
             </span>
             <span style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              🗂️ Рабочие пространства
+              🗂️ {t("Рабочие пространства", "Workspaces")}
             </span>
             <span className="miniBadge" style={{ fontSize: 10, padding: "1px 6px", flexShrink: 0 }}>
               {workspaces.length}
@@ -159,7 +161,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
               className="iconBtn"
               style={{ padding: "2px 7px", fontSize: 12, flexShrink: 0 }}
               onClick={openCreateModal}
-              title="Создать новое рабочее пространство"
+              title={t("Создать новое рабочее пространство", "Create new workspace")}
             >
               +
             </button>
@@ -170,7 +172,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
           <div className="workspacesScrollList" style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4, minWidth: 0, maxWidth: "100%", width: "100%", boxSizing: "border-box", maxHeight: "200px", overflowY: "auto", overflowX: "hidden", paddingRight: 4, scrollbarWidth: "thin" }}>
             {workspaces.length === 0 ? (
               <div className="muted" style={{ fontSize: 11, padding: "4px 2px" }}>
-                Нет сохранённых пространств. Нажмите <b>+</b> для создания набора серверов.
+                {t("Нет сохранённых пространств. Нажмите + для создания набора серверов.", "No saved workspaces. Click + to create a server set.")}
               </div>
             ) : (
               workspaces.map((ws) => {
@@ -181,6 +183,9 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                   .slice(0, 3)
                   .join(", ");
                 const previewText = count > 3 ? `${names}… (+${count - 3})` : names;
+                const serversCountText = lang === "ru" 
+                  ? `${count} ${count === 1 ? "сервер" : count < 5 ? "сервера" : "серверов"}`
+                  : `${count} ${count === 1 ? "server" : "servers"}`;
 
                 return (
                   <div
@@ -240,7 +245,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                       transition: "opacity 0.15s ease"
                     }}
                     onDoubleClick={() => void onOpenWorkspace(ws)}
-                    title="Двойной клик: подключиться · Перетащите для смены порядка"
+                    title={t("Двойной клик: подключиться · Перетащите для смены порядка", "Double-click: connect · Drag to reorder")}
                   >
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div
@@ -267,7 +272,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                           marginTop: 2
                         }}
                       >
-                        {count} {count === 1 ? "сервер" : count < 5 ? "сервера" : "серверов"}: {previewText}
+                        {serversCountText}: {previewText}
                       </div>
                     </div>
 
@@ -277,7 +282,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                         className="iconBtn"
                         style={{ padding: "3px 6px", fontSize: 11 }}
                         onClick={() => void onOpenWorkspace(ws)}
-                        title="Подключиться ко всем серверам"
+                        title={t("Подключиться ко всем серверам", "Connect to all servers")}
                       >
                         ▶
                       </button>
@@ -286,7 +291,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                         className="iconBtn"
                         style={{ padding: "3px 6px", fontSize: 11 }}
                         onClick={() => openEditModal(ws)}
-                        title="Редактировать"
+                        title={t("Редактировать", "Edit")}
                       >
                         ✏️
                       </button>
@@ -295,11 +300,11 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                         className="iconBtn"
                         style={{ padding: "3px 6px", fontSize: 11 }}
                         onClick={() => {
-                          if (window.confirm(`Удалить рабочее пространство «${ws.name}»?`)) {
+                          if (window.confirm(t(`Удалить рабочее пространство «${ws.name}»?`, `Delete workspace "${ws.name}"?`))) {
                             onDeleteWorkspace(ws.id);
                           }
                         }}
-                        title="Удалить"
+                        title={t("Удалить", "Delete")}
                       >
                         ×
                       </button>
@@ -344,7 +349,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
           >
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ fontSize: 15, fontWeight: 600 }}>
-                {editingWs ? "Редактировать рабочее пространство" : "Новое рабочее пространство (Workspace)"}
+                {editingWs ? t("Редактировать рабочее пространство", "Edit Workspace") : t("Новое рабочее пространство (Workspace)", "New Workspace")}
               </div>
               <button
                 type="button"
@@ -357,27 +362,27 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
             </div>
 
             <div className="field">
-              <label>Название пространства</label>
+              <label>{t("Название пространства", "Workspace name")}</label>
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="например, Production Cluster или Monitoring Stack"
+                placeholder={t("например, Production Cluster или Monitoring Stack", "e.g. Production Cluster or Monitoring Stack")}
                 autoFocus
               />
             </div>
 
             <div className="field">
-              <label>Расположение терминалов</label>
+              <label>{t("Расположение терминалов", "Terminal layout")}</label>
               <select value={layout} onChange={(e) => setLayout(e.target.value as "split" | "mux")}>
-                <option value="split">Сплит (разделение по сетке / горизонтали)</option>
-                <option value="mux">Мультиплекс (стек с разделителями)</option>
+                <option value="split">{t("Сплит (разделение по сетке / горизонтали)", "Split (grid / tiled layout)")}</option>
+                <option value="mux">{t("Мультиплекс (вкладки / стек)", "Multiplex (tabs / stacked)")}</option>
               </select>
             </div>
 
             <div className="field" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
                 <label style={{ margin: 0 }}>
-                  Выберите серверы ({Object.values(selectedSessionIds).filter(Boolean).length} выбрано)
+                  {t("Выберите серверы", "Select servers")} ({Object.values(selectedSessionIds).filter(Boolean).length} {t("выбрано", "selected")})
                 </label>
                 <div style={{ display: "flex", gap: 8, fontSize: 11 }}>
                   <button
@@ -390,7 +395,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                       setSelectedSessionIds(sel);
                     }}
                   >
-                    Выбрать все
+                    {t("Выбрать все", "Select all")}
                   </button>
                   <button
                     type="button"
@@ -398,7 +403,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                     style={{ padding: "2px 6px", fontSize: 10 }}
                     onClick={() => setSelectedSessionIds({})}
                   >
-                    Снять все
+                    {t("Снять все", "Clear all")}
                   </button>
                 </div>
               </div>
@@ -407,7 +412,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                 style={{ marginBottom: 8, fontSize: 12, padding: "4px 8px" }}
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                placeholder="Быстрый поиск серверов..."
+                placeholder={t("Быстрый поиск серверов...", "Quick search servers...")}
               />
 
               <div
@@ -423,7 +428,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
               >
                 {filteredSessions.length === 0 ? (
                   <div className="muted" style={{ padding: 10, textAlign: "center", fontSize: 12 }}>
-                    Серверы не найдены
+                    {t("Серверы не найдены", "No servers found")}
                   </div>
                 ) : (
                   filteredSessions.map((s) => {
@@ -488,7 +493,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
               <button type="button" className="btn secondary" onClick={() => setModalOpen(false)}>
-                Отмена
+                {t("Отмена", "Cancel")}
               </button>
               <button
                 type="button"
@@ -496,7 +501,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                 onClick={handleSave}
                 disabled={!name.trim() || Object.values(selectedSessionIds).filter(Boolean).length === 0}
               >
-                {editingWs ? "Сохранить изменения" : "Создать Workspace"}
+                {editingWs ? t("Сохранить изменения", "Save changes") : t("Создать Workspace", "Create Workspace")}
               </button>
             </div>
           </div>
