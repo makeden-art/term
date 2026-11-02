@@ -2,6 +2,7 @@ import { Fragment, memo, useCallback, useRef, useState, type DragEvent, type Rea
 import type { Session } from "./models";
 import type { GroupNode } from "./groupTree";
 import { countSessionsUnderNode, formatPathDisplay } from "./groupTree";
+import { t } from "./i18n";
 
 export const DMTERM_SESSION_DRAG_MIME = "application/x-dmterm-session-id";
 
@@ -304,10 +305,10 @@ function sessionRowFull(
           }}
           onClick={(e) => e.stopPropagation()}
         />
-        <span>{s.name || s.host || "без имени"}</span>
+        <span>{s.name || s.host || t("без имени", "untitled")}</span>
       </label>
     ) : (
-      <span className="sessionItemName">{s.name || s.host || "без имени"}</span>
+      <span className="sessionItemName">{s.name || s.host || t("без имени", "untitled")}</span>
     );
 
   const tmuxPills = (

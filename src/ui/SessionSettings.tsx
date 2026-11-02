@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect } from "react";
 import type { Session, UserIdentity } from "./models";
+import { useI18n } from "./i18n";
 
 export function SessionSettings({
   isExpanded,
@@ -36,6 +37,7 @@ export function SessionSettings({
   identities?: UserIdentity[];
   onManageIdentities?: () => void;
 }) {
+  const { t } = useI18n();
   const jumpCount = activeSession.jumpProxies?.length || 0;
   const fwCount = activeSession.localForwardsList?.length || 0;
 
@@ -64,7 +66,7 @@ export function SessionSettings({
          onClick={onToggle}
       >
         <div className="muted" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, color: isExpanded ? "var(--muted)" : "rgba(255,255,255,0.7)" }}>
-          <span style={{ fontSize: 14 }}>{isExpanded ? "▾" : "▴"}</span> Настройки активной сессии ({activeSession.kind || "ssh"})
+          <span style={{ fontSize: 14 }}>{isExpanded ? "▾" : "▴"}</span> {t("Настройки активной сессии", "Active session settings")} ({activeSession.kind || "ssh"})
         </div>
         {onOpenLogs && (
           <button
@@ -75,9 +77,9 @@ export function SessionSettings({
               e.stopPropagation();
               onOpenLogs();
             }}
-            title="Открыть защищённый журнал сессий для этого сервера"
+            title={t("Открыть защищённый журнал сессий для этого сервера", "Open secure session logs for this server")}
           >
-            📜 Логи сессии
+            {t("📜 Логи сессии", "📜 Session logs")}
           </button>
         )}
       </div>
@@ -87,11 +89,11 @@ export function SessionSettings({
 
       <div className="row cols2">
         <div className="field">
-          <label>Название</label>
+          <label>{t("Название", "Name")}</label>
           <input value={activeSession.name ?? ""} onChange={(e) => updateActive({ name: e.target.value })} />
         </div>
         <div className="field">
-          <label>Группа</label>
+          <label>{t("Группа", "Group")}</label>
           <input
             list="groups-list"
             value={groupInput}
@@ -107,21 +109,21 @@ export function SessionSettings({
 
       <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-          <span className="muted" style={{ fontSize: 12 }}>Target Connection</span>
+          <span className="muted" style={{ fontSize: 12 }}>{t("Подключение к целевому хосту", "Target Connection")}</span>
           {onManageIdentities && (
             <span
               style={{ fontSize: 11, color: "var(--accent, #4ea1ff)", cursor: "pointer" }}
               onClick={onManageIdentities}
-              title="Открыть управление профилями пользователей (Identities)"
+              title={t("Открыть управление профилями пользователей (Identities)", "Open identities manager")}
             >
-              👤 Профили пользователей (Identities)
+              {t("👤 Профили пользователей (Identities)", "👤 Users (Identities)")}
             </span>
           )}
         </div>
 
         {identities && identities.length > 0 && (
           <div className="field" style={{ marginBottom: 10 }}>
-            <label style={{ fontSize: 11 }}>Выбрать профиль для заполнения (Identities)</label>
+            <label style={{ fontSize: 11 }}>{t("Выбрать профиль для заполнения (Identities)", "Select profile to populate (Identities)")}</label>
             <select
               value=""
               onChange={(e) => {
@@ -143,14 +145,14 @@ export function SessionSettings({
                       password: idObj.password
                     });
                   }
-                  setToast(`Применен профиль «${idObj.name}»`);
+                  setToast(t(`Применен профиль «${idObj.name}»`, `Applied identity "${idObj.name}"`));
                 }
               }}
             >
-              <option value="">-- Выбрать сохраненный профиль пользователя --</option>
+              <option value="">{t("-- Выбрать сохраненный профиль пользователя --", "-- Select saved user identity --")}</option>
               {identities.map((i) => (
                 <option key={i.id} value={i.id}>
-                  {i.name} ({i.username}){i.identityFile ? " · [SSH ключ]" : i.password ? " · [пароль]" : ""}
+                  {i.name} ({i.username}){i.identityFile ? ` · [${t("SSH ключ", "SSH key")}]` : i.password ? ` · [${t("пароль", "password")}]` : ""}
                 </option>
               ))}
             </select>
@@ -200,8 +202,8 @@ export function SessionSettings({
                 }
               }}
             >
-              <option value="0">нет</option>
-              <option value="1">да (new -A)</option>
+              <option value="0">{t("нет", "no")}</option>
+              <option value="1">{t("да (new -A)", "yes (new -A)")}</option>
             </select>
           </div>
           <div className="field">
@@ -213,7 +215,7 @@ export function SessionSettings({
             {activeSession.useTmux && effectiveTmuxName && (
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
                 <span className="muted" style={{ fontSize: 12 }}>{effectiveTmuxName}</span>
-                <button className="btn secondary" style={{ padding: "2px 6px" }} onClick={() => navigator.clipboard.writeText(effectiveTmuxName)}>копировать</button>
+                <button className="btn secondary" style={{ padding: "2px 6px" }} onClick={() => navigator.clipboard.writeText(effectiveTmuxName)}>{t("копировать", "copy")}</button>
               </div>
             )}
           </div>
@@ -221,10 +223,10 @@ export function SessionSettings({
       </div>
 
       <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
-        <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>Primary Target Auth</div>
+        <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>{t("Основная аутентификация", "Primary Target Auth")}</div>
         <div className="sshAuthKeyGrid">
           <div className="field">
-             <div className="fieldLabelRow tight"><span>Method</span></div>
+             <div className="fieldLabelRow tight"><span>{t("Метод", "Method")}</span></div>
              <select
                 value={targetMode}
                 onChange={(e) => {
@@ -236,18 +238,18 @@ export function SessionSettings({
                   });
                 }}
               >
-                <option value="password">Пароль (Vault)</option>
-                <option value="agent">SSH Agent (системный агент)</option>
-                <option value="key">Ключ (-i файл)</option>
+                <option value="password">{t("Пароль (Vault)", "Password (Vault)")}</option>
+                <option value="agent">{t("SSH Agent (системный агент)", "SSH Agent (system agent)")}</option>
+                <option value="key">{t("Ключ (-i файл)", "Key (-i file)")}</option>
               </select>
           </div>
           {targetMode === "password" ? (
              <div className="field">
-             <div className="fieldLabelRow tight"><span>Target Password</span></div>
+             <div className="fieldLabelRow tight"><span>{t("Пароль", "Target Password")}</span></div>
              <input
                value={vaultUnlocked ? activeSession.password ?? "" : ""}
                onChange={(e) => updateActive({ password: e.target.value })}
-               placeholder={vaultUnlocked ? "пароль" : "разблокируйте хранилище"}
+               placeholder={vaultUnlocked ? t("пароль", "password") : t("разблокируйте хранилище", "unlock vault")}
                type="password"
                disabled={!vaultUnlocked}
              />
@@ -257,14 +259,13 @@ export function SessionSettings({
                disabled={!vaultUnlocked || !targetUserHost}
                onClick={() => void window.api.vaultClearCredPassword({ userHost: targetUserHost })}
              >
-               Сброс ({targetUserHost || "..."})
+               {t("Сброс", "Reset")} ({targetUserHost || "..."})
              </button>
            </div>
           ) : targetMode === "agent" ? (
             <div className="field" style={{ gridColumn: "1 / -1", marginTop: 4 }}>
               <div style={{ padding: "8px 12px", background: "rgba(76, 175, 80, 0.1)", border: "1px solid rgba(76, 175, 80, 0.3)", borderRadius: 6, fontSize: 12, color: "inherit" }}>
-                🟢 <b>SSH Agent</b>: DMTerm автоматически подхватывает системный <code>ssh-agent</code> (<code>SSH_AUTH_SOCK</code>).
-                Если ключ добавлен через <code>ssh-add</code>, подключение будет выполнено без повторного ввода пароля.
+                🟢 <b>SSH Agent</b>: {t("DMTerm автоматически подхватывает системный ssh-agent (SSH_AUTH_SOCK). Если ключ добавлен через ssh-add, подключение будет выполнено без повторного ввода пароля.", "DMTerm automatically connects to system ssh-agent (SSH_AUTH_SOCK). If a key is added with ssh-add, authentication occurs without password prompt.")}
               </div>
             </div>
           ) : (
@@ -273,23 +274,23 @@ export function SessionSettings({
                 <span>Identity file (-i)</span>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="btn secondary" style={{ padding: "4px 8px" }} onClick={() => void chooseIdentity("target")}>Обзор…</button>
+                <button type="button" className="btn secondary" style={{ padding: "4px 8px" }} onClick={() => void chooseIdentity("target")}>{t("Обзор…", "Browse…")}</button>
                 <select
                 value={activeSession.identityFile ?? ""}
                 onChange={(e) => updateActive({ identityFile: e.target.value || undefined })}
               >
-                <option value="">(не выбран)</option>
+                <option value="">{t("(не выбран)", "(none)")}</option>
                 {identityOptions.map((f) => (
                   <option key={f.path} value={f.path}>{f.name}</option>
                 ))}
               </select>
               </div>
               <div style={{ marginTop: 8 }}>
-                <div className="fieldLabelRow tight"><span title="Если ключ зашифрован, пароль используется для SFTP и авто-ответа на prompt">Passphrase ключа (Vault, опционально)</span></div>
+                <div className="fieldLabelRow tight"><span title={t("Если ключ зашифрован, пароль используется для SFTP и авто-ответа на prompt", "If key is encrypted, password is used for SFTP and prompt auto-reply")}>{t("Passphrase ключа (Vault, опционально)", "Key passphrase (Vault, optional)")}</span></div>
                 <input
                   value={vaultUnlocked ? activeSession.keyPassphrase ?? activeSession.password ?? "" : ""}
                   onChange={(e) => updateActive({ keyPassphrase: e.target.value, password: e.target.value })}
-                  placeholder={vaultUnlocked ? "passphrase ключа (авто-ввод)" : "разблокируйте хранилище"}
+                  placeholder={vaultUnlocked ? t("passphrase ключа (авто-ввод)", "key passphrase (auto-fill)") : t("разблокируйте хранилище", "unlock vault")}
                   type="password"
                   disabled={!vaultUnlocked}
                 />
@@ -302,7 +303,7 @@ export function SessionSettings({
       <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
           <button type="button" style={{ background: "transparent", border: "none", outline: "none", color: "inherit", padding: "0 4px", fontSize: 20, cursor: "pointer" }} onClick={() => { setShowJumpAdd(!showJumpAdd); setJumpSearch(""); }}>+</button>
-          <div className="muted" style={{ fontSize: 12 }}>Jump</div>
+          <div className="muted" style={{ fontSize: 12 }}>{t("Прокси / Jump-хосты", "Jump / Proxy hosts")}</div>
         </div>
         {showJumpAdd && (
           <div className="card" style={{ padding: 10, background: "rgba(0,0,0,0.2)", marginBottom: 8, border: "1px dashed rgba(255,255,255,0.1)" }}>
@@ -312,10 +313,10 @@ export function SessionSettings({
                 arr.push({ host: "", user: "", port: 22 });
                 updateActive({ jumpProxies: arr });
                 setShowJumpAdd(false);
-              }}>+ Новый хост</button>
-              <div className="muted" style={{ fontSize: 12 }}>или</div>
+              }}>{t("+ Новый хост", "+ New host")}</button>
+              <div className="muted" style={{ fontSize: 12 }}>{t("или", "or")}</div>
               <input 
-                placeholder="Поиск существующего..." 
+                placeholder={t("Поиск существующего...", "Search existing...")}
                 value={jumpSearch} 
                 onChange={(e) => setJumpSearch(e.target.value)}
                 style={{ flex: 1 }}
@@ -349,11 +350,11 @@ export function SessionSettings({
           
           if (jump.linkedSessionId) {
              const linkedS = sessions.find(x => x.id === jump.linkedSessionId);
-             const linkedName = linkedS ? (linkedS.name || linkedS.host) : "Удаленный хост";
+             const linkedName = linkedS ? (linkedS.name || linkedS.host) : t("Удаленный хост", "Remote host");
              return (
                <div key={i} className="row" style={{ marginTop: 8, background: "rgba(255,255,255,0.02)", padding: 8, borderRadius: 4 }}>
                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                   <div style={{ fontSize: 13, color: "var(--accent-primary)" }}>Связанный хост: {linkedName}</div>
+                   <div style={{ fontSize: 13, color: "var(--accent-primary)" }}>{t("Связанный хост", "Linked host")}: {linkedName}</div>
                    <button className="btn icon" style={{ padding: "0 4px", fontSize: 12, opacity: 0.6 }} onClick={() => { const arr = [...activeSession.jumpProxies!]; arr.splice(i, 1); updateActive({ jumpProxies: arr }); }}>✕</button>
                  </div>
                </div>
@@ -394,7 +395,7 @@ export function SessionSettings({
             </div>
             <div className="sshAuthKeyGrid" style={{ marginTop: 8 }}>
               <div className="field">
-                <div className="fieldLabelRow tight"><span>Авторизация</span></div>
+                <div className="fieldLabelRow tight"><span>{t("Авторизация", "Authentication")}</span></div>
                 <select value={authMode} onChange={(e) => {
                   const v = e.target.value as "password" | "key" | "agent";
                   const arr = [...activeSession.jumpProxies!];
@@ -403,35 +404,35 @@ export function SessionSettings({
                   else arr[i].identityFile = arr[i].identityFile || identityOptions[0]?.path || "";
                   updateActive({ jumpProxies: arr });
                 }}>
-                  <option value="password">Пароль (Vault)</option>
-                  <option value="agent">SSH Agent</option>
-                  <option value="key">Ключ (-i)</option>
+                  <option value="password">{t("Пароль (Vault)", "Password (Vault)")}</option>
+                  <option value="agent">{t("SSH Agent", "SSH Agent")}</option>
+                  <option value="key">{t("Ключ (-i)", "Key (-i)")}</option>
                 </select>
               </div>
               
               {authMode === "password" ? (
                 <div className="field">
-                  <div className="fieldLabelRow tight"><span>Пароль</span></div>
+                  <div className="fieldLabelRow tight"><span>{t("Пароль", "Password")}</span></div>
                   <input 
                     type="password" 
                     value={vaultUnlocked ? (jump.password ?? "") : ""}
                     disabled={!vaultUnlocked || !jUh}
-                    placeholder={!vaultUnlocked ? "Разблокируйте хранилище" : "пароль"}
+                    placeholder={!vaultUnlocked ? t("Разблокируйте хранилище", "Unlock vault") : t("пароль", "password")}
                     onChange={(e) => {
                       const arr = [...activeSession.jumpProxies!];
                       arr[i].password = e.target.value;
                       updateActive({ jumpProxies: arr });
                     }}
                   />
-                  <button className="btn secondary" style={{ marginTop: 4, padding: "2px 4px", fontSize: 11 }} disabled={!vaultUnlocked || !jUh} onClick={() => void window.api.vaultClearCredPassword({ userHost: jUh })}>Сброс ({jUh || "..."})</button>
+                  <button className="btn secondary" style={{ marginTop: 4, padding: "2px 4px", fontSize: 11 }} disabled={!vaultUnlocked || !jUh} onClick={() => void window.api.vaultClearCredPassword({ userHost: jUh })}>{t("Сброс", "Reset")} ({jUh || "..."})</button>
                 </div>
               ) : (
                 <div className="field">
                   <div className="fieldLabelRow tight">
-                    <span>Ключ</span>
+                    <span>{t("Ключ", "Key")}</span>
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <button type="button" className="btn secondary" style={{ padding: "4px 8px" }} onClick={() => chooseIdentity(`jump_${i}`)}>Обзор…</button>
+                    <button type="button" className="btn secondary" style={{ padding: "4px 8px" }} onClick={() => chooseIdentity(`jump_${i}`)}>{t("Обзор…", "Browse…")}</button>
                     <select 
                     value={jump.identityFile ?? ""}
                     onChange={(e) => {
@@ -440,7 +441,7 @@ export function SessionSettings({
                         updateActive({ jumpProxies: arr });
                     }}
                   >
-                    <option value="">(не выбран)</option>
+                    <option value="">{t("(не выбран)", "(none)")}</option>
                     {identityOptions.map(f => (<option key={f.path} value={f.path}>{f.name}</option>))}
                   </select>
                   </div>

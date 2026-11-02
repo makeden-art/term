@@ -84,6 +84,17 @@ select {
   box-shadow: 0 0 0 3px rgba(78, 161, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
+.langSwitchBtn {
+  border-color: rgba(78, 161, 255, 0.25);
+  background: rgba(78, 161, 255, 0.08);
+  transition: all 0.15s ease;
+}
+
+.langSwitchBtn:hover {
+  background: rgba(78, 161, 255, 0.18);
+  border-color: rgba(78, 161, 255, 0.5);
+}
+
 .topMenuDropdown {
   position: fixed;
   z-index: 10030;
