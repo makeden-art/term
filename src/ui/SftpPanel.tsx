@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Session } from "./models";
+import { useI18n } from "./i18n";
 
 type FileItem = {
   name: string;
@@ -8,6 +9,30 @@ type FileItem = {
   modifyTime: number;
   rightsStr?: string;
 };
+
+type SftpDownloadProgress = {
+  downloadId: string;
+  filename: string;
+  transferred: number;
+  total: number;
+  percent: number;
+  speedBytesPerSec: number;
+  etaSec: number;
+};
+
+function formatSpeed(bytesPerSec: number): string {
+  if (bytesPerSec < 1024) return `${bytesPerSec} B/s`;
+  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+  return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+
+function formatEta(sec: number, lang: "ru" | "en"): string {
+  if (sec <= 0) return "0s";
+  if (sec < 60) return lang === "en" ? `${sec}s` : `${sec} сек`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return lang === "en" ? `${m}m ${s}s` : `${m} мин ${s} сек`;
+}
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
@@ -89,8 +114,31 @@ export function SftpPanel({
   const [selectedRemoteName, setSelectedRemoteName] = useState<string | null>(null);
   const [remoteStatus, setRemoteStatus] = useState<string>("—");
 
+  const { lang, t } = useI18n();
   // Transfer action status / toast
   const [transferMessage, setTransferMessage] = useState<string>("");
+  const [downloadProgress, setDownloadProgress] = useState<SftpDownloadProgress | null>(null);
+
+  useEffect(() => {
+    if (!window.api?.onSftpDownloadProgress) return;
+    const unsub = window.api.onSftpDownloadProgress((p) => {
+      setDownloadProgress((prev) => {
+        if (prev && prev.downloadId === p.downloadId) {
+          return { ...prev, ...p, filename: p.filename || prev.filename };
+        }
+        return {
+          downloadId: p.downloadId,
+          filename: p.filename || prev?.filename || "",
+          transferred: p.transferred,
+          total: p.total,
+          percent: p.percent,
+          speedBytesPerSec: p.speedBytesPerSec,
+          etaSec: p.etaSec
+        };
+      });
+    });
+    return unsub;
+  }, []);
 
   const [mkdirModal, setMkdirModal] = useState<null | { target: "local" | "remote"; name: string }>(null);
   const [deleteModal, setDeleteModal] = useState<null | { target: "local" | "remote"; name: string; isDir?: boolean }>(null);
@@ -237,22 +285,40 @@ export function SftpPanel({
     const name = filename || selectedRemoteName;
     if (!name || !effectiveSession?.host) return;
     const fullRemotePath = joinRemotePath(remotePath, name);
-    setTransferMessage(`Скачивание ${name} на компьютер…`);
+    const downloadId = "dl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+    setDownloadProgress({
+      downloadId,
+      filename: name,
+      transferred: 0,
+      total: 0,
+      percent: 0,
+      speedBytesPerSec: 0,
+      etaSec: 0
+    });
+    setTransferMessage("");
+
     try {
       const res = await window.api.sftpDownloadDirect({
         session: { ...effectiveSession, password: undefined, privateKey: undefined },
         remotePath: fullRemotePath,
         localDestDir: localPath,
-        filename: name
+        filename: name,
+        downloadId
       });
+      setDownloadProgress(null);
       if (!res?.ok) {
-        setTransferMessage(`Ошибка скачивания: ${res?.error || "Неизвестная ошибка"}`);
+        if (res?.cancelled) {
+          setTransferMessage(t("Скачивание отменено", "Download cancelled"));
+        } else {
+          setTransferMessage(t(`Ошибка скачивания: ${res?.error || "Неизвестная ошибка"}`, `Download error: ${res?.error || "Unknown error"}`));
+        }
         return;
       }
-      setTransferMessage(`Успешно скачан: ${name}`);
+      setTransferMessage(t(`Успешно скачан: ${name}`, `Successfully downloaded: ${name}`));
       await refreshLocal(localPath);
     } catch (e: any) {
-      setTransferMessage(`Ошибка: ${String(e?.message || e)}`);
+      setDownloadProgress(null);
+      setTransferMessage(t(`Ошибка: ${String(e?.message || e)}`, `Error: ${String(e?.message || e)}`));
     }
   };
 
@@ -369,10 +435,39 @@ export function SftpPanel({
       <div className="sftpTopBar">
         <div className="sftpTopTitle">
           <span style={{ fontSize: 18 }}>⇄</span>
-          <span>Двухпанельный SFTP менеджер</span>
-          {transferMessage && (
+          <span>{t("Двухпанельный SFTP менеджер", "Dual-Pane SFTP Manager")}</span>
+          {downloadProgress ? (
+            <div className="sftpDownloadProgressPill">
+              <span style={{ fontSize: 13 }}>⬇️</span>
+              <span className="sftpDownloadName" title={downloadProgress.filename}>
+                {downloadProgress.filename}
+              </span>
+              <div className="sftpProgressBarTrack">
+                <div className="sftpProgressBarFill" style={{ width: `${downloadProgress.percent}%` }} />
+              </div>
+              <span className="sftpProgressStats">
+                <b>{downloadProgress.percent}%</b>
+                {downloadProgress.total > 0 && ` (${formatBytes(downloadProgress.transferred)} / ${formatBytes(downloadProgress.total)})`}
+                {downloadProgress.speedBytesPerSec > 0 && ` • ${formatSpeed(downloadProgress.speedBytesPerSec)}`}
+                {downloadProgress.etaSec > 0 && ` • ${t("осталось", "ETA:")} ${formatEta(downloadProgress.etaSec, lang)}`}
+              </span>
+              <button
+                type="button"
+                className="sftpCancelDownloadBtn"
+                onClick={async () => {
+                  if (!downloadProgress?.downloadId) return;
+                  await window.api.sftpCancelDownload({ downloadId: downloadProgress.downloadId });
+                  setDownloadProgress(null);
+                  setTransferMessage(t("Скачивание отменено", "Download cancelled"));
+                }}
+                title={t("Отменить скачивание", "Cancel download")}
+              >
+                ✕ {t("Отмена", "Cancel")}
+              </button>
+            </div>
+          ) : transferMessage ? (
             <span className="sftpTransferToast">{transferMessage}</span>
-          )}
+          ) : null}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           {onClose ? (

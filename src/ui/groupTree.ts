@@ -211,3 +211,56 @@ function findNodeByPathKey(node: GroupNode, pathKey: string): GroupNode | null {
   }
   return null;
 }
+
+/**
+ * Reorders a group branch (including all descendant sub-groups) before or after target branch.
+ * Works seamlessly from bottom to top, top to bottom, or anywhere in between.
+ */
+export function reorderGroupBranch(
+  declaredGroups: string[],
+  visiblePaths: string[],
+  draggedPathKey: string,
+  targetPathKey: string,
+  position: "before" | "after" = "before"
+): string[] {
+  if (!draggedPathKey || !targetPathKey || draggedPathKey === targetPathKey) return declaredGroups;
+  const fromStored = normalizeGroupPath(pathKeyToStoredGroup(draggedPathKey));
+  const toStored = normalizeGroupPath(pathKeyToStoredGroup(targetPathKey));
+  if (!fromStored || !toStored || fromStored === toStored) return declaredGroups;
+
+  // Combine declared groups and any visible tree paths
+  const fullList = [...declaredGroups];
+  for (const vp of visiblePaths) {
+    const norm = normalizeGroupPath(vp);
+    if (norm && !fullList.includes(norm)) fullList.push(norm);
+  }
+  if (!fullList.includes(fromStored)) fullList.push(fromStored);
+  if (!fullList.includes(toStored)) fullList.push(toStored);
+
+  // Collect the entire branch being moved (parent and all sub-branches)
+  const isBranchMember = (p: string, root: string) => p === root || p.startsWith(root + " | ");
+  const movedBranch = fullList.filter((p) => isBranchMember(p, fromStored));
+  if (movedBranch.length === 0) return declaredGroups;
+
+  // Remove moved branch from list
+  const remaining = fullList.filter((p) => !isBranchMember(p, fromStored));
+
+  if (position === "before") {
+    const targetIdx = remaining.findIndex((p) => isBranchMember(p, toStored));
+    const insertIdx = targetIdx >= 0 ? targetIdx : 0;
+    remaining.splice(insertIdx, 0, ...movedBranch);
+  } else {
+    let lastTargetIdx = -1;
+    for (let i = remaining.length - 1; i >= 0; i--) {
+      if (isBranchMember(remaining[i], toStored)) {
+        lastTargetIdx = i;
+        break;
+      }
+    }
+    const insertIdx = lastTargetIdx >= 0 ? lastTargetIdx + 1 : remaining.length;
+    remaining.splice(insertIdx, 0, ...movedBranch);
+  }
+
+  // Deduplicate preserving order
+  return [...new Set(remaining)];
+}

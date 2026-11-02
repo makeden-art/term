@@ -8,6 +8,7 @@ import {
   mergeLegacyGroup,
   normalizeGroupPath,
   pathKeyToStoredGroup,
+  reorderGroupBranch,
   sessionPathKey,
   sessionsInSubtree
 } from "./groupTree";
@@ -3064,10 +3065,6 @@ export function App() {
   const handleReorderGroups = useCallback(
     (draggedPathKey: string, targetPathKey: string, position: "before" | "after" = "before") => {
       if (!draggedPathKey || !targetPathKey || draggedPathKey === targetPathKey) return;
-      const fromPath = normalizeGroupPath(pathKeyToStoredGroup(draggedPathKey));
-      const toPath = normalizeGroupPath(pathKeyToStoredGroup(targetPathKey));
-      if (!fromPath || !toPath || fromPath === toPath) return;
-
       const visiblePaths: string[] = [];
       const collectForestPaths = (nodes: typeof groupForest) => {
         for (const n of nodes) {
@@ -3078,24 +3075,9 @@ export function App() {
       };
       collectForestPaths(groupForest);
 
-      const declared = [...groups];
-      for (const vp of visiblePaths) {
-        if (!declared.includes(vp)) declared.push(vp);
-      }
-      if (!declared.includes(fromPath)) declared.push(fromPath);
-      if (!declared.includes(toPath)) declared.push(toPath);
-
-      const fromIdx = declared.indexOf(fromPath);
-      if (fromIdx < 0) return;
-      const [moved] = declared.splice(fromIdx, 1);
-
-      let toIdx = declared.indexOf(toPath);
-      if (toIdx < 0) toIdx = declared.length;
-      const insertIdx = position === "after" ? toIdx + 1 : toIdx;
-      declared.splice(insertIdx, 0, moved);
-
-      setGroups(declared);
-      void persist(sessions, declared);
+      const reordered = reorderGroupBranch(groups, visiblePaths, draggedPathKey, targetPathKey, position);
+      setGroups(reordered);
+      void persist(sessions, reordered);
     },
     [groups, groupForest, persist, sessions, setGroups]
   );
@@ -3461,20 +3443,20 @@ export function App() {
         <div className="modalOverlay" style={{ backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0, 0, 0, 0.78)" }}>
           <div className="modal">
             <div className="modalTitle">
-              <b>{vaultModal.mode === "setup" ? "Создать хранилище (мастер‑пароль)" : "Разблокировать хранилище"}</b>
+              <b>{vaultModal.mode === "setup" ? t("Создать хранилище (мастер‑пароль)", "Create Vault (Master Password)") : t("Разблокировать хранилище", "Unlock Vault")}</b>
               <span className="muted" style={{ fontSize: 12 }}>
-                {vaultModal.mode === "setup" ? "пароли/ключи будут шифроваться" : "нужно для паролей/ключей"}
+                {vaultModal.mode === "setup" ? t("пароли/ключи будут шифроваться", "passwords and keys will be encrypted") : t("нужно для паролей/ключей", "required for passwords and keys")}
               </span>
             </div>
             <div className="row">
               <div className="field">
-                <label>{vaultModal.mode === "setup" ? "Мастер‑пароль" : "Мастер‑пароль"}</label>
+                <label>{t("Мастер‑пароль", "Master Password")}</label>
                 <input
                   ref={vaultPw1Ref}
                   type="password"
                   value={vaultPw1}
                   onChange={(e) => setVaultPw1(e.target.value)}
-                  placeholder="введите пароль"
+                  placeholder={t("введите пароль", "enter password")}
                   onKeyDown={onVaultKeyDown}
                   autoFocus
                   disabled={isVaultLoading}
@@ -3482,12 +3464,12 @@ export function App() {
               </div>
               {vaultModal.mode === "setup" ? (
                 <div className="field">
-                  <label>Повторите пароль</label>
+                  <label>{t("Повторите пароль", "Repeat password")}</label>
                   <input
                     type="password"
                     value={vaultPw2}
                     onChange={(e) => setVaultPw2(e.target.value)}
-                    placeholder="повторите пароль"
+                    placeholder={t("повторите пароль", "repeat password")}
                     onKeyDown={onVaultKeyDown}
                     disabled={isVaultLoading}
                   />
@@ -3499,21 +3481,19 @@ export function App() {
                 </div>
               ) : null}
               <div className="modalActions">
-                {vaultModal.mode === "unlock" ? (
-                  <button
-                    className="btn secondary"
-                    disabled={isVaultLoading}
-                    onClick={() => {
-                      setVaultModal(null);
-                      setVaultPw1("");
-                      setVaultPw2("");
-                    }}
-                  >
-                    Позже
-                  </button>
-                ) : null}
+                <button
+                  className="btn secondary"
+                  disabled={isVaultLoading}
+                  onClick={() => {
+                    setVaultModal(null);
+                    setVaultPw1("");
+                    setVaultPw2("");
+                  }}
+                >
+                  {t("Позже", "Later")}
+                </button>
                 <button className="btn" disabled={isVaultLoading} onClick={() => void onVaultSubmit()}>
-                  {isVaultLoading ? "Ожидание..." : vaultModal.mode === "setup" ? "Создать" : "Разблокировать"}
+                  {isVaultLoading ? t("Ожидание...", "Waiting...") : vaultModal.mode === "setup" ? t("Создать", "Create") : t("Разблокировать", "Unlock")}
                 </button>
               </div>
             </div>
@@ -5132,14 +5112,14 @@ export function App() {
               <button
                 className="iconBtn"
                 onClick={() => setShowNewSession((v) => !v)}
-                title={showNewSession ? "Свернуть «Новый хост»" : "Развернуть «Новый хост»"}
-                aria-label={showNewSession ? "Свернуть «Новый хост»" : "Развернуть «Новый хост»"}
+                title={showNewSession ? t("Свернуть «Новый хост»", "Collapse 'New Host'") : t("Развернуть «Новый хост»", "Expand 'New Host'")}
+                aria-label={showNewSession ? t("Свернуть «Новый хост»", "Collapse 'New Host'") : t("Развернуть «Новый хост»", "Expand 'New Host'")}
                 style={{ justifyContent: "space-between", width: "100%" }}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                   <span className="icon">{showNewSession ? "▾" : "▴"}</span>
                   <span className="muted" style={{ fontSize: 12 }}>
-                    Новый хост
+                    {t("Новый хост", "New Host")}
                   </span>
                 </span>
               </button>
@@ -5148,7 +5128,7 @@ export function App() {
                 <div className="row">
                   {sessions.some((s) => s.isTemplate) && (
                     <div className="field">
-                      <label>По шаблону (опционально)</label>
+                      <label>{t("По шаблону (опционально)", "From template (optional)")}</label>
                       <select onChange={(e) => {
                         if (!e.target.value) return;
                         const tmpl = sessions.find((s) => s.id === e.target.value);
@@ -5156,7 +5136,7 @@ export function App() {
                           setDraft((d) => ({ ...d, ...tmpl, id: d.id, name: d.name || "", isTemplate: false }));
                         }
                       }}>
-                        <option value="">-- Выбрать шаблон --</option>
+                        <option value="">{t("-- Выбрать шаблон --", "-- Select template --")}</option>
                         {sessions.filter((s) => s.isTemplate).map((tmpl) => (
                           <option key={tmpl.id} value={tmpl.id}>{tmpl.name}</option>
                         ))}
@@ -5164,20 +5144,20 @@ export function App() {
                     </div>
                   )}
                   <div className="field">
-                    <label>Название</label>
-                    <input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder="Имя сервера" />
+                    <label>{t("Название", "Name")}</label>
+                    <input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder={t("Имя сервера", "Server name")} />
                   </div>
                   <div className="field">
-                    <label>Группа</label>
+                    <label>{t("Группа", "Group")}</label>
                     <input
                       list="groups-list"
                       value={draft.group ?? ""}
                       onChange={(e) => setDraft((d) => ({ ...d, group: e.target.value }))}
                       placeholder="PROXMOX | DEV | DB"
-                      title="Вложенные папки: разделитель « | » (пробел—черта—пробел)"
+                      title={t("Вложенные папки: разделитель « | » (пробел—черта—пробел)", "Nested folders: separator ' | ' (space-pipe-space)")}
                     />
                     <div className="muted" style={{ fontSize: 11, marginTop: 6, lineHeight: 1.35 }}>
-                      Несколько уровней в одном поле через <b> | </b>, например <b>PROXMOX | DEV | NFS</b>
+                      {t("Несколько уровней в одном поле через", "Multiple levels separated by")} <b> | </b>, {t("например", "e.g.")} <b>PROXMOX | DEV | NFS</b>
                     </div>
                     <datalist id="groups-list">
                       {groups.map((x) => (
@@ -5199,7 +5179,7 @@ export function App() {
                     </div>
                   </div>
                   <div className="field" style={{ marginBottom: 6 }}>
-                    <label>Профиль (Identity)</label>
+                    <label>{t("Профиль (Identity)", "Profile (Identity)")}</label>
                     <select
                       value=""
                       onChange={(e) => {
@@ -5218,17 +5198,17 @@ export function App() {
                             identityFile: idObj.identityFile || undefined,
                             authType: idObj.identityFile ? "privateKey" : "password"
                           }));
-                          setToast(`Применен профиль «${idObj.name}»`);
+                          setToast(t(`Применен профиль «${idObj.name}»`, `Applied profile '${idObj.name}'`));
                         }
                       }}
                     >
-                      <option value="">-- Выбрать сохраненный профиль --</option>
+                      <option value="">{t("-- Выбрать сохраненный профиль --", "-- Select saved profile --")}</option>
                       {savedIdentities.map((i) => (
                         <option key={i.id} value={i.id}>
                           {i.name} ({i.username})
                         </option>
                       ))}
-                      <option value="__new__">+ Создать новый профиль…</option>
+                      <option value="__new__">{t("+ Создать новый профиль…", "+ Create new profile…")}</option>
                     </select>
                   </div>
                   <div className="row cols2">
@@ -5247,11 +5227,11 @@ export function App() {
                       </datalist>
                     </div>
                     <button className="btn" onClick={addSession}>
-                      Добавить
+                      {t("Добавить", "Add")}
                     </button>
                   </div>
                   <div className="field">
-                    <label>SSH ключ</label>
+                    <label>{t("SSH ключ", "SSH Key")}</label>
                     <select
                       value={draft.identityFile || ""}
                       onChange={(e) => {
@@ -5263,7 +5243,7 @@ export function App() {
                         }
                       }}
                     >
-                      <option value="">-- Без ключа (пароль) --</option>
+                      <option value="">{t("-- Без ключа (пароль) --", "-- No key (password) --")}</option>
                       {identityCandidates.map((k) => (
                         <option key={k.path} value={k.path}>
                           {k.name} ({k.path})
@@ -5277,10 +5257,10 @@ export function App() {
                       type="password"
                       value={draft.password ?? ""}
                       onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-                      placeholder="пароль для подключения"
+                      placeholder={t("пароль для подключения", "password for connection")}
                     />
                     <div className="muted" style={{ fontSize: 12 }}>
-                      {draft.user && draft.host ? `${draft.user}@${draft.host}` : "Укажите User и Host"}
+                      {draft.user && draft.host ? `${draft.user}@${draft.host}` : t("Укажите User и Host", "Specify User and Host")}
                     </div>
                   </div>
                 </div>
@@ -5292,10 +5272,10 @@ export function App() {
       <button 
         className={`sidebarToggleStrip ${sidebarHidden ? "hidden" : ""}`}
         onClick={() => setSidebarHidden(v => !v)}
-        title={sidebarHidden ? "Показать сайдбар" : "Скрыть сайдбар"}
+        title={sidebarHidden ? t("Показать сайдбар", "Show sidebar") : t("Скрыть сайдбар", "Hide sidebar")}
       >
         <div className="sidebarToggleStripLabel">
-          <span style={{ fontSize: 14 }}>{sidebarHidden ? "▸" : "◂"}</span> Серверы
+          <span style={{ fontSize: 14 }}>{sidebarHidden ? "▸" : "◂"}</span> {t("Серверы", "Servers")}
         </div>
       </button>
       </div>

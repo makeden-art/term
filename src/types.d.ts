@@ -82,7 +82,9 @@ declare global {
       sftpDownload: (req: { session: Session; remotePath: string; filename?: string }) => Promise<any>;
       sftpUpload: (req: { session: Session; remoteDir: string }) => Promise<any>;
       localList: (req?: { localPath?: string }) => Promise<{ ok: boolean; currentPath?: string; items?: { name: string; type: string; size: number; modifyTime: number; rightsStr?: string }[]; error?: string }>;
-      sftpDownloadDirect: (req: { session: Session; remotePath: string; localDestDir: string; filename: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
+      sftpDownloadDirect: (req: { session: Session; remotePath: string; localDestDir: string; filename: string; downloadId?: string }) => Promise<{ ok: boolean; path?: string; error?: string; cancelled?: boolean; downloadId?: string }>;
+      sftpCancelDownload: (req: { downloadId: string }) => Promise<{ ok: boolean; error?: string }>;
+      onSftpDownloadProgress: (cb: (data: { downloadId: string; filename?: string; transferred: number; total: number; percent: number; speedBytesPerSec: number; etaSec: number }) => void) => () => void;
       sftpUploadDirect: (req: { session: Session; localFilePath: string; remoteDir: string }) => Promise<{ ok: boolean; remotePath?: string; error?: string }>;
       sftpMkdir: (req: { session: Session; remoteDir: string; name: string }) => Promise<{ ok: boolean; remotePath?: string; error?: string }>;
       sftpDelete: (req: { session: Session; remotePath: string; isDir?: boolean }) => Promise<{ ok: boolean; error?: string }>;
