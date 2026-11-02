@@ -3,6 +3,7 @@ const path = require("path");
 const os = require("os");
 const { spawnSync } = require("child_process");
 const fs = require("fs/promises");
+fs.promises = fs;
 const fsSync = require("fs");
 const crypto = require("crypto");
 const { promisify } = require("util");
@@ -381,6 +382,17 @@ function getCandidateUserDataDirs() {
       dirs.add(path.join(home, "dmterm"));
     }
   } catch {}
+  try {
+    const rawHome = os.homedir();
+    if (rawHome) {
+      dirs.add(path.join(rawHome, ".config", "DMTerm"));
+      dirs.add(path.join(rawHome, ".config", "dmterm"));
+      dirs.add(path.join(rawHome, ".config", "AstraTerm"));
+      dirs.add(path.join(rawHome, ".config", "astraterm"));
+      dirs.add(path.join(rawHome, "DMTerm"));
+      dirs.add(path.join(rawHome, "dmterm"));
+    }
+  } catch {}
   if (process.platform === "win32") {
     if (process.env.APPDATA) {
       dirs.add(path.join(process.env.APPDATA, "DMTerm"));
@@ -425,14 +437,14 @@ async function migrateLegacyAndCandidateConfigs() {
 
   try {
     const targetDir = app.getPath("userData");
-    await fs.promises.mkdir(targetDir, { recursive: true });
+    await fs.mkdir(targetDir, { recursive: true });
     const targetConfig = configPath();
     const targetLogsDir = getSessionLogsDir();
 
     let targetData = null;
     let targetScore = -1;
     try {
-      const raw = await fs.promises.readFile(targetConfig, "utf8");
+      const raw = await fs.readFile(targetConfig, "utf8");
       targetData = JSON.parse(raw);
       targetScore = calculateConfigScore(targetData);
     } catch {
@@ -449,12 +461,26 @@ async function migrateLegacyAndCandidateConfigs() {
       const possibleFiles = [
         path.join(candDir, "dmterm.config.json"),
         path.join(candDir, "dmterm.config.json.bak"),
-        path.join(candDir, "astraterm.config.json")
+        path.join(candDir, "astraterm.config.json"),
+        path.join(candDir, "astraterm.config.json.bak")
       ];
+      try {
+        if (fsSync.existsSync(candDir)) {
+          const allEntries = fsSync.readdirSync(candDir);
+          for (const ent of allEntries) {
+            if (ent.includes("dmterm.config.json") || ent.includes("astraterm.config.json")) {
+              const fullP = path.join(candDir, ent);
+              if (!possibleFiles.includes(fullP)) {
+                possibleFiles.push(fullP);
+              }
+            }
+          }
+        }
+      } catch {}
       for (const filePath of possibleFiles) {
         if (filePath === targetConfig && targetScore > 0) continue;
         try {
-          const raw = await fs.promises.readFile(filePath, "utf8");
+          const raw = await fs.readFile(filePath, "utf8");
           const parsed = JSON.parse(raw);
           const score = calculateConfigScore(parsed);
           if (score > bestCandidateScore) {
@@ -469,14 +495,14 @@ async function migrateLegacyAndCandidateConfigs() {
       try {
         const candLogsDir = path.join(candDir, "protected_session_logs");
         if (candLogsDir !== targetLogsDir && fsSync.existsSync(candLogsDir)) {
-          const files = await fs.promises.readdir(candLogsDir);
+          const files = await fs.readdir(candLogsDir);
           for (const f of files) {
             if (f.endsWith(".dmterm_log")) {
               const srcFile = path.join(candLogsDir, f);
               const dstFile = path.join(targetLogsDir, f);
               if (!fsSync.existsSync(dstFile)) {
                 try {
-                  await fs.promises.copyFile(srcFile, dstFile);
+                  await fs.copyFile(srcFile, dstFile);
                 } catch {}
               }
             }
@@ -489,7 +515,7 @@ async function migrateLegacyAndCandidateConfigs() {
         const candSeed = path.join(candDir, "dmterm_log_secret_v1");
         const targetSeed = path.join(targetDir, "dmterm_log_secret_v1");
         if (candSeed !== targetSeed && fsSync.existsSync(candSeed) && !fsSync.existsSync(targetSeed)) {
-          await fs.promises.copyFile(candSeed, targetSeed);
+          await fs.copyFile(candSeed, targetSeed);
         }
       } catch {}
     }
@@ -498,12 +524,12 @@ async function migrateLegacyAndCandidateConfigs() {
     if (bestCandidateCfg && bestCandidateScore > targetScore) {
       if (targetScore >= 0) {
         try {
-          await fs.promises.copyFile(targetConfig, `${targetConfig}.backup-${Date.now()}`);
+          await fs.copyFile(targetConfig, `${targetConfig}.backup-${Date.now()}`);
         } catch {}
       }
       await writeConfigFile(bestCandidateCfg);
       try {
-        await fs.promises.copyFile(targetConfig, `${targetConfig}.bak`);
+        await fs.copyFile(targetConfig, `${targetConfig}.bak`);
       } catch {}
     }
   } catch (err) {
@@ -526,7 +552,7 @@ async function readConfigFile() {
     const p = configPath();
     let st;
     try {
-      st = await fs.promises.stat(p);
+      st = await fs.stat(p);
     } catch {
       invalidateConfigReadCache();
       return null;
@@ -543,7 +569,7 @@ async function readConfigFile() {
       return null;
     }
     t = dmtermPerfNow();
-    const raw = await fs.promises.readFile(p, "utf8");
+    const raw = await fs.readFile(p, "utf8");
     dmtermPerfLog("readConfig fs.readFile", dmtermPerfNow() - t, `${(raw.length / 1024).toFixed(1)} KiB`);
     configReadCache = { mtimeMs, raw };
     t = dmtermPerfNow();
@@ -561,15 +587,15 @@ async function readConfigFile() {
 async function writeConfigFile(cfg) {
   const p = configPath();
   const dir = path.dirname(p);
-  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.mkdir(dir, { recursive: true });
 
   // Safety backup before overwriting existing config
   try {
     if (fsSync.existsSync(p)) {
-      const existingRaw = await fs.promises.readFile(p, "utf8");
+      const existingRaw = await fs.readFile(p, "utf8");
       const existingParsed = JSON.parse(existingRaw);
       if (calculateConfigScore(existingParsed) > 0) {
-        await fs.promises.writeFile(`${p}.bak`, existingRaw, "utf8");
+        await fs.writeFile(`${p}.bak`, existingRaw, "utf8");
       }
     }
   } catch {}
@@ -579,8 +605,8 @@ async function writeConfigFile(cfg) {
     String(process.env.DMTERM_CONFIG_PRETTY || "").trim() === "1" ||
     /^true$/i.test(String(process.env.DMTERM_CONFIG_PRETTY || "").trim());
   const json = pretty ? JSON.stringify(cfg, null, 2) : JSON.stringify(cfg);
-  await fs.promises.writeFile(tmp, json, "utf8");
-  await fs.promises.rename(tmp, p);
+  await fs.writeFile(tmp, json, "utf8");
+  await fs.rename(tmp, p);
   invalidateConfigReadCache();
 }
 
@@ -1480,15 +1506,36 @@ ipcMain.handle("ssh:pickIdentityFile", async () => {
   }
 });
 
-app.whenReady().then(() => {
-  createWindow();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    const wins = BrowserWindow.getAllWindows();
+    if (wins.length > 0) {
+      const win = wins[0];
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
   });
-});
+
+  app.whenReady().then(() => {
+    createWindow();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+}
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  disposeAllPtyProcesses();
+  if (process.platform !== "darwin") {
+    app.quit();
+    setTimeout(() => {
+      process.exit(0);
+    }, 500).unref();
+  }
 });
 
 app.on("before-quit", () => {
@@ -1810,6 +1857,8 @@ ipcMain.handle("vault:setup", async (_evt, { password }) => {
     await writeConfigFile(cfg);
     return { ok: true, exists: true, unlocked: true };
   } catch (e) {
+    vaultBlob = null;
+    vaultLock();
     return { ok: false, error: String(e?.message || e) };
   }
 });
@@ -2721,7 +2770,7 @@ ipcMain.handle("sftp:cancelDownload", async (_evt, { downloadId }) => {
   }
   try {
     if (fsSync.existsSync(rec.dest)) {
-      await fs.promises.unlink(rec.dest);
+      await fs.unlink(rec.dest);
     }
   } catch {}
   activeSftpDownloads.delete(downloadId);
@@ -2782,7 +2831,7 @@ ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localD
   } catch (e) {
     if (rec.aborted || String(e?.message || e).includes("download_cancelled")) {
       try {
-        if (fsSync.existsSync(dest)) await fs.promises.unlink(dest);
+        if (fsSync.existsSync(dest)) await fs.unlink(dest);
       } catch {}
       return { ok: false, error: "cancelled", cancelled: true, downloadId: id };
     }
