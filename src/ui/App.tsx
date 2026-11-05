@@ -5414,44 +5414,44 @@ export function App() {
                 {t("Откройте SSH вкладку слева", "Open an SSH tab on the left")}
               </div>
             ) : null}
-            {tabs.map((t) => (
+            {tabs.map((tabItem) => (
               <div
-                key={t.id}
-                className={`tab ${t.id === activeTabId ? "active" : ""} ${
-                  dragOver?.targetId === t.id && (dragOver.intent === "split" || dragOver.intent === "merge") ? "dropSplit" : ""
-                } ${dragOver?.targetId === t.id && dragOver.intent === "before" ? "dropBefore" : ""} ${
-                  dragOver?.targetId === t.id && dragOver.intent === "after" ? "dropAfter" : ""
+                key={tabItem.id}
+                className={`tab ${tabItem.id === activeTabId ? "active" : ""} ${
+                  dragOver?.targetId === tabItem.id && (dragOver.intent === "split" || dragOver.intent === "merge") ? "dropSplit" : ""
+                } ${dragOver?.targetId === tabItem.id && dragOver.intent === "before" ? "dropBefore" : ""} ${
+                  dragOver?.targetId === tabItem.id && dragOver.intent === "after" ? "dropAfter" : ""
                 }`}
                 onClick={(e) => {
                   if (e.ctrlKey || e.metaKey) {
-                    setSelectedTabIds((m) => ({ ...m, [t.id]: !m[t.id] }));
+                    setSelectedTabIds((m) => ({ ...m, [tabItem.id]: !m[tabItem.id] }));
                     return;
                   }
                   setSelectedTabIds({});
-                  setActiveTabId(t.id);
+                  setActiveTabId(tabItem.id);
                 }}
                 onMouseDown={(e) => {
                   // Middle click closes tab (browser-like). Prevents autoscroll.
                   if (e.button === 1) {
                     e.preventDefault();
-                    if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
+                    if (e.ctrlKey) void forceCloseTab(tabItem.id); else void closeTab(tabItem.id);
                   }
                 }}
                 onAuxClick={(e) => {
                   if (e.button === 1) {
                     e.preventDefault();
-                    if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
+                    if (e.ctrlKey) void forceCloseTab(tabItem.id); else void closeTab(tabItem.id);
                   }
                 }}
                 draggable
-                onDragStart={(e) => onTabDragStart(e, t.id)}
+                onDragStart={(e) => onTabDragStart(e, tabItem.id)}
                 onDragEnd={onTabDragEnd}
-                onDragOver={(e) => onTabDragOver(e, t.id)}
-                onDrop={(e) => onTabDrop(e, t.id)}
+                onDragOver={(e) => onTabDragOver(e, tabItem.id)}
+                onDrop={(e) => onTabDrop(e, tabItem.id)}
               >
-                <TabTitleLabel tab={t} />
-                {(t.panes || []).length > 1 ? (() => {
-                  const info = getTabLayoutInfo(t);
+                <TabTitleLabel tab={tabItem} />
+                {(tabItem.panes || []).length > 1 ? (() => {
+                  const info = getTabLayoutInfo(tabItem);
                   return (
                     <>
                       <button
@@ -5460,7 +5460,7 @@ export function App() {
                         title={info.label}
                         onClick={(e) => {
                           e.stopPropagation();
-                          cycleTabLayout(t.id);
+                          cycleTabLayout(tabItem.id);
                         }}
                         style={{
                           background: "transparent",
@@ -5482,7 +5482,7 @@ export function App() {
                         title={t("Переподключить группу хостов", "Reconnect all hosts in this group")}
                         onClick={(e) => {
                           e.stopPropagation();
-                          void reconnectTab(t.id);
+                          void reconnectTab(tabItem.id);
                         }}
                         style={{
                           background: "transparent",
@@ -5505,7 +5505,7 @@ export function App() {
                   className="x"
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (e.ctrlKey) void forceCloseTab(t.id); else void closeTab(t.id);
+                    if (e.ctrlKey) void forceCloseTab(tabItem.id); else void closeTab(tabItem.id);
                   }}
                   title="Закрыть"
                 >
