@@ -33,6 +33,27 @@ select {
   color: inherit;
 }
 
+select {
+  color-scheme: dark;
+  background-color: #121824;
+  color: #e6edf3;
+}
+
+select option,
+select optgroup,
+option,
+optgroup {
+  background-color: #161d2b !important;
+  color: #e6edf3 !important;
+}
+
+select option:hover,
+select option:focus,
+select option:checked {
+  background-color: #1f6feb !important;
+  color: #ffffff !important;
+}
+
 .app {
   height: 100vh;
   display: grid;
@@ -98,7 +119,9 @@ select {
 .topMenuDropdown {
   position: fixed;
   z-index: 10030;
-  min-width: 190px;
+  width: 250px;
+  max-width: 260px;
+  box-sizing: border-box;
   padding: 6px;
   border-radius: 12px;
   background: rgba(12, 16, 22, 0.96);
@@ -109,12 +132,17 @@ select {
 .topMenuItem {
   width: 100%;
   text-align: left;
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.03);
   color: rgba(230, 234, 242, 0.94);
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  box-sizing: border-box;
 }
 
 .topMenuItem:hover {
@@ -663,7 +691,9 @@ select {
 .field input,
 .field select {
   width: 100%;
-  background: rgba(0, 0, 0, 0.25);
+  background: #121824;
+  color: #e6edf3;
+  color-scheme: dark;
   border: 1px solid var(--border);
   padding: 8px 10px;
   border-radius: 8px;
@@ -1280,6 +1310,13 @@ select {
 .tab .x:hover {
   opacity: 1;
   background: rgba(255, 255, 255, 0.08);
+}
+
+.tabSplitDirectionToggle:hover,
+.tabReconnectAllBtn:hover {
+  opacity: 1 !important;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
 }
 
 .tabsContainer {
