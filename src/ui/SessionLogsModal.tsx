@@ -81,6 +81,52 @@ export function SessionLogsModal({
     }
   };
 
+  const handleExportSelected = async () => {
+    if (selectedLogIds.size === 0) return;
+    setToast(t("Подготовка экспорта...", "Preparing export..."));
+    try {
+      const ids = Array.from(selectedLogIds);
+      const readPromises = ids.map((id) => window.api.logsRead({ logId: id }));
+      const results = await Promise.all(readPromises);
+      const validLogs: FullLog[] = [];
+      for (const res of results) {
+        if (res?.ok && res.log) validLogs.push(res.log);
+      }
+      if (validLogs.length === 0) {
+        setToast(t("Нет данных для экспорта", "No data to export"));
+        return;
+      }
+      validLogs.sort((a, b) => b.startTime - a.startTime);
+
+      const parts: string[] = [];
+      for (const l of validLogs) {
+        const header = [
+          "================================================================================",
+          ` СЕССИЯ: ${l.sessionName || l.host || "unknown"} (${l.host || "local"})`,
+          ` Пользователь: ${l.user || "-"} | ID сессии: ${l.sessionId || "-"}`,
+          ` Начало: ${formatDate(l.startTime, lang)} | Длительность: ${formatDuration(l.durationSec, lang)} | Строк: ${l.linesCount}`,
+          "================================================================================"
+        ].join("\n");
+        parts.push(`${header}\n\n${l.text || ""}\n`);
+      }
+
+      const combinedText = parts.join("\n\n");
+      const blob = new Blob([combinedText], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.download = `dmterm_logs_exported_${dateStr}_${validLogs.length}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setToast(t(`Экспортировано записей: ${validLogs.length}`, `Exported logs: ${validLogs.length}`));
+      window.setTimeout(() => setToast(""), 1500);
+    } catch (err: any) {
+      console.error("Failed to export selected logs:", err);
+      setToast(t("Ошибка экспорта", "Export failed"));
+    }
+  };
+
   const toggleSelectAll = () => {
     if (selectedLogIds.size === filteredLogs.length && filteredLogs.length > 0) {
       setSelectedLogIds(new Set());
@@ -328,15 +374,26 @@ export function SessionLogsModal({
             </button>
           )}
           {selectedLogIds.size > 0 && (
-            <button
-              type="button"
-              className="btn danger"
-              style={{ fontSize: 11, padding: "4px 10px", background: "rgba(255, 77, 79, 0.25)", borderColor: "#ff4d4f" }}
-              onClick={handleDeleteSelected}
-              title={t("Удалить выбранные записи", "Delete selected logs")}
-            >
-              {t(`🗑️ Удалить выбранные (${selectedLogIds.size})`, `🗑️ Delete selected (${selectedLogIds.size})`)}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn secondary"
+                style={{ fontSize: 11, padding: "4px 10px", borderColor: "rgba(56, 139, 253, 0.4)", color: "#58a6ff" }}
+                onClick={handleExportSelected}
+                title={t("Экспортировать выбранные записи в файл", "Export selected logs to file")}
+              >
+                {t(`📥 Экспорт выбранных (${selectedLogIds.size})`, `📥 Export selected (${selectedLogIds.size})`)}
+              </button>
+              <button
+                type="button"
+                className="btn danger"
+                style={{ fontSize: 11, padding: "4px 10px", background: "rgba(255, 77, 79, 0.25)", borderColor: "#ff4d4f" }}
+                onClick={handleDeleteSelected}
+                title={t("Удалить выбранные записи", "Delete selected logs")}
+              >
+                {t(`🗑️ Удалить выбранные (${selectedLogIds.size})`, `🗑️ Delete selected (${selectedLogIds.size})`)}
+              </button>
+            </>
           )}
           {logs.length > 0 && (
             <button

@@ -1923,6 +1923,108 @@ export function App() {
 
   const flipTabSplitDirection = cycleTabLayout;
 
+  const reconnectTab = async (tabId: string) => {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const panes = tab.panes || [];
+    if (panes.length === 0) return;
+
+    setToast(t("Переподключение сессий…", "Reconnecting sessions…"));
+    const idMap = new Map<string, string>();
+    const updatedPanes: Tab["panes"] = [];
+
+    for (const p of panes) {
+      const oldPtyId = p.ptyId;
+      let newPtyId = "";
+      if (p.sessionId && p.sessionId !== "local") {
+        const session = sessions.find((s) => s.id === p.sessionId);
+        if (session) {
+          const tmuxSession = session.useTmux
+            ? (String(session.tmuxSession || "").trim() || defaultTmuxNameFor(session))
+            : "";
+          try {
+            const res = await window.api.ptyStart({
+              cols: 120,
+              rows: 30,
+              session: {
+                kind: "ssh",
+                id: session.id,
+                authType: session.authType ?? "password",
+                host: session.host,
+                port: session.port,
+                user: session.user,
+                identityFile: session.identityFile,
+                keyPassphrase: session.keyPassphrase || session.password,
+                forwardX11: session.forwardX11,
+                forwardX11Trusted: session.forwardX11Trusted,
+                jumpProxy: session.jumpProxy,
+                jumpIdentityFile: session.jumpIdentityFile,
+                jumpProxies: session.jumpProxies?.map((j) => {
+                  if (j.linkedSessionId) {
+                    const s = sessions.find((x) => x.id === j.linkedSessionId);
+                    if (s) return { host: s.host, port: s.port, user: s.user, identityFile: s.identityFile };
+                  }
+                  return j;
+                }),
+                localForwards: session.localForwards,
+                localForwardsList: session.localForwardsList,
+                useTmux: !!session.useTmux,
+                tmuxSession
+              }
+            });
+            newPtyId = res.id;
+          } catch (e: any) {
+            console.error("Failed to reconnect pane", p, e);
+          }
+        }
+      } else {
+        try {
+          const res = await window.api.ptyStart({ cols: 120, rows: 30 });
+          newPtyId = res.id;
+        } catch (e: any) {
+          console.error("Failed to reconnect local pane", p, e);
+        }
+      }
+
+      if (newPtyId) {
+        idMap.set(oldPtyId, newPtyId);
+        updatedPanes.push({ ...p, ptyId: newPtyId });
+        try {
+          void window.api.ptyKill({ id: oldPtyId });
+        } catch {}
+      } else {
+        updatedPanes.push(p);
+      }
+    }
+
+    const replaceTreeIds = (node: Tab["layoutTree"]): Tab["layoutTree"] => {
+      if (!node) return undefined;
+      if (node.type === "pane") {
+        return { ...node, ptyId: idMap.get(node.ptyId) || node.ptyId };
+      }
+      return {
+        ...node,
+        a: replaceTreeIds(node.a),
+        b: replaceTreeIds(node.b)
+      };
+    };
+
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.id !== tabId) return t;
+        const newTree = t.layoutTree ? replaceTreeIds(t.layoutTree) : undefined;
+        return {
+          ...t,
+          panes: updatedPanes,
+          layoutTree: newTree
+        };
+      })
+    );
+
+    setToast(t("Сессии переподключены", "Sessions reconnected"));
+    window.setTimeout(() => setToast(""), 1200);
+  };
+
   const closePane = async (tabId: string, ptyId: string) => {
     void window.api.ptyKill({ id: ptyId });
     setTabs((prev) => {
@@ -5351,28 +5453,52 @@ export function App() {
                 {(t.panes || []).length > 1 ? (() => {
                   const info = getTabLayoutInfo(t);
                   return (
-                    <button
-                      type="button"
-                      className="tabSplitDirectionToggle"
-                      title={info.label}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        cycleTabLayout(t.id);
-                      }}
-                      style={{
-                        background: "transparent",
-                        border: "none",
-                        color: "inherit",
-                        opacity: 0.65,
-                        padding: "0 3px",
-                        cursor: "pointer",
-                        fontSize: 12,
-                        display: "inline-flex",
-                        alignItems: "center"
-                      }}
-                    >
-                      {info.icon}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="tabSplitDirectionToggle"
+                        title={info.label}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          cycleTabLayout(t.id);
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: "inherit",
+                          opacity: 0.65,
+                          padding: "0 3px",
+                          cursor: "pointer",
+                          fontSize: 12,
+                          display: "inline-flex",
+                          alignItems: "center"
+                        }}
+                      >
+                        {info.icon}
+                      </button>
+                      <button
+                        type="button"
+                        className="tabReconnectAllBtn"
+                        title={t("Переподключить группу хостов", "Reconnect all hosts in this group")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void reconnectTab(t.id);
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: "inherit",
+                          opacity: 0.65,
+                          padding: "0 3px",
+                          cursor: "pointer",
+                          fontSize: 11,
+                          display: "inline-flex",
+                          alignItems: "center"
+                        }}
+                      >
+                        🔄
+                      </button>
+                    </>
                   );
                 })() : null}
                 <span
