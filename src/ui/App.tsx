@@ -4645,17 +4645,13 @@ export function App() {
       {sessionMenu ? (
         <div
           ref={sessionMenuRef}
+          className="contextMenuPopup"
           style={{
             position: "fixed",
             left: sessionMenu.x,
             top: sessionMenu.y,
             zIndex: 10002,
-            background: "rgba(16, 22, 32, 0.98)",
-            border: "1px solid rgba(255,255,255,0.12)",
-            borderRadius: 10,
-            padding: 6,
-            minWidth: 160,
-            boxShadow: "0 20px 60px rgba(0,0,0,0.45)"
+            minWidth: 160
           }}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
@@ -4758,18 +4754,14 @@ export function App() {
       {groupMenu ? (
         <div
           ref={groupMenuRef}
+          className="contextMenuPopup"
           style={{
             position: "fixed",
             left: groupMenu.x,
             top: groupMenu.y,
             zIndex: 10003,
-            background: "rgba(16, 22, 32, 0.98)",
-            border: "1px solid rgba(255,255,255,0.12)",
-            borderRadius: 10,
-            padding: 6,
             width: 250,
             maxWidth: 260,
-            boxShadow: "0 20px 60px rgba(0,0,0,0.45)",
             boxSizing: "border-box"
           }}
           onMouseDown={(e) => e.stopPropagation()}

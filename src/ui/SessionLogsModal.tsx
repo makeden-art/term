@@ -255,37 +255,11 @@ export function SessionLogsModal({
 
   return (
     <div
-      style={{
-        position: "fixed",
-        inset: isFullscreen ? "32px 0 0 0" : 0,
-        zIndex: 10000,
-        background: "rgba(0,0,0,0.65)",
-        backdropFilter: isFullscreen ? "none" : "blur(5px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: isFullscreen ? 0 : 16,
-        boxSizing: "border-box"
-      }}
+      className={`logsModalOverlay ${isFullscreen ? "fullscreen" : ""}`}
       onClick={onClose}
     >
       <div
-        className="card"
-        style={{
-          width: isFullscreen ? "100vw" : "92vw",
-          maxWidth: isFullscreen ? "100vw" : 980,
-          height: isFullscreen ? "calc(100vh - 32px)" : "86vh",
-          maxHeight: isFullscreen ? "calc(100vh - 32px)" : undefined,
-          borderRadius: isFullscreen ? 0 : undefined,
-          display: "flex",
-          flexDirection: "column",
-          gap: 10,
-          padding: 16,
-          boxShadow: isFullscreen ? "none" : "0 16px 40px rgba(0,0,0,0.7)",
-          background: "var(--bg, #0d1117)",
-          color: "var(--text)",
-          boxSizing: "border-box"
-        }}
+        className={`logsModalDialog ${isFullscreen ? "fullscreen" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -294,6 +268,7 @@ export function SessionLogsModal({
             <span style={{ fontSize: 18 }}>📜</span>
             <span style={{ fontSize: 15, fontWeight: 600 }}>{t("Защищённый журнал сессий", "Encrypted Session Logs")}</span>
             <span
+              className="logsAesBadge"
               style={{
                 fontSize: 11,
                 padding: "2px 8px",
@@ -337,7 +312,7 @@ export function SessionLogsModal({
               {t("Сервер:", "Server:")}
             </label>
             <select
-              style={{ flex: 1, minWidth: 0, fontSize: 12, padding: "4px 8px" }}
+              className="logsFilterSelect"
               value={filterSessionId}
               onChange={(e) => setFilterSessionId(e.target.value)}
             >
@@ -352,7 +327,7 @@ export function SessionLogsModal({
 
           <div style={{ flex: 1, minWidth: 180 }}>
             <input
-              style={{ width: "100%", fontSize: 12, padding: "4px 8px" }}
+              className="logsSearchInput"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t("Поиск по журналу (хост, имя, дата)...", "Search logs (host, name, date)...")}
@@ -377,8 +352,7 @@ export function SessionLogsModal({
             <>
               <button
                 type="button"
-                className="btn secondary"
-                style={{ fontSize: 11, padding: "4px 10px", borderColor: "rgba(56, 139, 253, 0.4)", color: "#58a6ff" }}
+                className="logsExportSelectedBtn"
                 onClick={handleExportSelected}
                 title={t("Экспортировать выбранные записи в файл", "Export selected logs to file")}
               >
@@ -386,8 +360,7 @@ export function SessionLogsModal({
               </button>
               <button
                 type="button"
-                className="btn danger"
-                style={{ fontSize: 11, padding: "4px 10px", background: "rgba(255, 77, 79, 0.25)", borderColor: "#ff4d4f" }}
+                className="logsDeleteSelectedBtn"
                 onClick={handleDeleteSelected}
                 title={t("Удалить выбранные записи", "Delete selected logs")}
               >
@@ -411,18 +384,7 @@ export function SessionLogsModal({
         {/* Main Content Area: Split 320px / 1fr */}
         <div style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: 12, flex: 1, minHeight: 0 }}>
           {/* Left: Log Entries List */}
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              overflowY: "auto",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              background: "rgba(0,0,0,0.15)",
-              padding: 6
-            }}
-          >
+          <div className="logsListContainer">
             {loading ? (
               <div className="muted" style={{ padding: 20, textAlign: "center", fontSize: 12 }}>
                 {t("Загрузка записей…", "Loading logs…")}
@@ -440,17 +402,7 @@ export function SessionLogsModal({
                 return (
                   <div
                     key={log.id}
-                    className={`sessionItem ${isSelected ? "ctrlSelected" : ""}`}
-                    style={{
-                      padding: "8px 10px",
-                      borderRadius: 6,
-                      cursor: "pointer",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 4,
-                      background: isSelected ? "rgba(78, 161, 255, 0.2)" : isChecked ? "rgba(78, 161, 255, 0.08)" : "rgba(255,255,255,0.02)",
-                      border: isSelected ? "1px solid rgba(78, 161, 255, 0.5)" : isChecked ? "1px solid rgba(78, 161, 255, 0.3)" : "1px solid transparent"
-                    }}
+                    className={`logsListItem ${isSelected ? "selected" : ""} ${isChecked ? "checked" : ""}`}
                     onClick={() => setSelectedLogId(log.id)}
                   >
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
@@ -510,30 +462,10 @@ export function SessionLogsModal({
           </div>
 
           {/* Right: Transcript Viewer */}
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              background: "rgba(0,0,0,0.25)",
-              overflow: "hidden",
-              minHeight: 0
-            }}
-          >
+          <div className="logsViewerContainer">
             {activeLog ? (
               <>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    padding: "8px 12px",
-                    background: "rgba(255,255,255,0.03)",
-                    borderBottom: "1px solid var(--border)"
-                  }}
-                >
+                <div className="logsViewerHeader">
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 13, fontWeight: 600 }}>
                       {activeLog.sessionName || activeLog.host}
@@ -548,6 +480,7 @@ export function SessionLogsModal({
 
                   <div style={{ display: "flex", gap: 6 }}>
                     <input
+                      className="logsSearchInput"
                       style={{ fontSize: 11, padding: "3px 8px", width: 140 }}
                       value={inLogSearch}
                       onChange={(e) => setInLogSearch(e.target.value)}
@@ -571,21 +504,7 @@ export function SessionLogsModal({
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    flex: 1,
-                    overflowY: "auto",
-                    padding: 12,
-                    fontFamily: "monospace",
-                    fontSize: 12,
-                    lineHeight: 1.5,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-all",
-                    color: "rgba(235, 240, 250, 0.9)",
-                    background: "#080c12",
-                    userSelect: "text"
-                  }}
-                >
+                <div className="logsViewerBody">
                   {loadingText ? (
                     <div className="muted" style={{ textAlign: "center", padding: 20 }}>
                       {t("Расшифровка лога…", "Decrypting log…")}
