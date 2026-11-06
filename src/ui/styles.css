@@ -2097,7 +2097,66 @@ select option:checked {
 }
 
 [data-theme="light"] .topMenuDropdown {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.15);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.15);
+}
+
+[data-theme="light"] .topMenuItem {
+  color: #0f172a !important;
+  background: rgba(0, 0, 0, 0.02);
+  border-color: rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="light"] .topMenuItem:hover {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.3);
+  color: #1d4ed8 !important;
+}
+
+[data-theme="light"] .topMenuSep {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+[data-theme="light"] .topMenuBtn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: #0f172a;
+}
+
+[data-theme="light"] .topMenuBtn.open {
+  background: rgba(37, 99, 235, 0.18);
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.5);
+}
+
+[data-theme="light"] .langSwitchBtn {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.3);
+  color: #0f172a;
+}
+
+[data-theme="light"] .langSwitchBtn:hover {
+  background: rgba(37, 99, 235, 0.16);
+  border-color: rgba(37, 99, 235, 0.5);
+}
+
+[data-theme="light"] .rightDockHandles {
   background: var(--panel);
+  border-left-color: var(--border);
+}
+
+[data-theme="light"] .rightDockHandle {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .rightDockHandle:hover {
+  background: rgba(0, 0, 0, 0.06) !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .rightDockHandle.open {
+  background: rgba(37, 99, 235, 0.12) !important;
+  color: #1d4ed8 !important;
 }
 
 [data-theme="light"] .btn,
@@ -2322,3 +2381,279 @@ select option:checked {
 .workspacesScrollList::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.35);
 }
+
+/* ====== POPUP / CONTEXT MENUS ====== */
+.contextMenuPopup {
+  background: rgba(16, 22, 32, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="light"] .contextMenuPopup {
+  background: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.15) !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.15) !important;
+  color: #0f172a !important;
+}
+
+/* ====== SELECT & OPTIONS FOR LIGHT THEME ====== */
+[data-theme="light"] select {
+  color-scheme: light;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] select option,
+[data-theme="light"] select optgroup,
+[data-theme="light"] option,
+[data-theme="light"] optgroup {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] select option:hover,
+[data-theme="light"] select option:focus,
+[data-theme="light"] select option:checked {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+
+/* ====== ENCRYPTED SESSION LOGS MODAL ====== */
+.logsModalOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.logsModalOverlay.fullscreen {
+  inset: 32px 0 0 0;
+  padding: 0;
+  backdrop-filter: none;
+  background: var(--bg);
+}
+
+[data-theme="light"] .logsModalOverlay {
+  background: rgba(15, 23, 42, 0.5);
+}
+
+[data-theme="light"] .logsModalOverlay.fullscreen {
+  background: #f8fafc;
+}
+
+.logsModalDialog {
+  width: 92vw;
+  max-width: 980px;
+  height: 86vh;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  background: #111620;
+  border: 1px solid var(--border);
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+.logsModalDialog.fullscreen {
+  width: 100vw;
+  max-width: 100vw;
+  height: calc(100vh - 32px);
+  max-height: calc(100vh - 32px);
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+[data-theme="light"] .logsModalDialog {
+  background: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.15);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.15);
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .logsModalDialog.fullscreen {
+  background: #f8fafc !important;
+}
+
+.logsListContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.2);
+  padding: 6px;
+}
+
+[data-theme="light"] .logsListContainer {
+  background: #f1f5f9;
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+.logsListItem {
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid transparent;
+  color: var(--text);
+  transition: all 0.15s ease;
+}
+
+.logsListItem:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.logsListItem.checked {
+  background: rgba(78, 161, 255, 0.08);
+  border-color: rgba(78, 161, 255, 0.3);
+}
+
+.logsListItem.selected {
+  background: rgba(78, 161, 255, 0.2);
+  border-color: rgba(78, 161, 255, 0.5);
+}
+
+[data-theme="light"] .logsListItem {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.08);
+  color: #0f172a;
+}
+
+[data-theme="light"] .logsListItem:hover {
+  background: #f8fafc;
+  border-color: rgba(0, 0, 0, 0.15);
+}
+
+[data-theme="light"] .logsListItem.checked {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+[data-theme="light"] .logsListItem.selected {
+  background: rgba(37, 99, 235, 0.15);
+  border-color: rgba(37, 99, 235, 0.5);
+}
+
+[data-theme="light"] .logsListItem .muted {
+  color: #64748b !important;
+}
+
+.logsViewerContainer {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+  min-height: 0;
+}
+
+[data-theme="light"] .logsViewerContainer {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+.logsViewerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+
+[data-theme="light"] .logsViewerHeader {
+  background: #f1f5f9;
+  border-bottom-color: rgba(0, 0, 0, 0.12);
+  color: #0f172a;
+}
+
+.logsViewerBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  font-family: monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: rgba(235, 240, 250, 0.9);
+  background: #080c12;
+  user-select: text;
+}
+
+[data-theme="light"] .logsViewerBody {
+  color: #000000 !important;
+  background: #ffffff !important;
+}
+
+[data-theme="light"] .logsExportSelectedBtn {
+  background: rgba(37, 99, 235, 0.1) !important;
+  border-color: rgba(37, 99, 235, 0.4) !important;
+  color: #1d4ed8 !important;
+}
+
+[data-theme="light"] .logsDeleteSelectedBtn {
+  background: rgba(239, 68, 68, 0.1) !important;
+  border-color: rgba(239, 68, 68, 0.4) !important;
+  color: #b91c1c !important;
+}
+
+[data-theme="light"] .logsAesBadge {
+  background: rgba(34, 197, 94, 0.12) !important;
+  color: #166534 !important;
+  border-color: rgba(34, 197, 94, 0.3) !important;
+}
+
+.logsFilterSelect {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background-color: #121824;
+  color: #e6edf3;
+}
+
+[data-theme="light"] .logsFilterSelect {
+  background-color: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.15) !important;
+  color: #0f172a !important;
+}
+
+.logsSearchInput {
+  width: 100%;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+[data-theme="light"] .logsSearchInput {
+  background: #ffffff !important;
+  border-color: rgba(0, 0, 0, 0.15) !important;
+  color: #0f172a !important;
+}
+
