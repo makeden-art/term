@@ -5506,7 +5506,7 @@ export function App() {
                   >
                     <span>{isTabFocusMode ? "◫" : "⤢"}</span>
                     <span>{isTabFocusMode ? "Разделить" : "Фокус"}</span>
-                    <span style={{ fontSize: 10, opacity: 0.65, marginLeft: 3, padding: "1px 4px", background: "rgba(255,255,255,0.08)", borderRadius: 3 }}>Ctrl Alt M</span>
+                    <span className="tabActionKbd">Ctrl Alt M</span>
                   </button>
                   {isTabFocusMode && (() => {
                     const activePanes = activeTab?.panes || [];
@@ -5515,7 +5515,7 @@ export function App() {
                     const curPane = activePanes[curIndex];
                     const total = activePanes.length;
                     return (
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "rgba(255,255,255,0.06)", borderRadius: 4, padding: "1px 6px" }}>
+                      <div className="tabFocusNavGroup">
                         <button
                           type="button"
                           className="btn icon"
@@ -5573,7 +5573,7 @@ export function App() {
                     <circle cx="3" cy="12" r="2" fill="currentColor" />
                   </svg>
                   <span>{isTabBroadcast ? "Broadcast: ВКЛ" : "Broadcast"}</span>
-                  <span style={{ fontSize: 10, opacity: 0.65, marginLeft: 3, padding: "1px 4px", background: "rgba(255,255,255,0.08)", borderRadius: 3 }}>Ctrl Alt B</span>
+                  <span className="tabActionKbd">Ctrl Alt B</span>
                 </button>
               )}
             </div>
@@ -5776,7 +5776,7 @@ export function App() {
                           visible={visible}
                           focusRequestNonce={terminalFocusNonce}
                           onActivated={() => activateSplitPane(p.ptyId)}
-                          onClosePane={() => closePane(activeTabId!, p.ptyId)}
+                          onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
                           onCloseGroup={() => forceCloseTab(activeTabId!)}
                           onDropSession={(sessionId, side, insertBefore) => void splitActiveTabWithSession(sessionId, side, p.ptyId, undefined, insertBefore)}
                         />

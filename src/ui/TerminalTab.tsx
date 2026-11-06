@@ -372,36 +372,29 @@ export const TerminalTab = memo(function TerminalTab({
         </div>
       )}
 
-      <button 
-        type="button" 
-        className="btn icon"
-        style={{ 
-          position: "absolute", right: 2, top: 8, zIndex: 10, 
-          background: isLight ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.05)",
-          color: isLight ? "rgba(0,0,0,0.5)" : "rgba(255,255,255,0.5)",
-          backdropFilter: "blur(4px)",
-          padding: "2px 6px",
-          border: "1px solid " + (isLight ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.1)"),
-          borderRadius: 4
-        }}
-        onClick={(e) => { 
-          e.stopPropagation(); 
-          if (e.ctrlKey) {
-            onCloseGroup?.();
-          } else {
-            onClosePane?.();
-          }
-        }}
-        onAuxClick={(e) => {
-          if (e.button === 1) {
-            e.stopPropagation();
-            onCloseGroup?.();
-          }
-        }}
-        title="Закрыть (Ctrl+Клик или Скроллинг = закрыть всю группу)"
-      >
-        ×
-      </button>
+      {onClosePane ? (
+        <button 
+          type="button" 
+          className="paneCloseBtn"
+          onClick={(e) => { 
+            e.stopPropagation(); 
+            if (e.ctrlKey) {
+              onCloseGroup?.();
+            } else {
+              onClosePane();
+            }
+          }}
+          onAuxClick={(e) => {
+            if (e.button === 1) {
+              e.stopPropagation();
+              onCloseGroup?.();
+            }
+          }}
+          title="Закрыть панель (Ctrl+Клик = закрыть группу)"
+        >
+          ×
+        </button>
+      ) : null}
       <div
         className="terminalHost"
         ref={hostRef}
