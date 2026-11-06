@@ -3,6 +3,7 @@
   --panel: #151b24;
   --panel2: #101620;
   --text: #e6eaf2;
+  --foreground: var(--text);
   --muted: #9aa4b2;
   --accent: #4ea1ff;
   --border: #243043;
@@ -2035,7 +2036,8 @@ select option:checked {
   --panel: #f1f5f9;
   --panel2: #f1f5f9;
   --text: #0f172a;
-  --muted: #64748b;
+  --foreground: var(--text);
+  --muted: #475569;
   --accent: #2563eb;
   --border: #cbd5e1;
   color-scheme: light;
@@ -2218,6 +2220,11 @@ select option:checked {
   color: var(--muted) !important;
 }
 
+[data-theme="light"] .field label {
+  color: #334155 !important;
+  font-weight: 500;
+}
+
 [data-theme="light"] input,
 [data-theme="light"] select,
 [data-theme="light"] textarea {
@@ -2398,10 +2405,41 @@ select option:checked {
   color: #0f172a !important;
 }
 
+/* ====== LOCAL TERMINAL SIDEBAR BUTTON ====== */
+.localTerminalBlock {
+  margin: 6px 8px 10px 8px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.localTerminalBlock:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+[data-theme="light"] .localTerminalBlock {
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+[data-theme="light"] .localTerminalBlock:hover {
+  background: rgba(0, 0, 0, 0.07);
+  border-color: rgba(0, 0, 0, 0.18);
+}
+
 /* ====== SELECT & OPTIONS FOR LIGHT THEME ====== */
 [data-theme="light"] select {
   color-scheme: light;
-  background-color: #ffffff !important;
+  background: rgba(0, 0, 0, 0.05) !important;
+  border: 1px solid rgba(0, 0, 0, 0.14) !important;
   color: #0f172a !important;
 }
 

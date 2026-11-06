@@ -5082,7 +5082,7 @@ export function App() {
         ) : null}
 
         <div
-          className="localConnectionCard"
+          className="localConnectionCard localTerminalBlock"
           draggable
           onDragStart={(e) => {
             try {
@@ -5091,24 +5091,12 @@ export function App() {
             } catch {}
           }}
           onClick={() => void openLocalTab()}
-          style={{
-            margin: "6px 8px 10px 8px",
-            padding: "8px 10px",
-            background: "rgba(255,255,255,0.04)",
-            border: "1px solid rgba(255,255,255,0.08)",
-            borderRadius: 6,
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            userSelect: "none"
-          }}
           title={t("Клик: открыть локальный терминал · Перетащите в терминал для сплита", "Click: open local terminal · Drag into terminal to split")}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontSize: 16 }}>💻</span>
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13, color: "var(--foreground, #e6eaf2)" }}>{t("Локальный терминал", "Local Terminal")}</div>
+              <div style={{ fontWeight: 600, fontSize: 13, color: "var(--text)" }}>{t("Локальный терминал", "Local Terminal")}</div>
               <div className="muted" style={{ fontSize: 11 }}>Local shell {localTmuxUi ? "(tmux)" : ""}</div>
             </div>
           </div>
@@ -5136,7 +5124,7 @@ export function App() {
         {vaultExists && !vaultUnlocked ? (
           <div className="card row" style={{ margin: "10px 8px", textAlign: "center", padding: "20px 14px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8 }}>
             <div style={{ fontSize: 28, marginBottom: 8 }}>🔒</div>
-            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, color: "var(--foreground, #e6eaf2)" }}>{t("Хранилище заблокировано", "Vault Locked")}</div>
+            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, color: "var(--text)" }}>{t("Хранилище заблокировано", "Vault Locked")}</div>
             <div className="muted" style={{ fontSize: 11, marginBottom: 14, lineHeight: 1.4 }}>
               {t("Хосты и настройки скрыты. Для доступа введите мастер-пароль.", "Hosts and settings are hidden. Enter master password to access.")}
             </div>

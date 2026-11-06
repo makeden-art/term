@@ -54,10 +54,10 @@ export const TerminalTab = memo(function TerminalTab({
   const isLight = appTheme === "light";
   const theme = useMemo(
     () => isLight ? {
-      background: "#fdf6e3",
-      foreground: "#657b83",
-      cursor: "#586e75",
-      cursorAccent: "#fdf6e3",
+      background: "#f8fafc",
+      foreground: "#0f172a",
+      cursor: "#0f172a",
+      cursorAccent: "#f8fafc",
       selectionBackground: "rgba(147, 161, 161, 0.3)",
       black: "#073642",
       red: "#dc322f",
