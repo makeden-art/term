@@ -945,7 +945,7 @@ export function SftpPanel({
               </span>
             </div>
             <div className="row">
-              <div style={{ fontSize: 13, lineHeight: 1.4, color: "var(--foreground, #e6eaf2)" }}>
+              <div style={{ fontSize: 13, lineHeight: 1.4, color: "var(--text)" }}>
                 Вы действительно хотите удалить <b>«{deleteModal.name}»</b>?
               </div>
               <div className="modalActions">
