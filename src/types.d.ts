@@ -60,6 +60,10 @@ declare global {
         | { ok: true; path: string; sessions: any[] }
         | { ok: false; path?: string; sessions?: any[]; error?: string }
       >;
+      transferImportCsv: () => Promise<
+        | { ok: true; path: string; content: string }
+        | { ok: false; error?: string }
+      >;
       ptyStart: (req: {
         cols: number;
         rows: number;

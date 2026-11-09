@@ -1667,7 +1667,7 @@ ipcMain.handle("transfer:importSshConfig", async () => {
     const sshDir = path.join(realUserHomeDir(), ".ssh");
     const defaultFile = path.join(sshDir, "config");
     const result = await dialog.showOpenDialog(win || undefined, {
-      title: "Импорт файла конфигурации SSH",
+      title: "Импорт файла SSH",
       defaultPath: fsSync.existsSync(defaultFile) ? defaultFile : fsSync.existsSync(sshDir) ? sshDir : realUserHomeDir(),
       properties: ["openFile", "showHiddenFiles"]
     });
@@ -1679,6 +1679,26 @@ ipcMain.handle("transfer:importSshConfig", async () => {
       return { ok: false, error: "no_hosts", path: filePath };
     }
     return { ok: true, path: filePath, sessions };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+});
+
+ipcMain.handle("transfer:importCsv", async () => {
+  try {
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+    const result = await dialog.showOpenDialog(win || undefined, {
+      title: "Импорт хостов из CSV",
+      filters: [
+        { name: "CSV / Текстовые файлы (*.csv, *.txt)", extensions: ["csv", "txt"] },
+        { name: "Все файлы (*.*)", extensions: ["*"] }
+      ],
+      properties: ["openFile"]
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, error: "cancelled" };
+    const filePath = result.filePaths[0];
+    const raw = await fs.readFile(filePath, "utf8");
+    return { ok: true, path: filePath, content: raw };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
