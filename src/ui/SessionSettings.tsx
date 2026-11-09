@@ -100,12 +100,13 @@ export function SessionSettings({
               const k = e.target.value;
               updateActive({
                 kind: k,
-                port: k === "vnc" ? (activeSession.port === 22 || !activeSession.port ? 5900 : activeSession.port) : (activeSession.port === 5900 ? 22 : activeSession.port)
+                port: k === "vnc" ? (activeSession.port === 22 || !activeSession.port ? 5900 : activeSession.port) : k === "spice" ? (activeSession.port === 22 || !activeSession.port ? 5901 : activeSession.port) : (activeSession.port === 5900 || activeSession.port === 5901 ? 22 : activeSession.port)
               });
             }}
           >
             <option value="ssh">SSH (Терминал)</option>
             <option value="vnc">VNC (Графический стол)</option>
+            <option value="spice">SPICE (Proxmox / KVM)</option>
           </select>
         </div>
         <div className="field">
@@ -123,10 +124,10 @@ export function SessionSettings({
         </div>
       </div>
 
-      {activeSession.kind === "vnc" ? (
+      {activeSession.kind === "vnc" || activeSession.kind === "spice" ? (
         <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
           <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-            {t("Параметры VNC подключения", "VNC Connection Settings")}
+            {activeSession.kind === "spice" ? t("Параметры SPICE подключения", "SPICE Connection Settings") : t("Параметры VNC подключения", "VNC Connection Settings")}
           </div>
           <div className="row cols2">
             <div className="field">
@@ -135,16 +136,16 @@ export function SessionSettings({
             </div>
             <div className="field">
               <label>Port</label>
-              <input value={activeSession.port ?? 5900} onChange={(e) => updateActive({ port: Number(e.target.value) || 5900 })} />
+              <input value={activeSession.port ?? (activeSession.kind === "spice" ? 5901 : 5900)} onChange={(e) => updateActive({ port: Number(e.target.value) || (activeSession.kind === "spice" ? 5901 : 5900) })} />
             </div>
           </div>
           <div className="field" style={{ marginTop: 8 }}>
-            <label>{t("Пароль VNC", "VNC Password")}</label>
+            <label>{activeSession.kind === "spice" ? t("Пароль / Ticket SPICE", "SPICE Password / Ticket") : t("Пароль VNC", "VNC Password")}</label>
             <input
               type="password"
               value={activeSession.password ?? ""}
               onChange={(e) => updateActive({ password: e.target.value })}
-              placeholder={t("Пароль доступа к VNC (если требуется)", "VNC password (if required)")}
+              placeholder={t("Пароль доступа (если требуется)", "Password (if required)")}
             />
           </div>
         </div>
