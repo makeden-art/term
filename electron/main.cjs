@@ -2775,6 +2775,23 @@ ipcMain.handle("sftp:cancelDownload", async (_evt, { downloadId }) => {
   return { ok: true };
 });
 
+/** @type {Map<string, { sftp: import("ssh2-sftp-client"), jumpClient: any, target: string, aborted: boolean }>} */
+const activeSftpUploads = new Map();
+
+ipcMain.handle("sftp:cancelUpload", async (_evt, { uploadId }) => {
+  const rec = activeSftpUploads.get(uploadId);
+  if (!rec) return { ok: false, error: "not_found" };
+  rec.aborted = true;
+  try {
+    await rec.sftp.end();
+  } catch {}
+  if (rec.jumpClient) {
+    try { rec.jumpClient.end(); } catch {}
+  }
+  activeSftpUploads.delete(uploadId);
+  return { ok: true };
+});
+
 ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localDestDir, filename, downloadId }) => {
   const sftp = new SftpClient();
   /** @type {import("ssh2").Client | null} */
@@ -2847,21 +2864,73 @@ ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localD
   }
 });
 
-ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remoteDir }) => {
+ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remoteDir, uploadId }) => {
   const sftp = new SftpClient();
   /** @type {import("ssh2").Client | null} */
   let jumpClient = null;
+  const id = String(uploadId || crypto.randomUUID());
+  const base = path.basename(localFilePath);
+  const target = remoteDir.endsWith("/") ? `${remoteDir}${base}` : `${remoteDir}/${base}`;
+  const rec = { sftp, jumpClient: null, target, aborted: false };
+  activeSftpUploads.set(id, rec);
+
   try {
-    const base = path.basename(localFilePath);
-    const target = remoteDir.endsWith("/") ? `${remoteDir}${base}` : `${remoteDir}/${base}`;
     const bundle = await buildSftpConnectBundle(session);
     jumpClient = bundle.jumpClient;
+    rec.jumpClient = jumpClient;
     await sftp.connect(bundle.connectCfg);
-    await sftp.fastPut(localFilePath, target);
-    return { ok: true, remotePath: target };
+
+    let lastTime = Date.now();
+    let lastBytes = 0;
+    let speedBytesPerSec = 0;
+
+    await sftp.fastPut(localFilePath, target, {
+      step: (transferred, chunk, total) => {
+        if (rec.aborted) {
+          throw new Error("upload_cancelled");
+        }
+        const now = Date.now();
+        const timeDiff = (now - lastTime) / 1000;
+        if (timeDiff >= 0.25 || transferred === total) {
+          if (timeDiff > 0) {
+            speedBytesPerSec = (transferred - lastBytes) / timeDiff;
+          }
+          lastTime = now;
+          lastBytes = transferred;
+          const remainingBytes = Math.max(0, total - transferred);
+          const etaSec = speedBytesPerSec > 0 ? Math.round(remainingBytes / speedBytesPerSec) : 0;
+          const percent = total > 0 ? Math.round((transferred / total) * 100) : 0;
+          for (const w of BrowserWindow.getAllWindows()) {
+            w.webContents.send("sftp:uploadProgress", {
+              uploadId: id,
+              filename: base,
+              transferred,
+              total,
+              percent,
+              speedBytesPerSec: Math.round(speedBytesPerSec),
+              etaSec
+            });
+          }
+        }
+      }
+    });
+
+    return { ok: true, remotePath: target, uploadId: id };
   } catch (e) {
-    return { ok: false, error: String(e?.message || e) };
+    if (rec.aborted || String(e?.message || e).includes("upload_cancelled")) {
+      try {
+        const cleanupSftp = new SftpClient();
+        const bundle = await buildSftpConnectBundle(session);
+        await cleanupSftp.connect(bundle.connectCfg);
+        await cleanupSftp.delete(target).catch(() => {});
+        await cleanupSftp.end().catch(() => {});
+        if (bundle.jumpClient) bundle.jumpClient.end();
+      } catch {}
+      return { ok: false, error: "cancelled", cancelled: true, uploadId: id };
+    }
+    return { ok: false, error: String(e?.message || e), uploadId: id };
   } finally {
+    activeSftpUploads.delete(id);
     try {
       await sftp.end();
     } catch {}
