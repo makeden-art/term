@@ -1019,18 +1019,15 @@ function allowedUserHosts() {
 }
 
 function parseUserHostFromPasswordPrompt(buf) {
-  const text = String(buf || "");
+  const text = String(buf || "").trimEnd();
   const lines = text.split(/\r?\n/);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const ln = String(lines[i] || "").trimEnd();
-    const pmatch = ln.match(/(password|passphrase|пароль)/i);
-    const umatch = ln.match(/([a-zA-Z0-9_\-\.]+)@([a-zA-Z0-9_\-\.]{2,})/);
-    if (pmatch && umatch && ln.endsWith(":")) {
-      return normalizeUserHost(umatch[1], umatch[2]);
-    }
-    // Fallback: older strict match just in case
-    const m = ln.match(/([^\s@'"]+)@([^\s'":]+)'s\s+(password|passphrase)\s*:\s*$/i);
-    if (m) return normalizeUserHost(m[1], m[2]);
+  const ln = String(lines[lines.length - 1] || "").trim();
+  if (!ln.endsWith(":")) return "";
+  // Strict OpenSSH password prompt matching:
+  // e.g. "root@192.168.1.1's password:", "(root@server) Password:", "root@server's пароль:"
+  const m = ln.match(/(?:^|\(|\s)([a-zA-Z0-9_\-\.]+)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
+  if (m) {
+    return normalizeUserHost(m[1], m[2]);
   }
   return "";
 }
@@ -1096,13 +1093,9 @@ function persistSessionPassword(sessionId, kind, value) {
 }
 
 function promptLineForSig(buf) {
-  const text = String(buf || "");
+  const text = String(buf || "").trimEnd();
   const lines = text.split(/\r?\n/);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const ln = lines[i];
-    if (/(password|passphrase|пароль)\s*:\s*$/i.test(ln)) return ln.trimEnd();
-  }
-  return lines[lines.length - 1]?.trimEnd() || "";
+  return lines[lines.length - 1]?.trim() || "";
 }
 
 function promptSig(kind, buf) {
@@ -2244,7 +2237,21 @@ ipcMain.handle("pty:start", async (_evt, req) => {
     try {
       if (session?.kind === "ssh" && session.id && vaultUnlocked()) {
         const st = ptyAuto.get(id) || {};
+        if (st.authComplete) return;
+
         const text = String(data || "");
+
+        // If shell session is active (sshd banner, prompt), complete auth and disable auto-auth permanently.
+        if (
+          /last login:|\b(welcome to|ubuntu|debian|centos|rocky|alma|fedora|alpine|freebsd|arch)\b/i.test(text) ||
+          /(?:^|\r?\n)[^\r\n]*[@:][^\r\n]*[$#%>]\s*$/.test(text)
+        ) {
+          st.authComplete = true;
+          st.buf = "";
+          ptyAuto.set(id, st);
+          return;
+        }
+
         const nextBuf = `${st.buf || ""}${text}`.slice(-4096);
         st.buf = nextBuf;
 
@@ -2273,13 +2280,13 @@ ipcMain.handle("pty:start", async (_evt, req) => {
 
           const sigKey = keySig || `key:${session.id}`;
           const sig = promptSig(sigKey, promptLine);
-          const now = Date.now();
           const lastSig = st.lastPromptSigByKind?.[sigKey] || "";
-          const lastAt = st.lastSentAtByKind?.[sigKey] || 0;
-          const recentlySentSame = lastSig === sig && now - lastAt < 2000;
-          if (passphrase && !recentlySentSame) {
+          st.attemptCounts = st.attemptCounts || {};
+          const attempts = st.attemptCounts[sigKey] || 0;
+
+          if (passphrase && attempts < 2 && lastSig !== sig) {
             st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
-            st.lastSentAtByKind = { ...(st.lastSentAtByKind || {}), [sigKey]: now };
+            st.attemptCounts[sigKey] = attempts + 1;
             st.awaitingPw = false;
             st.pwBuf = "";
             st.currentUserHost = "";
@@ -2309,17 +2316,13 @@ ipcMain.handle("pty:start", async (_evt, req) => {
             const pw = getCredPassword(userHost);
             const sigKey = `cred:${userHost}`;
             const sig = promptSig(sigKey, promptLine);
-            const now = Date.now();
             const lastSig = st.lastPromptSigByKind?.[sigKey] || "";
-            const lastAt = st.lastSentAtByKind?.[sigKey] || 0;
-            // If ssh repeats the same prompt quickly (e.g. after a failed try),
-            // allow a fast re-send to avoid getting stuck on the target hop.
-            const recentlySentSame = lastSig === sig && now - lastAt < 2000;
-            if (pw && !recentlySentSame) {
+            st.attemptCounts = st.attemptCounts || {};
+            const attempts = st.attemptCounts[sigKey] || 0;
+
+            if (pw && attempts < 2 && lastSig !== sig) {
               st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
-              st.lastSentAtByKind = { ...(st.lastSentAtByKind || {}), [sigKey]: now };
-              // Send once, then immediately clear prompt-related state so we don't
-              // accidentally re-trigger and type the password into the shell after login.
+              st.attemptCounts[sigKey] = attempts + 1;
               st.awaitingPw = false;
               st.pwBuf = "";
               st.currentUserHost = "";
@@ -2335,17 +2338,12 @@ ipcMain.handle("pty:start", async (_evt, req) => {
           }
         }
 
-        // If auth failed, allow immediate retry on next prompt.
-        // IMPORTANT: check the current chunk only (not the rolling buffer),
-        // otherwise we can keep resetting state and spam passwords.
+        // If auth failed, allow retry on next fresh prompt.
         if (/permission denied/i.test(text)) {
           st.lastPromptSigByKind = {};
-          st.lastSentAtByKind = {};
           st.currentUserHost = "";
           st.awaitingPw = false;
           st.pwBuf = "";
-          // Drop the rolling buffer so the previous prompt/denied line
-          // won't keep matching on subsequent onData chunks.
           st.buf = "";
           ptyAuto.set(id, st);
         }
