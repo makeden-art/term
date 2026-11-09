@@ -16,14 +16,16 @@ nmb2b-d-wbl4;192.168.0.3;SSHShell`;
       host: "nmb2b-t-wbl2",
       port: 22,
       user: "",
-      connectionType: "SSHShell"
+      connectionType: "SSHShell",
+      kind: "ssh"
     });
     expect(sessions[2]).toEqual({
       name: "nmb2b-d-wbl1",
       host: "192.168.0.2",
       port: 22,
       user: "",
-      connectionType: "SSHShell"
+      connectionType: "SSHShell",
+      kind: "ssh"
     });
   });
 
@@ -39,10 +41,28 @@ Server2,10.0.0.2,,root`;
       host: "10.0.0.1",
       port: 2222,
       user: "admin",
-      connectionType: "SSHShell"
+      connectionType: "SSHShell",
+      kind: "ssh"
     });
     expect(sessions[1].port).toBe(22);
     expect(sessions[1].user).toBe("root");
+    expect(sessions[1].kind).toBe("ssh");
+  });
+
+  it("parses VNC sessions from CSV with port 5900 default", () => {
+    const csv = `Name;Host;ConnectionType
+VNC Desktop;192.168.1.50;VNC`;
+
+    const sessions = parseSessionsFromCsv(csv);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toEqual({
+      name: "VNC Desktop",
+      host: "192.168.1.50",
+      port: 5900,
+      user: "",
+      connectionType: "VNC",
+      kind: "vnc"
+    });
   });
 
   it("handles empty or whitespace input safely", () => {

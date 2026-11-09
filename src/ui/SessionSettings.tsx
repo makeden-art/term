@@ -87,10 +87,26 @@ export function SessionSettings({
       {isExpanded && (
         <>
 
-      <div className="row cols2">
+      <div className="row cols3">
         <div className="field">
           <label>{t("Название", "Name")}</label>
           <input value={activeSession.name ?? ""} onChange={(e) => updateActive({ name: e.target.value })} />
+        </div>
+        <div className="field">
+          <label>{t("Протокол", "Protocol")}</label>
+          <select
+            value={activeSession.kind || "ssh"}
+            onChange={(e) => {
+              const k = e.target.value;
+              updateActive({
+                kind: k,
+                port: k === "vnc" ? (activeSession.port === 22 || !activeSession.port ? 5900 : activeSession.port) : (activeSession.port === 5900 ? 22 : activeSession.port)
+              });
+            }}
+          >
+            <option value="ssh">SSH (Терминал)</option>
+            <option value="vnc">VNC (Графический стол)</option>
+          </select>
         </div>
         <div className="field">
           <label>{t("Группа", "Group")}</label>
@@ -107,6 +123,33 @@ export function SessionSettings({
         </div>
       </div>
 
+      {activeSession.kind === "vnc" ? (
+        <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            {t("Параметры VNC подключения", "VNC Connection Settings")}
+          </div>
+          <div className="row cols2">
+            <div className="field">
+              <label>Host</label>
+              <input value={activeSession.host ?? ""} onChange={(e) => updateActive({ host: e.target.value })} placeholder="192.168.1.50" />
+            </div>
+            <div className="field">
+              <label>Port</label>
+              <input value={activeSession.port ?? 5900} onChange={(e) => updateActive({ port: Number(e.target.value) || 5900 })} />
+            </div>
+          </div>
+          <div className="field" style={{ marginTop: 8 }}>
+            <label>{t("Пароль VNC", "VNC Password")}</label>
+            <input
+              type="password"
+              value={activeSession.password ?? ""}
+              onChange={(e) => updateActive({ password: e.target.value })}
+              placeholder={t("Пароль доступа к VNC (если требуется)", "VNC password (if required)")}
+            />
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
           <span className="muted" style={{ fontSize: 12 }}>{t("Подключение к целевому хосту", "Target Connection")}</span>
@@ -509,6 +552,8 @@ export function SessionSettings({
           </div>
         )}
       </div>
+      </>
+      )}
 
         </>
       )}

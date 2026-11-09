@@ -66,7 +66,14 @@ export type SplitNode = {
   b: SplitNode | { type: "pane"; ptyId: string };
 };
 
-export type TabPane = { ptyId: string; title: string; sessionId?: string; ignoreBroadcast?: boolean };
+export type TabPane = {
+  ptyId: string;
+  title: string;
+  sessionId?: string;
+  ignoreBroadcast?: boolean;
+  kind?: "terminal" | "vnc";
+  session?: Session;
+};
 
 export type Tab = {
   id: string;

@@ -89,5 +89,7 @@ contextBridge.exposeInMainWorld("api", {
   logsList: (req) => ipcRenderer.invoke("logs:list", req),
   logsRead: (req) => ipcRenderer.invoke("logs:read", req),
   logsDelete: (req) => ipcRenderer.invoke("logs:delete", req),
-  logsClear: (req) => ipcRenderer.invoke("logs:clear", req)
+  logsClear: (req) => ipcRenderer.invoke("logs:clear", req),
+  vncStartProxy: (req) => ipcRenderer.invoke("vnc:startProxy", req),
+  vncStopProxy: (req) => ipcRenderer.invoke("vnc:stopProxy", req)
 });
