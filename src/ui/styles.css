@@ -2423,6 +2423,25 @@ select option:checked {
   background: rgba(0, 0, 0, 0.32);
 }
 
+/* Explicitly suppress horizontal scrollbar thumbs and tracks everywhere */
+::-webkit-scrollbar:horizontal,
+::-webkit-scrollbar-thumb:horizontal,
+::-webkit-scrollbar-track:horizontal,
+.xterm ::-webkit-scrollbar:horizontal,
+.xterm-viewport::-webkit-scrollbar:horizontal,
+[data-theme="light"] ::-webkit-scrollbar:horizontal,
+[data-theme="light"] ::-webkit-scrollbar-thumb:horizontal,
+[data-theme="light"] ::-webkit-scrollbar-track:horizontal,
+[data-theme="light"] .xterm-viewport::-webkit-scrollbar:horizontal,
+[data-theme="light"] .xterm-viewport::-webkit-scrollbar-thumb:horizontal {
+  display: none !important;
+  height: 0 !important;
+  width: 0 !important;
+  background: transparent !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
 [data-theme="light"] .terminalSlot.activeSlot .terminalPaneWrapper {
   border-color: rgba(30, 100, 220, 0.9);
   box-shadow: 0 0 0 1px rgba(30, 100, 220, 0.5), 0 0 10px rgba(30, 100, 220, 0.2);

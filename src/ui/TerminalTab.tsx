@@ -112,7 +112,14 @@ export const TerminalTab = memo(function TerminalTab({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(hostRef.current);
+    const hideHorizontalScroll = () => {
+      hostRef.current?.querySelectorAll<HTMLElement>('.xterm, .xterm-viewport, .xterm-screen, .xterm-scroll-area').forEach((el) => {
+        el.style.overflowX = 'hidden';
+      });
+    };
+    hideHorizontalScroll();
     fit.fit();
+    hideHorizontalScroll();
     term.focus();
 
     term.onData((data) => {
