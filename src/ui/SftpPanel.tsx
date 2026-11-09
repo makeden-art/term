@@ -10,8 +10,9 @@ type FileItem = {
   rightsStr?: string;
 };
 
-type SftpDownloadProgress = {
-  downloadId: string;
+type SftpTransferProgress = {
+  id: string;
+  type: "upload" | "download";
   filename: string;
   transferred: number;
   total: number;
@@ -20,13 +21,13 @@ type SftpDownloadProgress = {
   etaSec: number;
 };
 
-function formatSpeed(bytesPerSec: number): string {
+export function formatSpeed(bytesPerSec: number): string {
   if (bytesPerSec < 1024) return `${bytesPerSec} B/s`;
   if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
   return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
 }
 
-function formatEta(sec: number, lang: "ru" | "en"): string {
+export function formatEta(sec: number, lang: "ru" | "en"): string {
   if (sec <= 0) return "0s";
   if (sec < 60) return lang === "en" ? `${sec}s` : `${sec} сек`;
   const m = Math.floor(sec / 60);
@@ -117,17 +118,17 @@ export function SftpPanel({
   const { lang, t } = useI18n();
   // Transfer action status / toast
   const [transferMessage, setTransferMessage] = useState<string>("");
-  const [downloadProgress, setDownloadProgress] = useState<SftpDownloadProgress | null>(null);
+  const [transferProgress, setTransferProgress] = useState<SftpTransferProgress | null>(null);
 
   useEffect(() => {
-    if (!window.api?.onSftpDownloadProgress) return;
-    const unsub = window.api.onSftpDownloadProgress((p) => {
-      setDownloadProgress((prev) => {
-        if (prev && prev.downloadId === p.downloadId) {
-          return { ...prev, ...p, filename: p.filename || prev.filename };
+    const unsubDl = window.api?.onSftpDownloadProgress?.((p) => {
+      setTransferProgress((prev) => {
+        if (prev && prev.id === p.downloadId) {
+          return { ...prev, ...p, id: p.downloadId, type: "download", filename: p.filename || prev.filename };
         }
         return {
-          downloadId: p.downloadId,
+          id: p.downloadId,
+          type: "download",
           filename: p.filename || prev?.filename || "",
           transferred: p.transferred,
           total: p.total,
@@ -137,7 +138,29 @@ export function SftpPanel({
         };
       });
     });
-    return unsub;
+
+    const unsubUp = window.api?.onSftpUploadProgress?.((p) => {
+      setTransferProgress((prev) => {
+        if (prev && prev.id === p.uploadId) {
+          return { ...prev, ...p, id: p.uploadId, type: "upload", filename: p.filename || prev.filename };
+        }
+        return {
+          id: p.uploadId,
+          type: "upload",
+          filename: p.filename || prev?.filename || "",
+          transferred: p.transferred,
+          total: p.total,
+          percent: p.percent,
+          speedBytesPerSec: p.speedBytesPerSec,
+          etaSec: p.etaSec
+        };
+      });
+    });
+
+    return () => {
+      unsubDl?.();
+      unsubUp?.();
+    };
   }, []);
 
   const [mkdirModal, setMkdirModal] = useState<null | { target: "local" | "remote"; name: string }>(null);
@@ -263,21 +286,40 @@ export function SftpPanel({
     if (!name || !effectiveSession?.host) return;
     const sep = localPath.includes("\\") ? "\\" : "/";
     const fullLocalPath = localPath.endsWith(sep) ? `${localPath}${name}` : `${localPath}${sep}${name}`;
-    setTransferMessage(`Загрузка ${name} на сервер…`);
+    const uploadId = "up_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+    setTransferProgress({
+      id: uploadId,
+      type: "upload",
+      filename: name,
+      transferred: 0,
+      total: 0,
+      percent: 0,
+      speedBytesPerSec: 0,
+      etaSec: 0
+    });
+    setTransferMessage("");
+
     try {
       const res = await window.api.sftpUploadDirect({
         session: { ...effectiveSession, password: undefined, privateKey: undefined },
         localFilePath: fullLocalPath,
-        remoteDir: remotePath
+        remoteDir: remotePath,
+        uploadId
       });
+      setTransferProgress(null);
       if (!res?.ok) {
-        setTransferMessage(`Ошибка загрузки: ${res?.error || "Неизвестная ошибка"}`);
+        if (res?.cancelled) {
+          setTransferMessage(t("Загрузка отменена", "Upload cancelled"));
+        } else {
+          setTransferMessage(t(`Ошибка загрузки: ${res?.error || "Неизвестная ошибка"}`, `Upload error: ${res?.error || "Unknown error"}`));
+        }
         return;
       }
-      setTransferMessage(`Успешно загружен: ${name}`);
+      setTransferMessage(t(`Успешно загружен: ${name}`, `Successfully uploaded: ${name}`));
       await refreshRemote(remotePath);
     } catch (e: any) {
-      setTransferMessage(`Ошибка: ${String(e?.message || e)}`);
+      setTransferProgress(null);
+      setTransferMessage(t(`Ошибка: ${String(e?.message || e)}`, `Error: ${String(e?.message || e)}`));
     }
   };
 
@@ -286,8 +328,9 @@ export function SftpPanel({
     if (!name || !effectiveSession?.host) return;
     const fullRemotePath = joinRemotePath(remotePath, name);
     const downloadId = "dl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    setDownloadProgress({
-      downloadId,
+    setTransferProgress({
+      id: downloadId,
+      type: "download",
       filename: name,
       transferred: 0,
       total: 0,
@@ -305,7 +348,7 @@ export function SftpPanel({
         filename: name,
         downloadId
       });
-      setDownloadProgress(null);
+      setTransferProgress(null);
       if (!res?.ok) {
         if (res?.cancelled) {
           setTransferMessage(t("Скачивание отменено", "Download cancelled"));
@@ -317,7 +360,7 @@ export function SftpPanel({
       setTransferMessage(t(`Успешно скачан: ${name}`, `Successfully downloaded: ${name}`));
       await refreshLocal(localPath);
     } catch (e: any) {
-      setDownloadProgress(null);
+      setTransferProgress(null);
       setTransferMessage(t(`Ошибка: ${String(e?.message || e)}`, `Error: ${String(e?.message || e)}`));
     }
   };
@@ -436,31 +479,36 @@ export function SftpPanel({
         <div className="sftpTopTitle">
           <span style={{ fontSize: 18 }}>⇄</span>
           <span>{t("Двухпанельный SFTP менеджер", "Dual-Pane SFTP Manager")}</span>
-          {downloadProgress ? (
+          {transferProgress ? (
             <div className="sftpDownloadProgressPill">
-              <span style={{ fontSize: 13 }}>⬇️</span>
-              <span className="sftpDownloadName" title={downloadProgress.filename}>
-                {downloadProgress.filename}
+              <span style={{ fontSize: 13 }}>{transferProgress.type === "upload" ? "⬆️" : "⬇️"}</span>
+              <span className="sftpDownloadName" title={transferProgress.filename}>
+                {transferProgress.filename}
               </span>
               <div className="sftpProgressBarTrack">
-                <div className="sftpProgressBarFill" style={{ width: `${downloadProgress.percent}%` }} />
+                <div className="sftpProgressBarFill" style={{ width: `${transferProgress.percent}%` }} />
               </div>
               <span className="sftpProgressStats">
-                <b>{downloadProgress.percent}%</b>
-                {downloadProgress.total > 0 && ` (${formatBytes(downloadProgress.transferred)} / ${formatBytes(downloadProgress.total)})`}
-                {downloadProgress.speedBytesPerSec > 0 && ` • ${formatSpeed(downloadProgress.speedBytesPerSec)}`}
-                {downloadProgress.etaSec > 0 && ` • ${t("осталось", "ETA:")} ${formatEta(downloadProgress.etaSec, lang)}`}
+                <b>{transferProgress.percent}%</b>
+                {transferProgress.total > 0 && ` (${formatBytes(transferProgress.transferred)} / ${formatBytes(transferProgress.total)})`}
+                {transferProgress.speedBytesPerSec > 0 && ` • ${formatSpeed(transferProgress.speedBytesPerSec)}`}
+                {transferProgress.etaSec > 0 && ` • ${t("осталось", "ETA:")} ${formatEta(transferProgress.etaSec, lang)}`}
               </span>
               <button
                 type="button"
                 className="sftpCancelDownloadBtn"
                 onClick={async () => {
-                  if (!downloadProgress?.downloadId) return;
-                  await window.api.sftpCancelDownload({ downloadId: downloadProgress.downloadId });
-                  setDownloadProgress(null);
-                  setTransferMessage(t("Скачивание отменено", "Download cancelled"));
+                  if (!transferProgress?.id) return;
+                  if (transferProgress.type === "upload") {
+                    await window.api.sftpCancelUpload({ uploadId: transferProgress.id });
+                    setTransferMessage(t("Загрузка отменена", "Upload cancelled"));
+                  } else {
+                    await window.api.sftpCancelDownload({ downloadId: transferProgress.id });
+                    setTransferMessage(t("Скачивание отменено", "Download cancelled"));
+                  }
+                  setTransferProgress(null);
                 }}
-                title={t("Отменить скачивание", "Cancel download")}
+                title={transferProgress.type === "upload" ? t("Отменить загрузку", "Cancel upload") : t("Отменить скачивание", "Cancel download")}
               >
                 ✕ {t("Отмена", "Cancel")}
               </button>

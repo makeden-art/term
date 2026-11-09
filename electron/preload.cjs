@@ -65,6 +65,12 @@ contextBridge.exposeInMainWorld("api", {
     return () => ipcRenderer.removeListener("sftp:downloadProgress", listener);
   },
   sftpUploadDirect: (req) => ipcRenderer.invoke("sftp:uploadDirect", req),
+  sftpCancelUpload: (req) => ipcRenderer.invoke("sftp:cancelUpload", req),
+  onSftpUploadProgress: (cb) => {
+    const listener = (_evt, payload) => cb(payload);
+    ipcRenderer.on("sftp:uploadProgress", listener);
+    return () => ipcRenderer.removeListener("sftp:uploadProgress", listener);
+  },
   localList: (req) => ipcRenderer.invoke("local:list", req),
   localMkdir: (req) => ipcRenderer.invoke("local:mkdir", req),
   localDelete: (req) => ipcRenderer.invoke("local:delete", req),
