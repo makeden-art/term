@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("api", {
   transferImport: () => ipcRenderer.invoke("transfer:import"),
   transferDecryptExport: (req) => ipcRenderer.invoke("transfer:decryptExport", req),
   transferImportSshConfig: () => ipcRenderer.invoke("transfer:importSshConfig"),
+  transferImportCsv: () => ipcRenderer.invoke("transfer:importCsv"),
   ptyStart: (req) => ipcRenderer.invoke("pty:start", req),
   ptyWrite: (req) => ipcRenderer.invoke("pty:write", req),
   ptyResize: (req) => ipcRenderer.invoke("pty:resize", req),

@@ -25,6 +25,7 @@ import { SessionLogsModal } from "./SessionLogsModal";
 import { KeychainKeysModal } from "./KeychainKeysModal";
 import { KeychainIdentitiesModal } from "./KeychainIdentitiesModal";
 import { useI18n } from "./i18n";
+import { parseSessionsFromCsv } from "./csvParser";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -3074,6 +3075,84 @@ export function App() {
     window.setTimeout(() => setToast(""), 2800);
   };
 
+  const [csvImportModal, setCsvImportModal] = useState<{
+    open: boolean;
+    groupName: string;
+    csvText: string;
+    filePath?: string;
+  } | null>(null);
+
+  const openCsvImportModal = (initialText = "", filePath = "") => {
+    setCsvImportModal({
+      open: true,
+      groupName: "CSV Import",
+      csvText: initialText,
+      filePath
+    });
+  };
+
+  const handlePickCsvFile = async () => {
+    const res = await window.api.transferImportCsv();
+    if (!res.ok) {
+      if (res.error === "cancelled") return;
+      setToast(`Ошибка открытия файла: ${res.error || "неизвестная ошибка"}`);
+      return;
+    }
+    openCsvImportModal(res.content || "", res.path || "");
+  };
+
+  const handleConfirmCsvImport = async () => {
+    if (!csvImportModal) return;
+    const targetGroup = csvImportModal.groupName.trim() || "CSV Import";
+    const rawList = parseSessionsFromCsv(csvImportModal.csvText);
+    if (rawList.length === 0) {
+      setToast("В тексте или файле CSV не найдено хостов для импорта");
+      return;
+    }
+
+    const nonDuplicate: Session[] = [];
+    let skippedDuplicates = 0;
+    for (const item of rawList) {
+      const candidate: Session = {
+        id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        name: item.name,
+        host: item.host,
+        port: item.port || 22,
+        user: item.user || "",
+        group: targetGroup,
+        authType: "password"
+      };
+      if (isDuplicateSession(candidate, sessions) || isDuplicateSession(candidate, nonDuplicate)) {
+        skippedDuplicates++;
+      } else {
+        nonDuplicate.push(candidate);
+      }
+    }
+
+    if (nonDuplicate.length === 0) {
+      setToast("Все хосты из CSV уже существуют в конфигурации (пропущены дубликаты)");
+      setCsvImportModal(null);
+      return;
+    }
+
+    const nextSessions = [...sessions, ...nonDuplicate];
+    const nextGroups = [
+      ...new Set([
+        ...groups,
+        targetGroup
+      ])
+    ];
+    await persist(nextSessions, nextGroups);
+    setSessions(nextSessions);
+    setGroups(nextGroups);
+    setCsvImportModal(null);
+    const msg = skippedDuplicates > 0
+      ? `Импортировано серверов: ${nonDuplicate.length} (пропущено дубликатов: ${skippedDuplicates}) в группу «${targetGroup}»`
+      : `Импортировано серверов: ${nonDuplicate.length} в группу «${targetGroup}»`;
+    setToast(msg);
+    window.setTimeout(() => setToast(""), 3500);
+  };
+
     const exportCommandsBundle = async () => {
     const payload = {
       kind: "dmterm-commands",
@@ -3362,7 +3441,16 @@ export function App() {
                   void startImportSshConfig();
                 }}
               >
-                {t("Импорт файла конфигурации SSH…", "Import SSH config file…")}
+                {t("Импорт файла SSH…", "Import SSH file…")}
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  openCsvImportModal();
+                }}
+              >
+                {t("Импорт из CSV…", "Import from CSV…")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("app:quit"))}>
@@ -3889,6 +3977,83 @@ export function App() {
                 </button>
                 <button className="btn" onClick={() => void handleConfirmSshImport()}>
                   Импортировать
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {csvImportModal ? (
+        <div className="modalOverlay" style={{ zIndex: 10050, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", background: "rgba(0,0,0,0.78)" }}>
+          <div className="modal" style={{ maxWidth: 540 }}>
+            <div className="modalTitle" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <b>Импорт хостов из CSV</b>
+              {csvImportModal.filePath && (
+                <span className="muted" style={{ fontSize: 11, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {csvImportModal.filePath}
+                </span>
+              )}
+            </div>
+            <div className="row" style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+              <div style={{ fontSize: 12, color: "var(--text-secondary, #94a3b8)", lineHeight: 1.5 }}>
+                Пример структуры файла (разделитель — точка с запятой «;»):
+                <pre style={{
+                  background: "rgba(0,0,0,0.3)",
+                  padding: "8px 10px",
+                  borderRadius: 6,
+                  marginTop: 6,
+                  fontSize: 11,
+                  fontFamily: "monospace",
+                  userSelect: "all",
+                  border: "1px solid rgba(255,255,255,0.08)"
+                }}>
+{`Name;Host;ConnectionType
+nmb2b-t-wbl2;nmb2b-t-wbl2;SSHShell
+nmb2b-t-wbl1;nmb2b-t-wbl1;SSHShell
+nmb2b-d-wbl1;192.168.0.2;SSHShell`}
+                </pre>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <button type="button" className="btn secondary" onClick={() => void handlePickCsvFile()} style={{ fontSize: 12 }}>
+                  📁 Выбрать CSV-файл на диске…
+                </button>
+                <span className="muted" style={{ fontSize: 12 }}>или вставьте текст ниже:</span>
+              </div>
+
+              <div className="field">
+                <textarea
+                  style={{ width: "100%", height: 110, fontFamily: "monospace", fontSize: 12, resize: "vertical" }}
+                  placeholder="Вставьте содержимое CSV сюда или нажмите «Выбрать CSV-файл»..."
+                  value={csvImportModal.csvText}
+                  onChange={(e) => setCsvImportModal((m) => (m ? { ...m, csvText: e.target.value } : m))}
+                />
+              </div>
+
+              <div style={{ fontSize: 12 }}>
+                Найдено хостов для импорта: <b>{parseSessionsFromCsv(csvImportModal.csvText).length}</b>
+              </div>
+
+              <div className="field">
+                <label>Имя группы для импортируемых хостов:</label>
+                <input
+                  type="text"
+                  value={csvImportModal.groupName}
+                  onChange={(e) => setCsvImportModal((m) => (m ? { ...m, groupName: e.target.value } : m))}
+                  placeholder="CSV Import"
+                />
+              </div>
+
+              <div className="modalActions" style={{ marginTop: 10, display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <button className="btn secondary" onClick={() => setCsvImportModal(null)}>
+                  Отмена
+                </button>
+                <button
+                  className="btn"
+                  disabled={parseSessionsFromCsv(csvImportModal.csvText).length === 0}
+                  onClick={() => void handleConfirmCsvImport()}
+                >
+                  Импортировать ({parseSessionsFromCsv(csvImportModal.csvText).length})
                 </button>
               </div>
             </div>

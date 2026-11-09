@@ -84,7 +84,8 @@ export const dictionary: Record<Language, Record<string, string>> = {
     // File
     "menu.file.exportConfig": "Экспорт конфигурации (JSON)…",
     "menu.file.importConfig": "Импорт конфигурации (JSON)…",
-    "menu.file.importSshConfig": "Импорт файла конфигурации SSH…",
+    "menu.file.importSshConfig": "Импорт файла SSH…",
+    "menu.file.importCsv": "Импорт из CSV…",
     "menu.file.exit": "Выход",
 
     // Edit
@@ -154,7 +155,8 @@ export const dictionary: Record<Language, Record<string, string>> = {
     // File
     "menu.file.exportConfig": "Export configuration (JSON)…",
     "menu.file.importConfig": "Import configuration (JSON)…",
-    "menu.file.importSshConfig": "Import SSH config file…",
+    "menu.file.importSshConfig": "Import SSH file…",
+    "menu.file.importCsv": "Import from CSV…",
     "menu.file.exit": "Exit",
 
     // Edit
