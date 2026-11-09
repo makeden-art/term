@@ -3156,3 +3156,9 @@ ipcMain.handle("vnc:stopProxy", async (_evt, req) => {
     return { ok: false, error: String(err?.message || err) };
   }
 });
+
+
+const { handleOpenSpiceFile, handleLaunchViewer } = require("./spiceHandler.cjs");
+
+ipcMain.handle("spice:openFile", handleOpenSpiceFile);
+ipcMain.handle("spice:launchViewer", handleLaunchViewer);

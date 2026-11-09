@@ -16,6 +16,7 @@ import { SessionGroupField, type SessionGroupFieldHandle } from "./SessionGroupF
 import { CompactSessionSidebarBlock, FullSessionSidebarTree } from "./SessionSidebarTree";
 import { TerminalTab } from "./TerminalTab";
 import { VncTab } from "./VncTab";
+import { SpiceTab } from "./SpiceTab";
 import { SftpPanel } from "./SftpPanel";
 import { CommandsPanel } from "./CommandsPanel";
 import { useSessionContext } from "./SessionContext";
@@ -1375,9 +1376,9 @@ export function App() {
       ...draft,
       id: newSessionId,
       kind: draft.kind || "ssh",
-      port: draft.port || (draft.kind === "vnc" ? 5900 : 22)
+      port: draft.port || (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : 22)
     };
-    if (draft.kind !== "vnc") {
+    if (draft.kind !== "vnc" && draft.kind !== "spice") {
       delete (s as any).password;
       delete (s as any).jumpPassword;
       delete (s as any).privateKey;
@@ -1535,6 +1536,30 @@ export function App() {
           id: newId(),
           title: `[VNC] ${session.name || session.host}`,
           panes: [{ ptyId, title: session.name || session.host, sessionId: session.id, kind: "vnc", session }]
+        };
+        setTabs((t) => [tab, ...t]);
+        setActiveTabId(tab.id);
+        return;
+      }
+      if (session.kind === "spice") {
+        const ptyId = newId();
+        const tab: Tab = {
+          id: newId(),
+          title: `[SPICE] ${session.name || session.host}`,
+          panes: [{
+            ptyId,
+            title: session.name || session.host,
+            sessionId: session.id,
+            kind: "spice",
+            session,
+            spiceConfig: {
+              type: "spice",
+              host: session.host,
+              port: session.port || 5900,
+              title: session.name || session.host,
+              password: session.password
+            }
+          }]
         };
         setTabs((t) => [tab, ...t]);
         setActiveTabId(tab.id);
@@ -3184,7 +3209,42 @@ export function App() {
     window.setTimeout(() => setToast(""), 3500);
   };
 
-    const exportCommandsBundle = async () => {
+  const openSpiceFile = async () => {
+    try {
+      const res = await (window as any).api?.spiceOpenFile?.();
+      if (!res?.ok) {
+        if (res?.error === "cancelled") return;
+        setToast(`Ошибка открытия SPICE файла: ${res?.error || "неизвестная ошибка"}`);
+        return;
+      }
+      const title = res.config?.title || "SPICE Session";
+      const tab: Tab = {
+        id: newId(),
+        title: `[SPICE] ${title}`,
+        panes: [{
+          ptyId: newId(),
+          title,
+          kind: "spice",
+          spiceConfig: res.config,
+          spiceFilePath: res.filePath,
+          spiceNativeCommand: res.nativeCommand,
+          spiceNativeError: res.nativeError,
+          spiceLaunchedNative: res.launchedNative
+        }]
+      };
+      setTabs((t) => [tab, ...t]);
+      setActiveTabId(tab.id);
+      if (res.launchedNative) {
+        setToast(`🚀 Запущено подключение SPICE к «${title}» через remote-viewer`);
+      } else {
+        setToast(`📄 Файл SPICE «${title}» загружен`);
+      }
+    } catch (err: any) {
+      setToast(`Ошибка: ${err?.message || err}`);
+    }
+  };
+
+  const exportCommandsBundle = async () => {
     const payload = {
       kind: "dmterm-commands",
       version: 1,
@@ -3482,6 +3542,15 @@ export function App() {
                 }}
               >
                 {t("Импорт из CSV…", "Import from CSV…")}
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  void openSpiceFile();
+                }}
+              >
+                {t("Открыть SPICE файл…", "Open SPICE file…")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("app:quit"))}>
@@ -5452,12 +5521,13 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                         setDraft((d) => ({
                           ...d,
                           kind: k,
-                          port: k === "vnc" ? (d.port === 22 || !d.port ? 5900 : d.port) : (d.port === 5900 ? 22 : d.port)
+                          port: k === "vnc" ? (d.port === 22 || !d.port ? 5900 : d.port) : k === "spice" ? (d.port === 22 || !d.port ? 5901 : d.port) : (d.port === 5900 || d.port === 5901 ? 22 : d.port)
                         }));
                       }}
                     >
                       <option value="ssh">SSH (Терминал, порт 22)</option>
                       <option value="vnc">VNC (Удалённый стол, порт 5900)</option>
+                      <option value="spice">SPICE (Proxmox / KVM, порт 5901)</option>
                     </select>
                   </div>
                   <div className="row cols2">
@@ -5468,14 +5538,14 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                     <div className="field">
                       <label>Port</label>
                       <input
-                        value={draft.port ?? (draft.kind === "vnc" ? 5900 : 22)}
-                        onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || (draft.kind === "vnc" ? 5900 : 22) }))}
+                        value={draft.port ?? (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : 22)}
+                        onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : 22) }))}
                       />
                     </div>
                   </div>
-                  {draft.kind === "vnc" ? (
+                  {draft.kind === "vnc" || draft.kind === "spice" ? (
                     <div className="field" style={{ marginTop: 6 }}>
-                      <label>{t("Пароль VNC", "VNC Password")}</label>
+                      <label>{draft.kind === "spice" ? t("Пароль / Ticket SPICE", "SPICE Password / Ticket") : t("Пароль VNC", "VNC Password")}</label>
                       <div className="row cols2" style={{ alignItems: "center" }}>
                         <input
                           type="password"
@@ -5994,7 +6064,34 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                             height: (paneDragOver.side === "top" || paneDragOver.side === "bottom") ? "50%" : "100%",
                           }} />
                         )}
-                        {p.kind === "vnc" ? (
+                        {p.kind === "spice" ? (
+                          <SpiceTab
+                            filePath={p.spiceFilePath}
+                            config={p.spiceConfig || { type: "spice", host: p.session?.host || "127.0.0.1", port: p.session?.port, title: p.title }}
+                            launchedNative={p.spiceLaunchedNative}
+                            nativeCommand={p.spiceNativeCommand}
+                            nativeError={p.spiceNativeError}
+                            active={slot?.active ?? false}
+                            visible={visible}
+                            appTheme={appTheme}
+                            onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
+                            onCloseGroup={() => forceCloseTab(activeTabId!)}
+                            onSaveToSessions={(s) => {
+                              const newS: Session = {
+                                id: newId(),
+                                name: s.name || "SPICE VM",
+                                host: s.host || "127.0.0.1",
+                                port: s.port || 5900,
+                                kind: "spice",
+                                group: s.group || "SPICE",
+                                password: s.password
+                              };
+                              setSessions((prev) => [newS, ...prev]);
+                              void persist([newS, ...sessions]);
+                              setToast(t("Сервер сохранён в список хостов", "Server saved to host list"));
+                            }}
+                          />
+                        ) : p.kind === "vnc" ? (
                           <VncTab
                             session={p.session || sessions.find((s) => s.id === p.sessionId) || ({ host: p.title, name: p.title } as any)}
                             active={slot?.active ?? false}

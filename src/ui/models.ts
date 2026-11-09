@@ -71,8 +71,13 @@ export type TabPane = {
   title: string;
   sessionId?: string;
   ignoreBroadcast?: boolean;
-  kind?: "terminal" | "vnc";
+  kind?: "terminal" | "vnc" | "spice";
   session?: Session;
+  spiceConfig?: any;
+  spiceFilePath?: string;
+  spiceNativeCommand?: string;
+  spiceNativeError?: string;
+  spiceLaunchedNative?: boolean;
 };
 
 export type Tab = {
