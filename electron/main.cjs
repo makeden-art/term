@@ -3137,3 +3137,22 @@ ipcMain.handle("logs:clear", async (_evt, req) => {
 
 
 
+
+
+const { startVncProxy, stopVncProxy } = require("./vncProxy.cjs");
+
+ipcMain.handle("vnc:startProxy", async (_evt, req) => {
+  try {
+    return await startVncProxy(req);
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+
+ipcMain.handle("vnc:stopProxy", async (_evt, req) => {
+  try {
+    return stopVncProxy(req);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});

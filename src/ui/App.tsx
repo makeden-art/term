@@ -15,6 +15,7 @@ import {
 import { SessionGroupField, type SessionGroupFieldHandle } from "./SessionGroupField";
 import { CompactSessionSidebarBlock, FullSessionSidebarTree } from "./SessionSidebarTree";
 import { TerminalTab } from "./TerminalTab";
+import { VncTab } from "./VncTab";
 import { SftpPanel } from "./SftpPanel";
 import { CommandsPanel } from "./CommandsPanel";
 import { useSessionContext } from "./SessionContext";
@@ -1522,6 +1523,17 @@ export function App() {
   const openSshTabForSession = useCallback(
     async (session: Session | null) => {
       if (!session?.host) return;
+      if (session.kind === "vnc") {
+        const ptyId = newId();
+        const tab: Tab = {
+          id: newId(),
+          title: `[VNC] ${session.name || session.host}`,
+          panes: [{ ptyId, title: session.name || session.host, sessionId: session.id, kind: "vnc", session }]
+        };
+        setTabs((t) => [tab, ...t]);
+        setActiveTabId(tab.id);
+        return;
+      }
       if ((session.authType ?? "password") === "password") {
         const ok = await ensureVaultUnlocked();
         if (!ok) return;
@@ -2185,44 +2197,56 @@ export function App() {
     } else {
       const s = sessions.find((x) => x.id === sessionId);
       if (!s) return;
-      if ((s.authType ?? "password") === "password") {
-        const ok = await ensureVaultUnlocked();
-        if (!ok) return;
-      }
-      res = await window.api.ptyStart({
-        cols: 120,
-        rows: 30,
-        session: {
-          kind: "ssh",
-          id: s.id,
-          authType: s.authType ?? "password",
-          host: s.host,
-          port: s.port,
-          user: s.user,
-          identityFile: s.identityFile,
-          keyPassphrase: s.keyPassphrase || s.password,
-          password: s.password,
-          forwardX11: s.forwardX11,
-          forwardX11Trusted: s.forwardX11Trusted,
-          jumpProxy: s.jumpProxy,
-          jumpIdentityFile: s.jumpIdentityFile,
-          jumpProxies: s.jumpProxies?.map((j) => {
-            if (j.linkedSessionId) {
-              const ls = sessions.find((x) => x.id === j.linkedSessionId);
-              if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
-            }
-            return j;
-          }),
-          localForwards: s.localForwards,
-          localForwardsList: s.localForwardsList,
-          useTmux: !!s.useTmux,
-          tmuxSession: s.useTmux ? (String(s.tmuxSession || "").trim() || defaultTmuxNameFor(s)) : ""
+      if (s.kind === "vnc") {
+        res = { id: newId() };
+        paneTitle = s.name || s.host;
+      } else {
+        if ((s.authType ?? "password") === "password") {
+          const ok = await ensureVaultUnlocked();
+          if (!ok) return;
         }
-      });
-      paneTitle = s.name || s.host;
+        res = await window.api.ptyStart({
+          cols: 120,
+          rows: 30,
+          session: {
+            kind: "ssh",
+            id: s.id,
+            authType: s.authType ?? "password",
+            host: s.host,
+            port: s.port,
+            user: s.user,
+            identityFile: s.identityFile,
+            keyPassphrase: s.keyPassphrase || s.password,
+            password: s.password,
+            forwardX11: s.forwardX11,
+            forwardX11Trusted: s.forwardX11Trusted,
+            jumpProxy: s.jumpProxy,
+            jumpIdentityFile: s.jumpIdentityFile,
+            jumpProxies: s.jumpProxies?.map((j) => {
+              if (j.linkedSessionId) {
+                const ls = sessions.find((x) => x.id === j.linkedSessionId);
+                if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
+              }
+              return j;
+            }),
+            localForwards: s.localForwards,
+            localForwardsList: s.localForwardsList,
+            useTmux: !!s.useTmux,
+            tmuxSession: s.useTmux ? (String(s.tmuxSession || "").trim() || defaultTmuxNameFor(s)) : ""
+          }
+        });
+        paneTitle = s.name || s.host;
+      }
     }
 
-    const newPane = { ptyId: res.id, title: paneTitle, sessionId: sessionId === "local" ? undefined : sessionId };
+    const sObj = sessionId === "local" ? undefined : sessions.find((x) => x.id === sessionId);
+    const newPane: TabPane = {
+      ptyId: res.id,
+      title: paneTitle,
+      sessionId: sessionId === "local" ? undefined : sessionId,
+      kind: sObj?.kind === "vnc" ? "vnc" : "terminal",
+      session: sObj
+    };
     const insertPtyId = targetPtyId || targetTab.panes?.[targetTab.panes.length - 1]?.ptyId || res.id;
 
     setTabs((prev) => {
@@ -3120,7 +3144,8 @@ export function App() {
         port: item.port || 22,
         user: item.user || "",
         group: targetGroup,
-        authType: "password"
+        authType: "password",
+        kind: item.kind || "ssh"
       };
       if (isDuplicateSession(candidate, sessions) || isDuplicateSession(candidate, nonDuplicate)) {
         skippedDuplicates++;
@@ -5927,24 +5952,35 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                             height: (paneDragOver.side === "top" || paneDragOver.side === "bottom") ? "50%" : "100%",
                           }} />
                         )}
-                        <TerminalTab
-                          ptyId={p.ptyId}
-                          appTheme={appTheme}
-                          ignoreBroadcast={p.ignoreBroadcast}
-                          onToggleIgnoreBroadcast={() => {
-                             setTabs(tabs => tabs.map(t => t.id !== activeTabId ? t : {
-                                ...t, panes: t.panes.map(pp => pp.ptyId !== p.ptyId ? pp : { ...pp, ignoreBroadcast: !pp.ignoreBroadcast })
-                             }));
-                          }}
-                          writeTargets={slot?.writeTargets ?? [p.ptyId]}
-                          active={slot?.active ?? false}
-                          visible={visible}
-                          focusRequestNonce={terminalFocusNonce}
-                          onActivated={() => activateSplitPane(p.ptyId)}
-                          onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
-                          onCloseGroup={() => forceCloseTab(activeTabId!)}
-                          onDropSession={(sessionId, side, insertBefore) => void splitActiveTabWithSession(sessionId, side, p.ptyId, undefined, insertBefore)}
-                        />
+                        {p.kind === "vnc" ? (
+                          <VncTab
+                            session={p.session || sessions.find((s) => s.id === p.sessionId) || ({ host: p.title, name: p.title } as any)}
+                            active={slot?.active ?? false}
+                            visible={visible}
+                            appTheme={appTheme}
+                            onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
+                            onCloseGroup={() => forceCloseTab(activeTabId!)}
+                          />
+                        ) : (
+                          <TerminalTab
+                            ptyId={p.ptyId}
+                            appTheme={appTheme}
+                            ignoreBroadcast={p.ignoreBroadcast}
+                            onToggleIgnoreBroadcast={() => {
+                               setTabs(tabs => tabs.map(t => t.id !== activeTabId ? t : {
+                                  ...t, panes: t.panes.map(pp => pp.ptyId !== p.ptyId ? pp : { ...pp, ignoreBroadcast: !pp.ignoreBroadcast })
+                               }));
+                            }}
+                            writeTargets={slot?.writeTargets ?? [p.ptyId]}
+                            active={slot?.active ?? false}
+                            visible={visible}
+                            focusRequestNonce={terminalFocusNonce}
+                            onActivated={() => activateSplitPane(p.ptyId)}
+                            onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
+                            onCloseGroup={() => forceCloseTab(activeTabId!)}
+                            onDropSession={(sessionId, side, insertBefore) => void splitActiveTabWithSession(sessionId, side, p.ptyId, undefined, insertBefore)}
+                          />
+                        )}
                         {muxDiv ? <div className="muxPaneDividerLine" aria-hidden /> : null}
                       </div>
                     );

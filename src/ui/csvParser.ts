@@ -4,6 +4,7 @@ export interface ParsedCsvSession {
   port: number;
   user: string;
   connectionType?: string;
+  kind?: string;
 }
 
 export function parseSessionsFromCsv(csvText: string): ParsedCsvSession[] {
@@ -87,12 +88,18 @@ export function parseSessionsFromCsv(csvText: string): ParsedCsvSession[] {
     if (!name && host) name = host;
     if (!host) continue;
 
+    const isVnc = connectionType.toLowerCase().includes("vnc");
+    if (isVnc && port === 22) {
+      port = 5900;
+    }
+
     sessions.push({
       name,
       host,
       port,
       user,
-      connectionType
+      connectionType,
+      kind: isVnc ? "vnc" : "ssh"
     });
   }
 
