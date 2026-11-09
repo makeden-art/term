@@ -1371,11 +1371,17 @@ export function App() {
     const draftJumpUH = draft.jumpProxy ? String(draft.jumpProxy).trim().split(":")[0] || "" : "";
     const draftTargetPw = String(draft.password || "");
 
-    const s: Session = { ...draft, id: newSessionId };
-    // Never store secrets in the session object (renderer state / config).
-    delete (s as any).password;
-    delete (s as any).jumpPassword;
-    delete (s as any).privateKey;
+    const s: Session = {
+      ...draft,
+      id: newSessionId,
+      kind: draft.kind || "ssh",
+      port: draft.port || (draft.kind === "vnc" ? 5900 : 22)
+    };
+    if (draft.kind !== "vnc") {
+      delete (s as any).password;
+      delete (s as any).jumpPassword;
+      delete (s as any).privateKey;
+    }
     const next = [s, ...sessions];
     const gNorm = normalizeGroupPath(s.group || "");
     const nextGroups = gNorm && !groups.includes(gNorm) ? [gNorm, ...groups] : groups;
@@ -5437,6 +5443,23 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                       ))}
                     </datalist>
                   </div>
+                  <div className="field">
+                    <label>{t("Протокол", "Protocol")}</label>
+                    <select
+                      value={draft.kind || "ssh"}
+                      onChange={(e) => {
+                        const k = e.target.value;
+                        setDraft((d) => ({
+                          ...d,
+                          kind: k,
+                          port: k === "vnc" ? (d.port === 22 || !d.port ? 5900 : d.port) : (d.port === 5900 ? 22 : d.port)
+                        }));
+                      }}
+                    >
+                      <option value="ssh">SSH (Терминал, порт 22)</option>
+                      <option value="vnc">VNC (Удалённый стол, порт 5900)</option>
+                    </select>
+                  </div>
                   <div className="row cols2">
                     <div className="field">
                       <label>Host</label>
@@ -5445,96 +5468,115 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                     <div className="field">
                       <label>Port</label>
                       <input
-                        value={draft.port ?? 22}
-                        onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || 22 }))}
+                        value={draft.port ?? (draft.kind === "vnc" ? 5900 : 22)}
+                        onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || (draft.kind === "vnc" ? 5900 : 22) }))}
                       />
                     </div>
                   </div>
-                  <div className="field" style={{ marginBottom: 6 }}>
-                    <label>{t("Профиль (Identity)", "Profile (Identity)")}</label>
-                    <select
-                      value=""
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (!val) return;
-                        if (val === "__new__") {
-                          setKeychainIdentitiesOpen(true);
-                          return;
-                        }
-                        const idObj = savedIdentities.find((i) => i.id === val);
-                        if (idObj) {
-                          setDraft((d) => ({
-                            ...d,
-                            user: idObj.username,
-                            password: idObj.password || d.password,
-                            identityFile: idObj.identityFile || undefined,
-                            authType: idObj.identityFile ? "privateKey" : "password"
-                          }));
-                          setToast(t(`Применен профиль «${idObj.name}»`, `Applied profile '${idObj.name}'`));
-                        }
-                      }}
-                    >
-                      <option value="">{t("-- Выбрать сохраненный профиль --", "-- Select saved profile --")}</option>
-                      {savedIdentities.map((i) => (
-                        <option key={i.id} value={i.id}>
-                          {i.name} ({i.username})
-                        </option>
-                      ))}
-                      <option value="__new__">{t("+ Создать новый профиль…", "+ Create new profile…")}</option>
-                    </select>
-                  </div>
-                  <div className="row cols2">
-                    <div className="field">
-                      <label>User</label>
-                      <input
-                        list="dmterm-identities-list"
-                        value={draft.user ?? ""}
-                        onChange={(e) => setDraft((d) => ({ ...d, user: e.target.value }))}
-                        placeholder="root"
-                      />
-                      <datalist id="dmterm-identities-list">
-                        {savedIdentities.map((u) => (
-                          <option key={u.id} value={u.username} />
-                        ))}
-                      </datalist>
+                  {draft.kind === "vnc" ? (
+                    <div className="field" style={{ marginTop: 6 }}>
+                      <label>{t("Пароль VNC", "VNC Password")}</label>
+                      <div className="row cols2" style={{ alignItems: "center" }}>
+                        <input
+                          type="password"
+                          value={draft.password ?? ""}
+                          onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
+                          placeholder={t("Пароль (если требуется)", "Password (if required)")}
+                        />
+                        <button className="btn" onClick={addSession}>
+                          {t("Добавить", "Add")}
+                        </button>
+                      </div>
                     </div>
-                    <button className="btn" onClick={addSession}>
-                      {t("Добавить", "Add")}
-                    </button>
-                  </div>
-                  <div className="field">
-                    <label>{t("SSH ключ", "SSH Key")}</label>
-                    <select
-                      value={draft.identityFile || ""}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (val) {
-                          setDraft((d) => ({ ...d, identityFile: val, authType: "privateKey" }));
-                        } else {
-                          setDraft((d) => ({ ...d, identityFile: undefined, authType: "password" }));
-                        }
-                      }}
-                    >
-                      <option value="">{t("-- Без ключа (пароль) --", "-- No key (password) --")}</option>
-                      {identityCandidates.map((k) => (
-                        <option key={k.path} value={k.path}>
-                          {k.name} ({k.path})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>SSH password (target)</label>
-                    <input
-                      type="password"
-                      value={draft.password ?? ""}
-                      onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-                      placeholder={t("пароль для подключения", "password for connection")}
-                    />
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {draft.user && draft.host ? `${draft.user}@${draft.host}` : t("Укажите User и Host", "Specify User and Host")}
-                    </div>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="field" style={{ marginBottom: 6 }}>
+                        <label>{t("Профиль (Identity)", "Profile (Identity)")}</label>
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            if (val === "__new__") {
+                              setKeychainIdentitiesOpen(true);
+                              return;
+                            }
+                            const idObj = savedIdentities.find((i) => i.id === val);
+                            if (idObj) {
+                              setDraft((d) => ({
+                                ...d,
+                                user: idObj.username,
+                                password: idObj.password || d.password,
+                                identityFile: idObj.identityFile || undefined,
+                                authType: idObj.identityFile ? "privateKey" : "password"
+                              }));
+                              setToast(t(`Применен профиль «${idObj.name}»`, `Applied profile '${idObj.name}'`));
+                            }
+                          }}
+                        >
+                          <option value="">{t("-- Выбрать сохраненный профиль --", "-- Select saved profile --")}</option>
+                          {savedIdentities.map((i) => (
+                            <option key={i.id} value={i.id}>
+                              {i.name} ({i.username})
+                            </option>
+                          ))}
+                          <option value="__new__">{t("+ Создать новый профиль…", "+ Create new profile…")}</option>
+                        </select>
+                      </div>
+                      <div className="row cols2">
+                        <div className="field">
+                          <label>User</label>
+                          <input
+                            list="dmterm-identities-list"
+                            value={draft.user ?? ""}
+                            onChange={(e) => setDraft((d) => ({ ...d, user: e.target.value }))}
+                            placeholder="root"
+                          />
+                          <datalist id="dmterm-identities-list">
+                            {savedIdentities.map((u) => (
+                              <option key={u.id} value={u.username} />
+                            ))}
+                          </datalist>
+                        </div>
+                        <button className="btn" onClick={addSession}>
+                          {t("Добавить", "Add")}
+                        </button>
+                      </div>
+                      <div className="field">
+                        <label>{t("SSH ключ", "SSH Key")}</label>
+                        <select
+                          value={draft.identityFile || ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val) {
+                              setDraft((d) => ({ ...d, identityFile: val, authType: "privateKey" }));
+                            } else {
+                              setDraft((d) => ({ ...d, identityFile: undefined, authType: "password" }));
+                            }
+                          }}
+                        >
+                          <option value="">{t("-- Без ключа (пароль) --", "-- No key (password) --")}</option>
+                          {identityCandidates.map((k) => (
+                            <option key={k.path} value={k.path}>
+                              {k.name} ({k.path})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label>SSH password (target)</label>
+                        <input
+                          type="password"
+                          value={draft.password ?? ""}
+                          onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
+                          placeholder={t("пароль для подключения", "password for connection")}
+                        />
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          {draft.user && draft.host ? `${draft.user}@${draft.host}` : t("Укажите User и Host", "Specify User and Host")}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : null}
             </div>

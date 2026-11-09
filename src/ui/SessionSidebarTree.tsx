@@ -305,10 +305,10 @@ function sessionRowFull(
           }}
           onClick={(e) => e.stopPropagation()}
         />
-        <span>{s.name || s.host || t("без имени", "untitled")}</span>
+        <span>{s.kind === "vnc" ? "🖥️ " : ""}{s.name || s.host || t("без имени", "untitled")}</span>
       </label>
     ) : (
-      <span className="sessionItemName">{s.name || s.host || t("без имени", "untitled")}</span>
+      <span className="sessionItemName">{s.kind === "vnc" ? "🖥️ " : ""}{s.name || s.host || t("без имени", "untitled")}</span>
     );
 
   const tmuxPills = (
@@ -738,7 +738,9 @@ function toMini(s: Session): Mini {
   const cleaned = label.replace(/[^a-zA-Z0-9а-яА-Я]+/g, " ").trim();
   const parts = cleaned.split(/\s+/).filter(Boolean);
   const abbrRaw =
-    parts.length >= 2
+    s.kind === "vnc"
+      ? "VNC"
+      : parts.length >= 2
       ? `${parts[0][0] || ""}${parts[1][0] || ""}`
       : (cleaned.slice(0, 3) || label.slice(0, 3) || "?");
   const abbr = abbrRaw.toUpperCase().slice(0, 3) || "?";
@@ -766,7 +768,7 @@ function miniSessionBtn(
   const dnd = p.dnd ?? null;
   const fk = p.folderPathKey;
   const rowDrop = !!(dnd && fk && dnd.dragOverPathKey === fk);
-  const baseTitle = `${s.name || s.host}\n${s.user ? s.user + "@" : ""}${s.host}:${s.port || 22}\nПКМ: меню`;
+  const baseTitle = `${s.kind === "vnc" ? "[VNC] " : ""}${s.name || s.host}\n${s.kind === "vnc" ? "" : (s.user ? s.user + "@" : "")}${s.host}:${s.port || (s.kind === "vnc" ? 5900 : 22)}\nПКМ: меню`;
   
   const isCtrlSelected = !!p.ctrlSelectedSessions[s.id];
   const btnClass = `miniSessionBtn ${p.indented ? "miniSessionBtnIndented" : ""} ${p.multiMode ? "miniSessionBtnMulti" : ""} ${
