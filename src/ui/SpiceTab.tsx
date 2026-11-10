@@ -129,7 +129,12 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
         scale_view: scaleMode === "fit",
         onerror: (err: any) => {
           setStatus("error");
-          setErrorMessage(String(err?.message || err || "Ошибка SPICE подключения"));
+          const rawErr = String(err?.message || err || "Ошибка SPICE подключения");
+          if (rawErr.toLowerCase().includes("timed out") && (config.host?.startsWith("pvespiceproxy:") || config.proxy)) {
+            setErrorMessage("Превышено время ожидания ответа SPICE (Connection timed out). Одноразовый билет Proxmox действует всего 30 секунд. Если файл был скачан ранее, скачайте свежий SPICE-файл в Proxmox.");
+          } else {
+            setErrorMessage(rawErr);
+          }
         },
         onsuccess: () => {
           setStatus("connected");
@@ -159,6 +164,20 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
       cleanup();
     };
   }, [visible, connect, cleanup]);
+
+  useEffect(() => {
+    const api = (window as any).api;
+    if (!api?.onSpiceProxyError) return;
+    const unsub = api.onSpiceProxyError((data: { proxyId: string; error: string }) => {
+      if (data?.proxyId === proxyIdRef.current) {
+        setStatus("error");
+        setErrorMessage(data.error);
+      }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, []);
 
   const handleCtrlAltDel = () => {
     if (spiceConnRef.current) {

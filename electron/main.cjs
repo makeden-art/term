@@ -3182,7 +3182,7 @@ ipcMain.handle("spice:scanRecent", handleScanRecentSpiceFiles);
 ipcMain.handle("spice:launchViewer", handleLaunchViewer);
 ipcMain.handle("spice:startProxy", async (_evt, req) => {
   try {
-    return await startSpiceProxy(req);
+    return await startSpiceProxy(req, mainWindow);
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }

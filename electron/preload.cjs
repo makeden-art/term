@@ -97,5 +97,10 @@ contextBridge.exposeInMainWorld("api", {
   spiceScanRecent: () => ipcRenderer.invoke("spice:scanRecent"),
   spiceLaunchViewer: (req) => ipcRenderer.invoke("spice:launchViewer", req),
   spiceStartProxy: (req) => ipcRenderer.invoke("spice:startProxy", req),
-  spiceStopProxy: (req) => ipcRenderer.invoke("spice:stopProxy", req)
+  spiceStopProxy: (req) => ipcRenderer.invoke("spice:stopProxy", req),
+  onSpiceProxyError: (cb) => {
+    const handler = (_event, data) => cb(data);
+    ipcRenderer.on("spice:proxyError", handler);
+    return () => ipcRenderer.removeListener("spice:proxyError", handler);
+  }
 });
