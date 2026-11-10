@@ -15,10 +15,18 @@ function handleHttpConnect(socket, targetHost, targetPort) {
   return new Promise((resolve, reject) => {
     let buf = Buffer.alloc(0);
 
+    const timer = setTimeout(() => {
+      socket.removeListener("data", onData);
+      socket.removeListener("error", onError);
+      socket.removeListener("close", onClose);
+      reject(new Error("Timeout waiting for proxy CONNECT response (10s)"));
+    }, 10000);
+
     const onData = (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       const headerEnd = buf.indexOf("\r\n\r\n");
       if (headerEnd !== -1) {
+        clearTimeout(timer);
         socket.removeListener("data", onData);
         socket.removeListener("error", onError);
         socket.removeListener("close", onClose);
@@ -41,12 +49,16 @@ function handleHttpConnect(socket, targetHost, targetPort) {
     };
 
     const onError = (err) => {
+      clearTimeout(timer);
       socket.removeListener("data", onData);
+      socket.removeListener("close", onClose);
       reject(err);
     };
 
     const onClose = () => {
+      clearTimeout(timer);
       socket.removeListener("data", onData);
+      socket.removeListener("error", onError);
       reject(new Error("Proxy closed connection prematurely during CONNECT handshake"));
     };
 
@@ -91,14 +103,30 @@ async function createSpiceTargetSocket(options) {
     const rawSocket = net.connect({ host: proxyHost, port: proxyPort });
 
     await new Promise((resolve, reject) => {
-      rawSocket.once("connect", resolve);
-      rawSocket.once("error", reject);
+      const timer = setTimeout(() => {
+        rawSocket.destroy();
+        reject(new Error(`Timeout connecting to proxy ${proxyHost}:${proxyPort} (10s)`));
+      }, 10000);
+      rawSocket.once("connect", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      rawSocket.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
     });
 
     const connectRes = await handleHttpConnect(rawSocket, host, effectiveTargetPort);
 
     // If there is TLS (e.g. tlsPort or ca is provided, typical in Proxmox)
-    if (tlsPort || ca || host.startsWith("pvespiceproxy:")) {
+    if (tlsPort || ca || (host && host.startsWith("pvespiceproxy:"))) {
+      // Unshift extra data back into rawSocket BEFORE wrapping in TLSSocket
+      // so that OpenSSL can consume the initial TLS record bytes
+      if (connectRes.extraData && connectRes.extraData.length > 0) {
+        rawSocket.unshift(connectRes.extraData);
+      }
+
       return new Promise((resolve, reject) => {
         const formattedCa = ca ? ca.replace(/\\n/g, "\n") : undefined;
         const tlsSocket = tls.connect({
@@ -108,16 +136,23 @@ async function createSpiceTargetSocket(options) {
           ca: formattedCa ? [formattedCa] : undefined
         });
 
-        if (connectRes.extraData) {
-          tlsSocket.unshift(connectRes.extraData);
-        }
+        const tlsTimer = setTimeout(() => {
+          tlsSocket.destroy();
+          reject(new Error("TLS handshake with SPICE server timed out (15s)"));
+        }, 15000);
 
-        tlsSocket.once("secureConnect", () => resolve(tlsSocket));
-        tlsSocket.once("error", reject);
+        tlsSocket.once("secureConnect", () => {
+          clearTimeout(tlsTimer);
+          resolve(tlsSocket);
+        });
+        tlsSocket.once("error", (err) => {
+          clearTimeout(tlsTimer);
+          reject(err);
+        });
       });
     }
 
-    if (connectRes.extraData) {
+    if (connectRes.extraData && connectRes.extraData.length > 0) {
       rawSocket.unshift(connectRes.extraData);
     }
     return rawSocket;
@@ -134,15 +169,35 @@ async function createSpiceTargetSocket(options) {
         checkServerIdentity: () => undefined,
         ca: formattedCa ? [formattedCa] : undefined
       });
-      tlsSocket.once("secureConnect", () => resolve(tlsSocket));
-      tlsSocket.once("error", reject);
+      const timer = setTimeout(() => {
+        tlsSocket.destroy();
+        reject(new Error(`Timeout connecting to ${host}:${tlsPort} (10s)`));
+      }, 10000);
+      tlsSocket.once("secureConnect", () => {
+        clearTimeout(timer);
+        resolve(tlsSocket);
+      });
+      tlsSocket.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
     });
   }
 
   const rawSocket = net.connect({ host: host || "127.0.0.1", port: Number(port) || 5900 });
   await new Promise((resolve, reject) => {
-    rawSocket.once("connect", resolve);
-    rawSocket.once("error", reject);
+    const timer = setTimeout(() => {
+      rawSocket.destroy();
+      reject(new Error(`Timeout connecting to ${host}:${port} (10s)`));
+    }, 10000);
+    rawSocket.once("connect", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    rawSocket.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
   });
   return rawSocket;
 }
@@ -157,9 +212,10 @@ async function createSpiceTargetSocket(options) {
  *   ca?: string;
  *   hostSubject?: string;
  * }} req
+ * @param {import("electron").BrowserWindow | null} [win]
  * @returns {Promise<{ proxyId: string; wsPort: number; token: string }>}
  */
-function startSpiceProxy(req) {
+function startSpiceProxy(req, win) {
   const token = crypto.randomBytes(16).toString("hex");
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 
@@ -171,7 +227,7 @@ function startSpiceProxy(req) {
       const wsPort = typeof address === "object" && address ? address.port : 0;
       const proxyId = crypto.randomUUID();
 
-      wss.on("connection", async (ws, wsReq) => {
+      wss.on("connection", (ws, wsReq) => {
         try {
           const url = new URL(wsReq.url, `http://127.0.0.1:${wsPort}`);
           if (url.searchParams.get("token") !== token) {
@@ -183,36 +239,97 @@ function startSpiceProxy(req) {
           return;
         }
 
+        const incomingQueue = [];
         let targetSocket = null;
-        try {
-          targetSocket = await createSpiceTargetSocket(req);
-        } catch (err) {
-          console.error("[spiceProxy] Error connecting to remote target:", err);
-          ws.close(1011, `Cannot connect to target: ${err?.message || err}`);
-          return;
-        }
+        let isConnected = false;
+        let isClosed = false;
 
-        targetSocket.on("data", (data) => {
-          if (ws.readyState === ws.OPEN) {
-            ws.send(data);
-          }
-        });
-
+        // CRITICAL: Attach message listener immediately to buffer all incoming chunks
+        // (especially the initial SPICE send_hdr() packet) while createSpiceTargetSocket connects
         ws.on("message", (msg) => {
-          if (targetSocket.writable) {
+          if (isConnected && targetSocket && targetSocket.writable) {
             targetSocket.write(msg);
+          } else {
+            incomingQueue.push(msg);
           }
         });
 
         const cleanup = () => {
-          try { targetSocket.destroy(); } catch {}
-          try { ws.close(); } catch {}
+          if (isClosed) return;
+          isClosed = true;
+          incomingQueue.length = 0;
+          if (targetSocket) {
+            try { targetSocket.destroy(); } catch {}
+            targetSocket = null;
+          }
+          try {
+            if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) {
+              ws.close();
+            }
+          } catch {}
         };
 
-        targetSocket.on("error", cleanup);
-        targetSocket.on("close", cleanup);
-        ws.on("error", cleanup);
-        ws.on("close", cleanup);
+        ws.on("error", (err) => {
+          console.error("[spiceProxy] WebSocket client error:", err?.message || err);
+          cleanup();
+        });
+
+        ws.on("close", () => {
+          cleanup();
+        });
+
+        createSpiceTargetSocket(req)
+          .then((sock) => {
+            if (isClosed) {
+              try { sock.destroy(); } catch {}
+              return;
+            }
+            targetSocket = sock;
+            isConnected = true;
+
+            targetSocket.on("data", (data) => {
+              if (ws.readyState === ws.OPEN) {
+                ws.send(data);
+              }
+            });
+
+            targetSocket.on("error", (err) => {
+              console.error("[spiceProxy] Target socket error:", err?.message || err);
+              if (win && !win.isDestroyed()) {
+                win.webContents.send("spice:proxyError", {
+                  proxyId,
+                  error: `Ошибка SPICE-сокета: ${err?.message || err}`
+                });
+              }
+              cleanup();
+            });
+
+            targetSocket.on("close", () => {
+              cleanup();
+            });
+
+            // Flush all buffered packets (initial SPICE header REDQ, etc.)
+            while (incomingQueue.length > 0) {
+              const chunk = incomingQueue.shift();
+              if (targetSocket.writable) {
+                targetSocket.write(chunk);
+              }
+            }
+          })
+          .catch((err) => {
+            const errorMsg = err?.message || String(err);
+            console.error("[spiceProxy] Failed to connect to remote target:", errorMsg);
+            if (win && !win.isDestroyed()) {
+              win.webContents.send("spice:proxyError", {
+                proxyId,
+                error: errorMsg
+              });
+            }
+            try {
+              ws.close(1011, errorMsg.slice(0, 100));
+            } catch {}
+            cleanup();
+          });
       });
 
       proxies.set(proxyId, { wss, token, wsPort });

@@ -40,4 +40,48 @@ describe("spiceProxy HTTP CONNECT handling", () => {
     expect(res.ok).toBe(false);
     expect(res.statusCode).toBe(502);
   });
+
+  it("detects expired Proxmox ticket (HTTP 401 invalid ticket)", () => {
+    const resp = "HTTP/1.0 401 invalid ticket\r\nConnection: close\r\n\r\ninvalid ticket";
+    const res = testHttpConnectParsing(resp);
+    expect(res.ok).toBe(false);
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("buffers early packets before target is connected and flushes in FIFO order", () => {
+    const queue: Buffer[] = [];
+    let isConnected = false;
+    const targetWrites: Buffer[] = [];
+
+    // Simulate incoming early WebSocket packets
+    const onWsMessage = (chunk: Buffer) => {
+      if (isConnected) {
+        targetWrites.push(chunk);
+      } else {
+        queue.push(chunk);
+      }
+    };
+
+    // Client sends SPICE header immediately
+    const hdr = Buffer.from("REDQ\x02\x00\x02\x00");
+    onWsMessage(hdr);
+
+    expect(queue.length).toBe(1);
+    expect(targetWrites.length).toBe(0);
+
+    // Target socket connects after async delay
+    isConnected = true;
+    while (queue.length > 0) {
+      targetWrites.push(queue.shift()!);
+    }
+
+    // Now send follow-up message
+    const msg2 = Buffer.from("NEXT_CHUNK");
+    onWsMessage(msg2);
+
+    expect(targetWrites.length).toBe(2);
+    expect(targetWrites[0].toString()).toBe("REDQ\x02\x00\x02\x00");
+    expect(targetWrites[1].toString()).toBe("NEXT_CHUNK");
+    expect(queue.length).toBe(0);
+  });
 });
