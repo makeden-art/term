@@ -305,10 +305,10 @@ function sessionRowFull(
           }}
           onClick={(e) => e.stopPropagation()}
         />
-        <span>{s.kind === "spice" ? "🖥️ " : s.kind === "vnc" ? "🖥️ " : ""}{s.name || s.host || t("без имени", "untitled")}</span>
+        <span>{s.kind === "spice" || s.kind === "vnc" || s.kind === "rdp" ? "🖥️ " : ""}{s.name || s.host || t("без имени", "untitled")}</span>
       </label>
     ) : (
-      <span className="sessionItemName">{s.kind === "spice" ? "🖥️ " : s.kind === "vnc" ? "🖥️ " : ""}{s.name || s.host || t("без имени", "untitled")}</span>
+      <span className="sessionItemName">{s.kind === "spice" || s.kind === "vnc" || s.kind === "rdp" ? "🖥️ " : ""}{s.name || s.host || t("без имени", "untitled")}</span>
     );
 
   const tmuxPills = (
@@ -738,7 +738,9 @@ function toMini(s: Session): Mini {
   const cleaned = label.replace(/[^a-zA-Z0-9а-яА-Я]+/g, " ").trim();
   const parts = cleaned.split(/\s+/).filter(Boolean);
   const abbrRaw =
-    s.kind === "spice"
+    s.kind === "rdp"
+      ? "RDP"
+      : s.kind === "spice"
       ? "SPC"
       : s.kind === "vnc"
       ? "VNC"
@@ -770,9 +772,9 @@ function miniSessionBtn(
   const dnd = p.dnd ?? null;
   const fk = p.folderPathKey;
   const rowDrop = !!(dnd && fk && dnd.dragOverPathKey === fk);
-  const isGraphical = s.kind === "spice" || s.kind === "vnc";
-  const prefix = s.kind === "spice" ? "[SPICE] " : s.kind === "vnc" ? "[VNC] " : "";
-  const defPort = s.kind === "spice" ? 5901 : s.kind === "vnc" ? 5900 : 22;
+  const isGraphical = s.kind === "spice" || s.kind === "vnc" || s.kind === "rdp";
+  const prefix = s.kind === "rdp" ? "[RDP] " : s.kind === "spice" ? "[SPICE] " : s.kind === "vnc" ? "[VNC] " : "";
+  const defPort = s.kind === "rdp" ? 3389 : s.kind === "spice" ? 5901 : s.kind === "vnc" ? 5900 : 22;
   const baseTitle = `${prefix}${s.name || s.host}\n${isGraphical ? "" : (s.user ? s.user + "@" : "")}${s.host}:${s.port || defPort}\nПКМ: меню`;
   
   const isCtrlSelected = !!p.ctrlSelectedSessions[s.id];

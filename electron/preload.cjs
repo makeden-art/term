@@ -102,5 +102,8 @@ contextBridge.exposeInMainWorld("api", {
     const handler = (_event, data) => cb(data);
     ipcRenderer.on("spice:proxyError", handler);
     return () => ipcRenderer.removeListener("spice:proxyError", handler);
-  }
+  },
+  rdpOpenFile: (req) => ipcRenderer.invoke("rdp:openFile", req),
+  rdpOpenContent: (req) => ipcRenderer.invoke("rdp:openContent", req),
+  rdpLaunchViewer: (req) => ipcRenderer.invoke("rdp:launchViewer", req)
 });
