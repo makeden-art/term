@@ -20,6 +20,8 @@ export type SpiceConfig = {
   pveVmId?: string;
   pveNode?: string;
   pvePort?: number;
+  fileAgeSec?: number;
+  isExpiredTicket?: boolean;
   raw?: string;
 };
 
@@ -83,6 +85,12 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
     cleanup();
     setStatus("connecting");
     setErrorMessage("");
+
+    if (config.isExpiredTicket) {
+      setStatus("error");
+      setErrorMessage(`Срок действия одноразового тикета Proxmox истёк (файл был скачан ${config.fileAgeSec || 35}+ сек. назад, тикет действует ровно 30 секунд). Нажмите «SPICE» в Proxmox заново и откройте новый файл.`);
+      return;
+    }
 
     try {
       const api = (window as any).api;

@@ -31,7 +31,11 @@ function handleHttpConnect(socket, targetHost, targetPort) {
         if (statusCode >= 200 && statusCode < 300) {
           resolve({ ok: true, statusCode, extraData: extraData.length > 0 ? extraData : undefined });
         } else {
-          reject(new Error(`Proxy CONNECT failed with status: ${statusCode}\n${headerStr}`));
+          let errorMsg = `Proxy CONNECT failed with status: ${statusCode}\n${headerStr}`;
+          if (statusCode === 401 || headerStr.toLowerCase().includes("invalid ticket")) {
+            errorMsg = "Срок действия одноразового тикета Proxmox истёк (билет действителен только 30 секунд). Скачайте свежий SPICE-файл в Proxmox.";
+          }
+          reject(new Error(errorMsg));
         }
       }
     };
@@ -96,11 +100,12 @@ async function createSpiceTargetSocket(options) {
     // If there is TLS (e.g. tlsPort or ca is provided, typical in Proxmox)
     if (tlsPort || ca || host.startsWith("pvespiceproxy:")) {
       return new Promise((resolve, reject) => {
+        const formattedCa = ca ? ca.replace(/\\n/g, "\n") : undefined;
         const tlsSocket = tls.connect({
           socket: rawSocket,
           rejectUnauthorized: false,
           checkServerIdentity: () => undefined,
-          ca: ca ? [ca] : undefined
+          ca: formattedCa ? [formattedCa] : undefined
         });
 
         if (connectRes.extraData) {
@@ -121,12 +126,13 @@ async function createSpiceTargetSocket(options) {
   // Direct connection without proxy
   if (tlsPort) {
     return new Promise((resolve, reject) => {
+      const formattedCa = ca ? ca.replace(/\\n/g, "\n") : undefined;
       const tlsSocket = tls.connect({
         host: host || "127.0.0.1",
         port: Number(tlsPort),
         rejectUnauthorized: false,
         checkServerIdentity: () => undefined,
-        ca: ca ? [ca] : undefined
+        ca: formattedCa ? [formattedCa] : undefined
       });
       tlsSocket.once("secureConnect", () => resolve(tlsSocket));
       tlsSocket.once("error", reject);
