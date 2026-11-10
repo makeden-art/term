@@ -143,6 +143,9 @@ export function App() {
   const [renameBranchModal, setRenameBranchModal] = useState<null | { pathKey: string; oldName: string; parentPrefix: string }>(null);
   const [renameBranchInput, setRenameBranchInput] = useState<string>("");
   const [screenLockModalOpen, setScreenLockModalOpen] = useState(false);
+  const [spicePasteModalOpen, setSpicePasteModalOpen] = useState(false);
+  const [spicePasteText, setSpicePasteText] = useState("");
+  const [spiceRecentFiles, setSpiceRecentFiles] = useState<Array<{ fileName: string; filePath: string; title: string; size: number; mtime: number }>>([]);
   const [screenLockDraftMin, setScreenLockDraftMin] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -3209,9 +3212,9 @@ export function App() {
     window.setTimeout(() => setToast(""), 3500);
   };
 
-  const openSpiceFile = async () => {
+  const openSpiceFile = async (filePath?: string) => {
     try {
-      const res = await (window as any).api?.spiceOpenFile?.();
+      const res = await (window as any).api?.spiceOpenFile?.(filePath ? { filePath } : undefined);
       if (!res?.ok) {
         if (res?.error === "cancelled") return;
         setToast(`Ошибка открытия SPICE файла: ${res?.error || "неизвестная ошибка"}`);
@@ -3242,6 +3245,51 @@ export function App() {
     } catch (err: any) {
       setToast(`Ошибка: ${err?.message || err}`);
     }
+  };
+
+  const openSpiceContent = async (content: string, title?: string) => {
+    try {
+      const res = await (window as any).api?.spiceOpenContent?.({ content, title });
+      if (!res?.ok) {
+        setToast(`Ошибка разбора SPICE конфигурации: ${res?.error || "неизвестная ошибка"}`);
+        return;
+      }
+      const vmTitle = res.config?.title || title || "SPICE Session";
+      const tab: Tab = {
+        id: newId(),
+        title: `[SPICE] ${vmTitle}`,
+        panes: [{
+          ptyId: newId(),
+          title: vmTitle,
+          kind: "spice",
+          spiceConfig: res.config,
+          spiceFilePath: res.filePath,
+          spiceNativeCommand: res.nativeCommand,
+          spiceNativeError: res.nativeError,
+          spiceLaunchedNative: res.launchedNative
+        }]
+      };
+      setTabs((t) => [tab, ...t]);
+      setActiveTabId(tab.id);
+      if (res.launchedNative) {
+        setToast(`🚀 Запущено подключение SPICE к «${vmTitle}» через remote-viewer`);
+      } else {
+        setToast(`📄 Конфигурация SPICE «${vmTitle}» загружена`);
+      }
+      setSpicePasteModalOpen(false);
+      setSpicePasteText("");
+    } catch (err: any) {
+      setToast(`Ошибка: ${err?.message || err}`);
+    }
+  };
+
+  const loadRecentSpiceFiles = async () => {
+    try {
+      const res = await (window as any).api?.spiceScanRecent?.();
+      if (res?.ok && Array.isArray(res.files)) {
+        setSpiceRecentFiles(res.files);
+      }
+    } catch {}
   };
 
   const exportCommandsBundle = async () => {
@@ -3451,7 +3499,25 @@ export function App() {
   );
 
   return (
-    <div className={`app ${sidebarCollapsed ? "sidebarCollapsed" : ""}`}>
+    <div
+      className={`app ${sidebarCollapsed ? "sidebarCollapsed" : ""}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={async (e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          const f = e.dataTransfer.files[0];
+          const p = (f as any).path;
+          if (p) {
+            e.preventDefault();
+            e.stopPropagation();
+            await openSpiceFile(p);
+          }
+        }
+      }}
+    >
       {toast ? (
         <div
           className="toast"
@@ -3551,6 +3617,16 @@ export function App() {
                 }}
               >
                 {t("Открыть SPICE файл…", "Open SPICE file…")}
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  setSpicePasteModalOpen(true);
+                  void loadRecentSpiceFiles();
+                }}
+              >
+                {t("Подключение SPICE (Proxmox)…", "SPICE Connection (Proxmox)…")}
               </button>
               <div className="topMenuSep" />
               <button className="topMenuItem" onClick={() => (setTopMenuOpen(null), runMenuCmd("app:quit"))}>
@@ -4880,6 +4956,7 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                     }
 
                     setAssignBatchIdentityModal(null);
+                    setSpicePasteModalOpen(false);
                     setBatchIdentityVal("");
                     setToast(`Профиль «${idObj.name}» назначен для ${targetList.length} хостов ветки «${m.leafName}»`);
                   }}
@@ -4887,6 +4964,110 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                   Применить профиль
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: SPICE / Proxmox Connection Helper */}
+      {spicePasteModalOpen && (
+        <div className="modalOverlay" style={{ zIndex: 12000 }}>
+          <div className="modal" style={{ maxWidth: 580 }}>
+            <div className="modalTitle">
+              <b>🖥️ Подключение к SPICE (Proxmox / KVM)</b>
+              <span className="muted" style={{ fontSize: 12 }}>
+                Открытие файлов Virt-Viewer (*.vv), автопоиск в Загрузках или вставка текста конфигурации
+              </span>
+            </div>
+
+            <div style={{ margin: "14px 0", display: "flex", flexDirection: "column", gap: 12 }}>
+              {/* Recent SPICE files from Downloads */}
+              {spiceRecentFiles.length > 0 && (
+                <div style={{ background: "rgba(37, 99, 235, 0.08)", border: "1px solid rgba(37, 99, 235, 0.25)", borderRadius: 6, padding: "10px 12px" }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "#38bdf8", marginBottom: 6 }}>
+                    ⚡ Обнаружены недавние файлы SPICE в Загрузках:
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 130, overflowY: "auto" }}>
+                    {spiceRecentFiles.slice(0, 5).map((rf, idx) => (
+                      <div key={idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, gap: 8 }}>
+                        <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <span style={{ fontWeight: 600 }}>{rf.title || rf.fileName}</span>
+                          <span className="muted" style={{ fontSize: 11, marginLeft: 6 }}>({rf.fileName})</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: "2px 10px", fontSize: 11, whiteSpace: "nowrap" }}
+                          onClick={async () => {
+                            setSpicePasteModalOpen(false);
+                            await openSpiceFile(rf.filePath);
+                          }}
+                        >
+                          ⚡ Открыть
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Paste Config Text */}
+              <div className="field">
+                <label style={{ fontWeight: 600, fontSize: 12 }}>
+                  Вставьте текст конфигурации Virt-Viewer / Proxmox:
+                </label>
+                <textarea
+                  value={spicePasteText}
+                  onChange={(e) => setSpicePasteText(e.target.value)}
+                  placeholder={"[virt-viewer]\ntitle=CT 999\nhost=pvespiceproxy:...\npassword=..."}
+                  rows={6}
+                  style={{
+                    width: "100%",
+                    fontFamily: "monospace",
+                    fontSize: 11,
+                    padding: 8,
+                    borderRadius: 4,
+                    boxSizing: "border-box",
+                    resize: "vertical"
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="modalActions" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={async () => {
+                  setSpicePasteModalOpen(false);
+                  await openSpiceFile();
+                }}
+              >
+                📂 Выбрать файл на диске…
+              </button>
+
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => {
+                    setSpicePasteModalOpen(false);
+                    setSpicePasteText("");
+                  }}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!spicePasteText.trim()}
+                  onClick={async () => {
+                    await openSpiceContent(spicePasteText);
+                  }}
+                >
+                  🚀 Подключиться
+                </button>
+              </div>
             </div>
           </div>
         </div>
