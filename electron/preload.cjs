@@ -95,5 +95,7 @@ contextBridge.exposeInMainWorld("api", {
   spiceOpenFile: (req) => ipcRenderer.invoke("spice:openFile", req),
   spiceOpenContent: (req) => ipcRenderer.invoke("spice:openContent", req),
   spiceScanRecent: () => ipcRenderer.invoke("spice:scanRecent"),
-  spiceLaunchViewer: (req) => ipcRenderer.invoke("spice:launchViewer", req)
+  spiceLaunchViewer: (req) => ipcRenderer.invoke("spice:launchViewer", req),
+  spiceStartProxy: (req) => ipcRenderer.invoke("spice:startProxy", req),
+  spiceStopProxy: (req) => ipcRenderer.invoke("spice:stopProxy", req)
 });

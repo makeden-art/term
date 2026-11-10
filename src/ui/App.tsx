@@ -6247,6 +6247,7 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                         )}
                         {p.kind === "spice" ? (
                           <SpiceTab
+                            paneId={p.ptyId}
                             filePath={p.spiceFilePath}
                             config={p.spiceConfig || { type: "spice", host: p.session?.host || "127.0.0.1", port: p.session?.port, title: p.title }}
                             launchedNative={p.spiceLaunchedNative}

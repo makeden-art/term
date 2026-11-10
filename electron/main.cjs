@@ -3164,8 +3164,23 @@ const {
   handleScanRecentSpiceFiles,
   handleLaunchViewer
 } = require("./spiceHandler.cjs");
+const { startSpiceProxy, stopSpiceProxy } = require("./spiceProxy.cjs");
 
 ipcMain.handle("spice:openFile", handleOpenSpiceFile);
 ipcMain.handle("spice:openContent", handleOpenSpiceContent);
 ipcMain.handle("spice:scanRecent", handleScanRecentSpiceFiles);
 ipcMain.handle("spice:launchViewer", handleLaunchViewer);
+ipcMain.handle("spice:startProxy", async (_evt, req) => {
+  try {
+    return await startSpiceProxy(req);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("spice:stopProxy", async (_evt, req) => {
+  try {
+    return stopSpiceProxy(req);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});

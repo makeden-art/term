@@ -1,7 +1,7 @@
 {
   "name": "dmterm",
   "private": true,
-  "version": "0.1.55",
+  "version": "0.1.56",
   "description": "Portable SSH tabs + SFTP panel (Electron + xterm).",
   "author": "makeden",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "node-pty": "^1.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "spice-client": "^1.2.0",
     "ssh2-sftp-client": "^11.0.0",
     "ws": "^8.22.0",
     "xvfb-maybe": "^0.2.1"
