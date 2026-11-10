@@ -3180,9 +3180,10 @@ ipcMain.handle("spice:openFile", handleOpenSpiceFile);
 ipcMain.handle("spice:openContent", handleOpenSpiceContent);
 ipcMain.handle("spice:scanRecent", handleScanRecentSpiceFiles);
 ipcMain.handle("spice:launchViewer", handleLaunchViewer);
-ipcMain.handle("spice:startProxy", async (_evt, req) => {
+ipcMain.handle("spice:startProxy", async (evt, req) => {
   try {
-    return await startSpiceProxy(req, mainWindow);
+    const win = (evt && evt.sender ? BrowserWindow.fromWebContents(evt.sender) : null) || BrowserWindow.getAllWindows()[0] || null;
+    return await startSpiceProxy(req, win);
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
