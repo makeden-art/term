@@ -241,8 +241,13 @@ async function handleOpenSpiceFile(_evt, req) {
       filePath = result.filePaths[0];
     }
 
+    const stat = await fs.stat(filePath);
+    const fileAgeSec = Math.max(0, Math.round((Date.now() - stat.mtimeMs) / 1000));
     const raw = await fs.readFile(filePath, "utf8");
     const config = parseVirtViewerConfig(raw);
+    const isProxmoxTicket = config.host.startsWith("pvespiceproxy:") || Boolean(config.proxy);
+    config.fileAgeSec = fileAgeSec;
+    config.isExpiredTicket = isProxmoxTicket && fileAgeSec > 35;
 
     // If the file does not end with .vv, remote-viewer may reject it.
     // Create a temporary .vv file copy to ensure remote-viewer launches reliably.
