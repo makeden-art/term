@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import { SpiceMainConn, sendCtrlAltDel } from "spice-client";
 import type { Session } from "./models";
 
 export type SpiceConfig = {
@@ -23,6 +24,7 @@ export type SpiceConfig = {
 };
 
 export type SpiceTabProps = {
+  paneId?: string;
   filePath?: string;
   config: SpiceConfig;
   launchedNative?: boolean;
@@ -37,6 +39,7 @@ export type SpiceTabProps = {
 };
 
 export const SpiceTab: React.FC<SpiceTabProps> = ({
+  paneId,
   filePath,
   config,
   launchedNative = false,
@@ -48,27 +51,142 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
   onClosePane,
   onSaveToSessions,
 }) => {
-  const [isLaunching, setIsLaunching] = useState(false);
-  const [launchStatus, setLaunchStatus] = useState<string | null>(
-    launchedNative ? "launched" : nativeError ? "error" : "idle"
-  );
-  const [showPassword, setShowPassword] = useState(false);
-  const [savedToast, setSavedToast] = useState(false);
+  const containerId = useRef(`spice-screen-${paneId || Math.random().toString(36).slice(2, 9)}`).current;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const spiceConnRef = useRef<SpiceMainConn | null>(null);
+  const proxyIdRef = useRef<string | null>(null);
 
-  const handleLaunch = async () => {
-    if (!filePath) return;
-    setIsLaunching(true);
+  const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
+  const [errorMessage, setErrorMessage] = useState<string>("");
+  const [scaleMode, setScaleMode] = useState<"fit" | "actual">("fit");
+  const [savedToast, setSavedToast] = useState(false);
+  const [isLaunchingNative, setIsLaunchingNative] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+
+  const cleanup = useCallback(() => {
+    if (spiceConnRef.current) {
+      try {
+        spiceConnRef.current.stop();
+      } catch {}
+      spiceConnRef.current = null;
+    }
+    if (proxyIdRef.current) {
+      const pid = proxyIdRef.current;
+      proxyIdRef.current = null;
+      try {
+        (window as any).api?.spiceStopProxy?.({ proxyId: pid });
+      } catch {}
+    }
+  }, []);
+
+  const connect = useCallback(async () => {
+    cleanup();
+    setStatus("connecting");
+    setErrorMessage("");
+
     try {
-      const res = await (window as any).api?.spiceLaunchViewer?.({ filePath });
-      if (res?.ok) {
-        setLaunchStatus("launched");
-      } else {
-        setLaunchStatus("error");
+      const api = (window as any).api;
+      if (!api?.spiceStartProxy) {
+        setStatus("error");
+        setErrorMessage("SPICE Proxy API не доступен в Electron.");
+        return;
       }
-    } catch {
-      setLaunchStatus("error");
-    } finally {
-      setIsLaunching(false);
+
+      const proxyRes = await api.spiceStartProxy({
+        host: config.host || "127.0.0.1",
+        port: config.port,
+        tlsPort: config.tlsPort,
+        proxy: config.proxy,
+        ca: config.ca,
+        hostSubject: config.hostSubject
+      });
+
+      if (proxyRes.error || !proxyRes.wsPort) {
+        setStatus("error");
+        setErrorMessage(proxyRes.error || "Не удалось запустить локальный мост SPICE.");
+        return;
+      }
+
+      proxyIdRef.current = proxyRes.proxyId;
+
+      if (!containerRef.current) return;
+      containerRef.current.innerHTML = "";
+
+      const wsUrl = `ws://127.0.0.1:${proxyRes.wsPort}?token=${proxyRes.token}`;
+
+      const sc = new SpiceMainConn({
+        uri: wsUrl,
+        screen_id: containerId,
+        password: config.password || "",
+        scale_view: scaleMode === "fit",
+        onerror: (err: any) => {
+          setStatus("error");
+          setErrorMessage(String(err?.message || err || "Ошибка SPICE подключения"));
+        },
+        onsuccess: () => {
+          setStatus("connected");
+        }
+      });
+
+      sc.on("connection_status", (statusStr: string) => {
+        if (statusStr === "connected") {
+          setStatus("connected");
+        } else if (statusStr === "disconnected") {
+          setStatus("disconnected");
+        }
+      });
+
+      spiceConnRef.current = sc;
+    } catch (err: any) {
+      setStatus("error");
+      setErrorMessage(String(err?.message || err));
+    }
+  }, [cleanup, config, containerId, scaleMode]);
+
+  useEffect(() => {
+    if (visible) {
+      void connect();
+    }
+    return () => {
+      cleanup();
+    };
+  }, [visible, connect, cleanup]);
+
+  const handleCtrlAltDel = () => {
+    if (spiceConnRef.current) {
+      try {
+        sendCtrlAltDel(spiceConnRef.current);
+      } catch {}
+    }
+  };
+
+  const handleToggleScale = () => {
+    const nextMode = scaleMode === "fit" ? "actual" : "fit";
+    setScaleMode(nextMode);
+    if (spiceConnRef.current) {
+      try {
+        spiceConnRef.current.scale_view = nextMode === "fit";
+      } catch {}
+    }
+  };
+
+  const handleFullscreen = () => {
+    if (containerRef.current) {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else {
+        containerRef.current.requestFullscreen().catch(() => {});
+      }
+    }
+  };
+
+  const handleLaunchNative = async () => {
+    if (!filePath) return;
+    setIsLaunchingNative(true);
+    try {
+      await (window as any).api?.spiceLaunchViewer?.({ filePath });
+    } catch {} finally {
+      setIsLaunchingNative(false);
     }
   };
 
@@ -102,10 +220,10 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
         flexDirection: "column",
         width: "100%",
         height: "100%",
-        background: appTheme === "light" ? "#f3f4f6" : "#0d1117",
+        background: appTheme === "light" ? "#f3f4f6" : "#0a0c10",
         color: appTheme === "light" ? "#111827" : "#e5e7eb",
         position: "relative",
-        overflow: "auto",
+        overflow: "hidden",
       }}
     >
       {/* Top Toolbar */}
@@ -114,13 +232,14 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "6px 12px",
+          padding: "5px 12px",
           background: appTheme === "light" ? "#e5e7eb" : "#161b22",
           borderBottom: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
           fontSize: "12px",
           userSelect: "none",
           gap: "8px",
           zIndex: 10,
+          flexShrink: 0,
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -134,48 +253,140 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
               fontWeight: 600,
               fontSize: "11px",
               background:
-                launchStatus === "launched"
+                status === "connected"
                   ? "rgba(34, 197, 94, 0.2)"
-                  : launchStatus === "error"
+                  : status === "error"
                   ? "rgba(239, 68, 68, 0.2)"
                   : "rgba(234, 179, 8, 0.2)",
               color:
-                launchStatus === "launched"
+                status === "connected"
                   ? "#22c55e"
-                  : launchStatus === "error"
+                  : status === "error"
                   ? "#ef4444"
                   : "#eab308",
             }}
           >
-            ● {launchStatus === "launched" ? "SPICE Сессия активна" : launchStatus === "error" ? "Требуется virt-viewer" : "SPICE Файл загружен"}
+            ● {status === "connected" ? "SPICE Подключено" : status === "error" ? "Ошибка SPICE" : "Подключение..."}
           </span>
 
           <span style={{ fontWeight: 600, color: appTheme === "light" ? "#1f2937" : "#f0f6fc" }}>
-            🖥️ {config.title || "SPICE Session"} ({displayHost}:{effectivePort})
+            🖥️ {config.title || "SPICE Session"}
+          </span>
+          <span style={{ color: "#8b949e", fontSize: "11px" }}>
+            ({displayHost}:{effectivePort})
           </span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          {status === "connected" && (
+            <>
+              <button
+                type="button"
+                onClick={handleCtrlAltDel}
+                style={{
+                  padding: "3px 8px",
+                  background: appTheme === "light" ? "#ffffff" : "#21262d",
+                  border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  color: "inherit",
+                  fontSize: "11px",
+                  fontWeight: 500,
+                }}
+                title="Отправить комбинацию Ctrl+Alt+Del в виртуальную машину"
+              >
+                Ctrl+Alt+Del
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleScale}
+                style={{
+                  padding: "3px 8px",
+                  background: appTheme === "light" ? "#ffffff" : "#21262d",
+                  border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  color: "inherit",
+                  fontSize: "11px",
+                }}
+                title="Переключить масштаб экрана (Вписать / 1:1)"
+              >
+                {scaleMode === "fit" ? "🔍 Вписать" : "1:1 Масштаб"}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFullscreen}
+                style={{
+                  padding: "3px 8px",
+                  background: appTheme === "light" ? "#ffffff" : "#21262d",
+                  border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  color: "inherit",
+                  fontSize: "11px",
+                }}
+                title="Во весь экран (F11)"
+              >
+                ⛶
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void connect()}
+            style={{
+              padding: "3px 8px",
+              background: appTheme === "light" ? "#ffffff" : "#21262d",
+              border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
+              borderRadius: "4px",
+              cursor: "pointer",
+              color: "inherit",
+              fontSize: "11px",
+            }}
+            title="Переподключиться"
+          >
+            🔄
+          </button>
+
           {filePath && (
             <button
               type="button"
-              onClick={handleLaunch}
-              disabled={isLaunching}
+              onClick={handleLaunchNative}
+              disabled={isLaunchingNative}
               style={{
-                padding: "3px 10px",
-                background: "#2563eb",
-                color: "#ffffff",
-                border: "none",
+                padding: "3px 8px",
+                background: appTheme === "light" ? "#ffffff" : "#21262d",
+                border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
                 borderRadius: "4px",
                 cursor: "pointer",
-                fontWeight: 500,
+                color: "inherit",
                 fontSize: "11px",
               }}
-              title="Запустить окно Virt-Viewer"
+              title="Открыть в нативном окне remote-viewer (с поддержкой звука и USB)"
             >
-              {isLaunching ? "Запуск..." : "🚀 Запустить remote-viewer"}
+              🚀 В окне
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowDetails(!showDetails)}
+            style={{
+              padding: "3px 8px",
+              background: showDetails ? "#2563eb" : (appTheme === "light" ? "#ffffff" : "#21262d"),
+              border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
+              borderRadius: "4px",
+              cursor: "pointer",
+              color: showDetails ? "#ffffff" : "inherit",
+              fontSize: "11px",
+            }}
+            title="Показать / скрыть параметры подключения"
+          >
+            ℹ️
+          </button>
 
           {onSaveToSessions && (
             <button
@@ -192,7 +403,7 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
               }}
               title="Сохранить подключение в боковую панель серверов"
             >
-              {savedToast ? "✅ Сохранено!" : "💾 В список хостов"}
+              {savedToast ? "✅ Сохранено!" : "💾 В список"}
             </button>
           )}
 
@@ -217,241 +428,197 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
         </div>
       </div>
 
-      {/* Main Content Area */}
+      {/* Optional Details Overlay / Banner */}
+      {showDetails && (
+        <div
+          style={{
+            padding: "12px 16px",
+            background: appTheme === "light" ? "#f9fafb" : "#161b22",
+            borderBottom: `1px solid ${appTheme === "light" ? "#e5e7eb" : "#30363d"}`,
+            fontSize: "11px",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: "8px",
+            flexShrink: 0,
+          }}
+        >
+          {config.pveVmId && (
+            <div>
+              <span style={{ color: "#8b949e" }}>VM/CT ID:</span> <b>{config.pveVmId}</b>
+            </div>
+          )}
+          {config.pveNode && (
+            <div>
+              <span style={{ color: "#8b949e" }}>Кластерная нода:</span> <b>{config.pveNode}</b>
+            </div>
+          )}
+          <div>
+            <span style={{ color: "#8b949e" }}>Хост:</span> <b>{config.host}</b>
+          </div>
+          <div>
+            <span style={{ color: "#8b949e" }}>Порт:</span> <b>{effectivePort}</b>
+          </div>
+          {config.proxy && (
+            <div>
+              <span style={{ color: "#8b949e" }}>Прокси:</span> <b>{config.proxy}</b>
+            </div>
+          )}
+          {config.hostSubject && (
+            <div style={{ gridColumn: "1 / -1" }}>
+              <span style={{ color: "#8b949e" }}>Сертификат ноды:</span> <code style={{ fontSize: "10px" }}>{config.hostSubject}</code>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Screen Container */}
       <div
         style={{
           flex: 1,
-          padding: "24px",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          maxWidth: "760px",
-          margin: "0 auto",
+          position: "relative",
           width: "100%",
-          boxSizing: "border-box",
-          gap: "16px",
+          height: "100%",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          overflow: "auto",
+          background: "#000000",
         }}
       >
-        {/* Connection Status Card */}
+        {/* The screen_id DOM container where spice-client appends its canvas */}
         <div
+          id={containerId}
+          ref={containerRef}
           style={{
             width: "100%",
-            background: appTheme === "light" ? "#ffffff" : "#161b22",
-            border: `1px solid ${appTheme === "light" ? "#e5e7eb" : "#30363d"}`,
-            borderRadius: "8px",
-            padding: "20px 24px",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.2)",
-            boxSizing: "border-box",
+            height: "100%",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            position: "relative",
           }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "16px" }}>
-            <div style={{ fontSize: "32px" }}>🖥️</div>
-            <div>
-              <div style={{ fontSize: "17px", fontWeight: 700 }}>
-                {config.title || "Виртуальная машина SPICE"}
-              </div>
-              <div style={{ fontSize: "12px", color: "#8b949e", marginTop: "2px" }}>
-                Протокол: <b>{config.type.toUpperCase()}</b> • Сервер: <b>{displayHost}</b> • Порт: <b>{effectivePort}</b>
-              </div>
-            </div>
-          </div>
+        />
 
+        {/* Loading / Error States Overlay */}
+        {status !== "connected" && (
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-              gap: "12px",
-              padding: "12px",
-              background: appTheme === "light" ? "#f9fafb" : "#0d1117",
-              borderRadius: "6px",
-              border: `1px solid ${appTheme === "light" ? "#e5e7eb" : "#21262d"}`,
-              fontSize: "12px",
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "center",
+              alignItems: "center",
+              background: "rgba(10, 12, 16, 0.88)",
+              backdropFilter: "blur(6px)",
+              zIndex: 5,
+              gap: "14px",
+              padding: "24px",
+              textAlign: "center",
             }}
           >
-            {config.pveVmId && (
-              <div>
-                <span style={{ color: "#8b949e" }}>VM / CT ID (Proxmox):</span>
-                <div style={{ fontWeight: 600, marginTop: "2px", color: "#38bdf8" }}>ID {config.pveVmId}</div>
-              </div>
+            {status === "connecting" && (
+              <>
+                <div style={{ fontSize: "36px" }}>🖥️</div>
+                <div style={{ fontSize: "15px", fontWeight: 600, color: "#e5e7eb" }}>
+                  Подключение к экрану SPICE…
+                </div>
+                <div style={{ fontSize: "12px", color: "#8b949e" }}>
+                  {displayHost}:{effectivePort}
+                </div>
+              </>
             )}
-            {config.pveNode && (
-              <div>
-                <span style={{ color: "#8b949e" }}>Кластерная нода:</span>
-                <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.pveNode}</div>
-              </div>
-            )}
-            <div>
-              <span style={{ color: "#8b949e" }}>Сервер / Хост:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px", wordBreak: "break-all" }}>
-                {config.host.startsWith("pvespiceproxy:") ? `pvespiceproxy (${config.pveNode || "кластер"})` : config.host || "—"}
-              </div>
-            </div>
-            <div>
-              <span style={{ color: "#8b949e" }}>Порт SPICE:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px" }}>
-                {config.tlsPort ? `${config.tlsPort} (TLS)` : config.port || config.pvePort || 5901}
-              </div>
-            </div>
-            {config.proxy && (
-              <div>
-                <span style={{ color: "#8b949e" }}>SPICE Прокси (Proxy):</span>
-                <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.proxy}</div>
-              </div>
-            )}
-            {config.password && (
-              <div>
-                <span style={{ color: "#8b949e" }}>Тикет доступа (Ticket):</span>
-                <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "2px" }}>
-                  <span style={{ fontFamily: "monospace", fontSize: "11px" }}>
-                    {showPassword ? config.password : "••••••••••••••••"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
+
+            {status === "error" && (
+              <>
+                <div style={{ fontSize: "36px" }}>⚠️</div>
+                <div style={{ fontSize: "15px", fontWeight: 600, color: "#ef4444" }}>
+                  Не удалось подключиться к экрану SPICE
+                </div>
+                {errorMessage && (
+                  <div
                     style={{
-                      background: "transparent",
-                      border: "none",
-                      cursor: "pointer",
-                      fontSize: "11px",
-                      opacity: 0.7,
+                      fontSize: "12px",
+                      color: "#fca5a5",
+                      maxWidth: "540px",
+                      background: "rgba(239, 68, 68, 0.1)",
+                      border: "1px solid rgba(239, 68, 68, 0.3)",
+                      borderRadius: "6px",
+                      padding: "8px 12px",
+                      fontFamily: "monospace",
                     }}
                   >
-                    {showPassword ? "скрыть" : "показать"}
+                    {errorMessage}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: "10px", marginTop: "8px" }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void connect()}
+                    style={{
+                      padding: "6px 16px",
+                      background: "#2563eb",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: "4px",
+                      cursor: "pointer",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    🔄 Повторить попытку
                   </button>
-                </div>
-              </div>
-            )}
-            {config.toggleFullscreen && (
-              <div>
-                <span style={{ color: "#8b949e" }}>Полный экран (Hotkey):</span>
-                <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.toggleFullscreen}</div>
-              </div>
-            )}
-            {config.hostSubject && (
-              <div style={{ gridColumn: "1 / -1" }}>
-                <span style={{ color: "#8b949e" }}>Сертификат ноды (Host Subject):</span>
-                <div style={{ fontWeight: 500, fontSize: "11px", fontFamily: "monospace", marginTop: "2px", wordBreak: "break-all" }}>
-                  {config.hostSubject}
-                </div>
-              </div>
-            )}
-            {filePath && (
-              <div style={{ gridColumn: "1 / -1" }}>
-                <span style={{ color: "#8b949e" }}>Файл конфигурации (.vv):</span>
-                <div
-                  style={{
-                    fontWeight: 500,
-                    fontSize: "11px",
-                    fontFamily: "monospace",
-                    wordBreak: "break-all",
-                    marginTop: "2px",
-                  }}
-                >
-                  {filePath}
-                </div>
-              </div>
-            )}
-          </div>
 
-          {/* Action Row */}
-          <div style={{ display: "flex", gap: "10px", marginTop: "16px", flexWrap: "wrap" }}>
-            {filePath && (
-              <button
-                type="button"
-                onClick={handleLaunch}
-                disabled={isLaunching}
-                style={{
-                  padding: "8px 18px",
-                  background: "#2563eb",
-                  color: "#ffffff",
-                  border: "none",
-                  borderRadius: "6px",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                  fontSize: "13px",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                }}
-              >
-                🚀 {isLaunching ? "Запуск..." : "Открыть окно Virt-Viewer"}
-              </button>
+                  {filePath && (
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      onClick={handleLaunchNative}
+                      style={{
+                        padding: "6px 16px",
+                        background: "#21262d",
+                        color: "#e5e7eb",
+                        border: "1px solid #30363d",
+                        borderRadius: "4px",
+                        cursor: "pointer",
+                        fontSize: "12px",
+                      }}
+                    >
+                      🚀 Открыть в remote-viewer
+                    </button>
+                  )}
+                </div>
+              </>
             )}
 
-            {nativeCommand && (
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  fontSize: "11px",
-                  color: "#22c55e",
-                  padding: "6px 12px",
-                  background: "rgba(34, 197, 94, 0.1)",
-                  borderRadius: "6px",
-                }}
-              >
-                ✓ Запущено через: <code>{nativeCommand}</code>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Virt-Viewer Help Card if not installed */}
-        {launchStatus === "error" && (
-          <div
-            style={{
-              width: "100%",
-              background: "rgba(239, 68, 68, 0.08)",
-              border: "1px solid rgba(239, 68, 68, 0.3)",
-              borderRadius: "8px",
-              padding: "16px 20px",
-              boxSizing: "border-box",
-              fontSize: "13px",
-            }}
-          >
-            <div style={{ fontWeight: 600, color: "#ef4444", marginBottom: "8px", fontSize: "14px" }}>
-              ⚠️ Клиент Virt-Viewer не найден в системе
-            </div>
-            <p style={{ margin: "0 0 10px 0", lineHeight: 1.4, color: "#d1d5db" }}>
-              Для прямого открытия графического рабочего стола SPICE из файла <code>.vv</code> требуется утилита{" "}
-              <b>virt-viewer</b> (<code>remote-viewer</code>):
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-              <div
-                style={{
-                  background: appTheme === "light" ? "#ffffff" : "#0d1117",
-                  padding: "8px 12px",
-                  borderRadius: "4px",
-                  fontFamily: "monospace",
-                  fontSize: "12px",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
-                }}
-              >
-                <span>sudo apt install virt-viewer</span>
+            {status === "disconnected" && (
+              <>
+                <div style={{ fontSize: "36px" }}>🔌</div>
+                <div style={{ fontSize: "15px", fontWeight: 600, color: "#e5e7eb" }}>
+                  SPICE сессия завершена
+                </div>
                 <button
                   type="button"
-                  onClick={() => navigator.clipboard.writeText("sudo apt install virt-viewer")}
+                  onClick={() => void connect()}
                   style={{
-                    padding: "2px 8px",
-                    fontSize: "11px",
-                    cursor: "pointer",
+                    padding: "6px 16px",
                     background: "#2563eb",
                     color: "#fff",
                     border: "none",
                     borderRadius: "4px",
+                    cursor: "pointer",
+                    fontSize: "12px",
+                    fontWeight: 600,
                   }}
                 >
-                  Копировать
+                  🔄 Переподключиться
                 </button>
-              </div>
-              <div style={{ fontSize: "11px", color: "#8b949e" }}>
-                После установки нажмите кнопку <b>«Запустить remote-viewer»</b> выше.
-              </div>
-            </div>
+              </>
+            )}
           </div>
         )}
       </div>
