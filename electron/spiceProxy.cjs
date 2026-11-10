@@ -101,6 +101,10 @@ async function createSpiceTargetSocket(options) {
 
     const effectiveTargetPort = tlsPort || port || 61000;
     const rawSocket = net.connect({ host: proxyHost, port: proxyPort });
+    try {
+      rawSocket.setNoDelay(true);
+      rawSocket.setKeepAlive(true, 10000);
+    } catch {}
 
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -143,6 +147,10 @@ async function createSpiceTargetSocket(options) {
 
         tlsSocket.once("secureConnect", () => {
           clearTimeout(tlsTimer);
+          try {
+            tlsSocket.setNoDelay(true);
+            tlsSocket.setKeepAlive(true, 10000);
+          } catch {}
           resolve(tlsSocket);
         });
         tlsSocket.once("error", (err) => {
@@ -175,6 +183,10 @@ async function createSpiceTargetSocket(options) {
       }, 10000);
       tlsSocket.once("secureConnect", () => {
         clearTimeout(timer);
+        try {
+          tlsSocket.setNoDelay(true);
+          tlsSocket.setKeepAlive(true, 10000);
+        } catch {}
         resolve(tlsSocket);
       });
       tlsSocket.once("error", (err) => {
@@ -185,6 +197,10 @@ async function createSpiceTargetSocket(options) {
   }
 
   const rawSocket = net.connect({ host: host || "127.0.0.1", port: Number(port) || 5900 });
+  try {
+    rawSocket.setNoDelay(true);
+    rawSocket.setKeepAlive(true, 10000);
+  } catch {}
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       rawSocket.destroy();
@@ -230,7 +246,11 @@ function sendIpcError(win, proxyId, error) {
  */
 function startSpiceProxy(req, win) {
   const token = crypto.randomBytes(16).toString("hex");
-  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  const wss = new WebSocketServer({
+    port: 0,
+    host: "127.0.0.1",
+    perMessageDeflate: false
+  });
 
   return new Promise((resolve, reject) => {
     let resolved = false;
@@ -252,6 +272,13 @@ function startSpiceProxy(req, win) {
           return;
         }
 
+        if (ws._socket) {
+          try {
+            ws._socket.setNoDelay(true);
+            ws._socket.setKeepAlive(true, 10000);
+          } catch {}
+        }
+
         const incomingQueue = [];
         let targetSocket = null;
         let isConnected = false;
@@ -267,10 +294,25 @@ function startSpiceProxy(req, win) {
           }
         });
 
+        let drainTimer = null;
+        const resumeIfDrained = () => {
+          if (targetSocket && targetSocket.isPaused && targetSocket.isPaused() && ws.bufferedAmount < 128 * 1024) {
+            try { targetSocket.resume(); } catch {}
+          }
+        };
+
+        if (ws._socket) {
+          ws._socket.on("drain", resumeIfDrained);
+        }
+
         const cleanup = () => {
           if (isClosed) return;
           isClosed = true;
           incomingQueue.length = 0;
+          if (drainTimer) {
+            clearInterval(drainTimer);
+            drainTimer = null;
+          }
           if (targetSocket) {
             try { targetSocket.destroy(); } catch {}
             targetSocket = null;
@@ -300,9 +342,20 @@ function startSpiceProxy(req, win) {
             targetSocket = sock;
             isConnected = true;
 
+            try {
+              targetSocket.setNoDelay(true);
+            } catch {}
+
             targetSocket.on("data", (data) => {
               if (ws.readyState === ws.OPEN) {
-                ws.send(data);
+                ws.send(data, { binary: true });
+                // Backpressure: pause remote socket if local websocket buffer is filling up
+                if (ws.bufferedAmount > 1024 * 1024) {
+                  try { targetSocket.pause(); } catch {}
+                  if (!drainTimer) {
+                    drainTimer = setInterval(resumeIfDrained, 16);
+                  }
+                }
               }
             });
 

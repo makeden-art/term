@@ -61,9 +61,59 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [scaleMode, setScaleMode] = useState<"fit" | "actual">("fit");
+  const [autoResizeGuest, setAutoResizeGuest] = useState(true);
   const [savedToast, setSavedToast] = useState(false);
   const [isLaunchingNative, setIsLaunchingNative] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+
+  const applyScaling = useCallback((mode: "fit" | "actual") => {
+    const el = containerRef.current;
+    if (!el) return;
+    el.style.height = "100%";
+    el.style.width = "100%";
+
+    const canvases = el.querySelectorAll<HTMLCanvasElement>("canvas");
+    canvases.forEach((canvas) => {
+      canvas.style.transformOrigin = "center center";
+      canvas.style.transform = "translateZ(0)";
+      if (mode === "fit") {
+        canvas.style.maxWidth = "100%";
+        canvas.style.maxHeight = "100%";
+        canvas.style.width = "auto";
+        canvas.style.height = "auto";
+        canvas.style.objectFit = "contain";
+        canvas.style.imageRendering = "auto";
+      } else {
+        canvas.style.maxWidth = "none";
+        canvas.style.maxHeight = "none";
+        canvas.style.width = "";
+        canvas.style.height = "";
+        canvas.style.objectFit = "none";
+        canvas.style.imageRendering = "pixelated";
+      }
+    });
+  }, []);
+
+  const sendGuestResize = useCallback((w?: number, h?: number) => {
+    const sc = spiceConnRef.current;
+    if (!sc || typeof sc.resize_window !== "function") return;
+    const container = containerRef.current;
+    if (!container) return;
+
+    let targetW = Math.floor(w || container.clientWidth);
+    let targetH = Math.floor(h || container.clientHeight);
+
+    if (targetW < 320 || targetH < 200) return;
+
+    if (targetW % 8 > 0) targetW -= (targetW % 8);
+    if (targetH % 8 > 0) targetH -= (targetH % 8);
+
+    try {
+      sc.resize_window(0, targetW, targetH, 32, 0, 0);
+    } catch (e) {
+      console.warn("[SpiceTab] resize_window error:", e);
+    }
+  }, []);
 
   const cleanup = useCallback(() => {
     if (spiceConnRef.current) {
@@ -138,8 +188,20 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
         },
         onsuccess: () => {
           setStatus("connected");
+          setTimeout(() => {
+            applyScaling(scaleMode);
+            if (autoResizeGuest) {
+              sendGuestResize();
+            }
+          }, 150);
         }
       });
+
+      (sc as any).onagent = () => {
+        if (autoResizeGuest) {
+          sendGuestResize();
+        }
+      };
 
       sc.on("connection_status", (statusStr: string) => {
         if (statusStr === "connected") {
@@ -179,6 +241,51 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
     };
   }, []);
 
+  // Watch for container size changes to reapply CSS scaling and request guest auto-resize
+  useEffect(() => {
+    if (!containerRef.current) return;
+    let resizeTimer: any = null;
+    const observer = new ResizeObserver((entries) => {
+      applyScaling(scaleMode);
+      if (autoResizeGuest && spiceConnRef.current) {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          sendGuestResize();
+        }, 120);
+      }
+    });
+    observer.observe(containerRef.current);
+    return () => {
+      observer.disconnect();
+      if (resizeTimer) clearTimeout(resizeTimer);
+    };
+  }, [scaleMode, autoResizeGuest, applyScaling, sendGuestResize]);
+
+  // Watch for canvas insertions or spice-client style mutations (e.g. style.height="768px")
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const mutObserver = new MutationObserver(() => {
+      if (containerRef.current) {
+        if (containerRef.current.style.height !== "100%") {
+          containerRef.current.style.height = "100%";
+        }
+        if (containerRef.current.style.width !== "100%") {
+          containerRef.current.style.width = "100%";
+        }
+      }
+      applyScaling(scaleMode);
+    });
+    mutObserver.observe(containerRef.current, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"]
+    });
+    return () => {
+      mutObserver.disconnect();
+    };
+  }, [scaleMode, applyScaling]);
+
   const handleCtrlAltDel = () => {
     if (spiceConnRef.current) {
       try {
@@ -195,6 +302,7 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
         spiceConnRef.current.scale_view = nextMode === "fit";
       } catch {}
     }
+    applyScaling(nextMode);
   };
 
   const handleFullscreen = () => {
@@ -337,9 +445,48 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
                   color: "inherit",
                   fontSize: "11px",
                 }}
-                title="Переключить масштаб экрана (Вписать / 1:1)"
+                title="Клиентский масштаб: Вписать в размер окна / Исходный 1:1"
               >
                 {scaleMode === "fit" ? "🔍 Вписать" : "1:1 Масштаб"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !autoResizeGuest;
+                  setAutoResizeGuest(next);
+                  if (next) sendGuestResize();
+                }}
+                style={{
+                  padding: "3px 8px",
+                  background: autoResizeGuest ? (appTheme === "light" ? "#dbeafe" : "#1e3a5f") : (appTheme === "light" ? "#ffffff" : "#21262d"),
+                  border: `1px solid ${autoResizeGuest ? "#3b82f6" : (appTheme === "light" ? "#d1d5db" : "#30363d")}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  color: autoResizeGuest ? (appTheme === "light" ? "#1e40af" : "#93c5fd") : "inherit",
+                  fontSize: "11px",
+                  fontWeight: autoResizeGuest ? 600 : 400,
+                }}
+                title="Динамическое автоизменение разрешения виртуальной машины под размер вкладки (SPICE Agent)"
+              >
+                {autoResizeGuest ? "📐 Авто: ВКЛ" : "📐 Авто: ВЫКЛ"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => sendGuestResize()}
+                style={{
+                  padding: "3px 8px",
+                  background: appTheme === "light" ? "#ffffff" : "#21262d",
+                  border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                  color: "inherit",
+                  fontSize: "11px",
+                }}
+                title="Принудительно подогнать разрешение гостевой ОС под текущий размер вкладки"
+              >
+                🎯 Подогнать
               </button>
 
               <button
@@ -508,7 +655,7 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          overflow: "auto",
+          overflow: scaleMode === "fit" ? "hidden" : "auto",
           background: "#000000",
         }}
       >
@@ -523,6 +670,7 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
             justifyContent: "center",
             alignItems: "center",
             position: "relative",
+            overflow: scaleMode === "fit" ? "hidden" : "visible",
           }}
         />
 
