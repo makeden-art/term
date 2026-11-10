@@ -202,6 +202,19 @@ async function createSpiceTargetSocket(options) {
   return rawSocket;
 }
 
+function sendIpcError(win, proxyId, error) {
+  if (!win) return;
+  try {
+    if (typeof win.send === "function" && !win.isDestroyed?.()) {
+      win.send("spice:proxyError", { proxyId, error });
+    } else if (win.webContents && !win.isDestroyed?.() && !win.webContents.isDestroyed?.()) {
+      win.webContents.send("spice:proxyError", { proxyId, error });
+    }
+  } catch (err) {
+    console.error("[spiceProxy] Error sending IPC error:", err);
+  }
+}
+
 /**
  * Starts a local WebSocket-to-SPICE bridge.
  * @param {{
@@ -295,12 +308,7 @@ function startSpiceProxy(req, win) {
 
             targetSocket.on("error", (err) => {
               console.error("[spiceProxy] Target socket error:", err?.message || err);
-              if (win && !win.isDestroyed()) {
-                win.webContents.send("spice:proxyError", {
-                  proxyId,
-                  error: `Ошибка SPICE-сокета: ${err?.message || err}`
-                });
-              }
+              sendIpcError(win, proxyId, `Ошибка SPICE-сокета: ${err?.message || err}`);
               cleanup();
             });
 
@@ -319,12 +327,7 @@ function startSpiceProxy(req, win) {
           .catch((err) => {
             const errorMsg = err?.message || String(err);
             console.error("[spiceProxy] Failed to connect to remote target:", errorMsg);
-            if (win && !win.isDestroyed()) {
-              win.webContents.send("spice:proxyError", {
-                proxyId,
-                error: errorMsg
-              });
-            }
+            sendIpcError(win, proxyId, errorMsg);
             try {
               ws.close(1011, errorMsg.slice(0, 100));
             } catch {}
