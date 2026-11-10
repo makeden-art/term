@@ -8,7 +8,17 @@ const fsSync = require("fs");
 const crypto = require("crypto");
 const { promisify } = require("util");
 const scryptAsync = promisify(crypto.scrypt);
-const pty = require("node-pty");
+let pty;
+try {
+  pty = require("node-pty");
+} catch (err1) {
+  try {
+    const unpackedPty = path.join(process.resourcesPath || "", "app.asar.unpacked", "node_modules", "node-pty");
+    pty = require(unpackedPty);
+  } catch (err2) {
+    console.error("Failed to load node-pty from unpacked path:", err1?.message || err1, err2?.message || err2);
+  }
+}
 const SftpClient = require("ssh2-sftp-client");
 const { Client: SshClient } = require("ssh2");
 const { parseOpenSshConfigForImport } = require("./parse-openssh-config.cjs");

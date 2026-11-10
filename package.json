@@ -1,7 +1,7 @@
 {
   "name": "dmterm",
   "private": true,
-  "version": "0.1.57",
+  "version": "0.1.58",
   "description": "Portable SSH tabs + SFTP panel (Electron + xterm).",
   "author": "makeden",
   "license": "MIT",
@@ -55,6 +55,9 @@
       "dist/**",
       "electron/**",
       "assets/**"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**/*"
     ],
     "directories": {
       "buildResources": "assets",
