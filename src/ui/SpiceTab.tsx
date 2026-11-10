@@ -12,6 +12,14 @@ export type SpiceConfig = {
   ca?: string;
   fullscreen?: boolean;
   deleteThisFile?: boolean;
+  hostSubject?: string;
+  toggleFullscreen?: string;
+  releaseCursor?: string;
+  secureAttention?: string;
+  pveVmId?: string;
+  pveNode?: string;
+  pvePort?: number;
+  raw?: string;
 };
 
 export type SpiceTabProps = {
@@ -66,19 +74,26 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
 
   const handleSave = () => {
     if (!onSaveToSessions) return;
+    const saveHost =
+      config.pveNode ||
+      (config.host.startsWith("pvespiceproxy:") ? "proxmox-spice" : config.host) ||
+      "127.0.0.1";
     onSaveToSessions({
       name: config.title || "SPICE VM",
-      host: config.host || "127.0.0.1",
-      port: config.port || config.tlsPort || 5900,
+      host: saveHost,
+      port: config.port || config.tlsPort || config.pvePort || 5901,
       kind: "spice",
       group: "Proxmox SPICE",
-      password: config.password || undefined
+      password: config.password || undefined,
     });
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 2500);
   };
 
-  const effectivePort = config.tlsPort || config.port || 5900;
+  const effectivePort = config.tlsPort || config.port || config.pvePort || (config.proxy ? 3128 : 5901);
+  const displayHost = config.host.startsWith("pvespiceproxy:")
+    ? (config.pveNode ? `Кластер Proxmox (${config.pveNode})` : "Proxmox SpiceProxy")
+    : (config.host || "127.0.0.1");
 
   return (
     <div
@@ -136,7 +151,7 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
           </span>
 
           <span style={{ fontWeight: 600, color: appTheme === "light" ? "#1f2937" : "#f0f6fc" }}>
-            🖥️ {config.title || "SPICE Session"} ({config.host}:{effectivePort})
+            🖥️ {config.title || "SPICE Session"} ({displayHost}:{effectivePort})
           </span>
         </div>
 
@@ -236,7 +251,7 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
                 {config.title || "Виртуальная машина SPICE"}
               </div>
               <div style={{ fontSize: "12px", color: "#8b949e", marginTop: "2px" }}>
-                Протокол: <b>{config.type.toUpperCase()}</b> • Хост: <b>{config.host}</b> • Порт: <b>{effectivePort}</b>
+                Протокол: <b>{config.type.toUpperCase()}</b> • Сервер: <b>{displayHost}</b> • Порт: <b>{effectivePort}</b>
               </div>
             </div>
           </div>
@@ -253,19 +268,33 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
               fontSize: "12px",
             }}
           >
+            {config.pveVmId && (
+              <div>
+                <span style={{ color: "#8b949e" }}>VM / CT ID (Proxmox):</span>
+                <div style={{ fontWeight: 600, marginTop: "2px", color: "#38bdf8" }}>ID {config.pveVmId}</div>
+              </div>
+            )}
+            {config.pveNode && (
+              <div>
+                <span style={{ color: "#8b949e" }}>Кластерная нода:</span>
+                <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.pveNode}</div>
+              </div>
+            )}
             <div>
-              <span style={{ color: "#8b949e" }}>Сервер Proxmox / KVM:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.host || "—"}</div>
+              <span style={{ color: "#8b949e" }}>Сервер / Хост:</span>
+              <div style={{ fontWeight: 600, marginTop: "2px", wordBreak: "break-all" }}>
+                {config.host.startsWith("pvespiceproxy:") ? `pvespiceproxy (${config.pveNode || "кластер"})` : config.host || "—"}
+              </div>
             </div>
             <div>
-              <span style={{ color: "#8b949e" }}>Порт соединения:</span>
+              <span style={{ color: "#8b949e" }}>Порт SPICE:</span>
               <div style={{ fontWeight: 600, marginTop: "2px" }}>
-                {config.tlsPort ? `${config.tlsPort} (TLS)` : config.port || 5900}
+                {config.tlsPort ? `${config.tlsPort} (TLS)` : config.port || config.pvePort || 5901}
               </div>
             </div>
             {config.proxy && (
               <div>
-                <span style={{ color: "#8b949e" }}>SPICE Прокси:</span>
+                <span style={{ color: "#8b949e" }}>SPICE Прокси (Proxy):</span>
                 <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.proxy}</div>
               </div>
             )}
@@ -289,6 +318,20 @@ export const SpiceTab: React.FC<SpiceTabProps> = ({
                   >
                     {showPassword ? "скрыть" : "показать"}
                   </button>
+                </div>
+              </div>
+            )}
+            {config.toggleFullscreen && (
+              <div>
+                <span style={{ color: "#8b949e" }}>Полный экран (Hotkey):</span>
+                <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.toggleFullscreen}</div>
+              </div>
+            )}
+            {config.hostSubject && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <span style={{ color: "#8b949e" }}>Сертификат ноды (Host Subject):</span>
+                <div style={{ fontWeight: 500, fontSize: "11px", fontFamily: "monospace", marginTop: "2px", wordBreak: "break-all" }}>
+                  {config.hostSubject}
                 </div>
               </div>
             )}

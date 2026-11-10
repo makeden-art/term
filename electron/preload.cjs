@@ -93,5 +93,7 @@ contextBridge.exposeInMainWorld("api", {
   vncStartProxy: (req) => ipcRenderer.invoke("vnc:startProxy", req),
   vncStopProxy: (req) => ipcRenderer.invoke("vnc:stopProxy", req),
   spiceOpenFile: (req) => ipcRenderer.invoke("spice:openFile", req),
+  spiceOpenContent: (req) => ipcRenderer.invoke("spice:openContent", req),
+  spiceScanRecent: () => ipcRenderer.invoke("spice:scanRecent"),
   spiceLaunchViewer: (req) => ipcRenderer.invoke("spice:launchViewer", req)
 });
