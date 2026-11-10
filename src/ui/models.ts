@@ -52,6 +52,7 @@ export type Session = {
   tmuxSession?: string;
   // For SFTP (MVP). In real life you'd store secrets in OS keychain.
   password?: string;
+  domain?: string;
   jumpPassword?: string;
   privateKey?: string;
   sftpIdentityFile?: string;
@@ -71,13 +72,18 @@ export type TabPane = {
   title: string;
   sessionId?: string;
   ignoreBroadcast?: boolean;
-  kind?: "terminal" | "vnc" | "spice";
+  kind?: "terminal" | "vnc" | "spice" | "rdp";
   session?: Session;
   spiceConfig?: any;
   spiceFilePath?: string;
   spiceNativeCommand?: string;
   spiceNativeError?: string;
   spiceLaunchedNative?: boolean;
+  rdpConfig?: any;
+  rdpFilePath?: string;
+  rdpNativeCommand?: string;
+  rdpNativeError?: string;
+  rdpLaunchedNative?: boolean;
 };
 
 export type Tab = {

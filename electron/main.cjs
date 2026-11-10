@@ -3195,3 +3195,13 @@ ipcMain.handle("spice:stopProxy", async (_evt, req) => {
     return { ok: false, error: String(err?.message || err) };
   }
 });
+
+const {
+  handleOpenRdpFile,
+  handleOpenRdpContent,
+  handleLaunchRdpViewer
+} = require("./rdpHandler.cjs");
+
+ipcMain.handle("rdp:openFile", handleOpenRdpFile);
+ipcMain.handle("rdp:openContent", handleOpenRdpContent);
+ipcMain.handle("rdp:launchViewer", handleLaunchRdpViewer);

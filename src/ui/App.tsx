@@ -17,6 +17,8 @@ import { CompactSessionSidebarBlock, FullSessionSidebarTree } from "./SessionSid
 import { TerminalTab } from "./TerminalTab";
 import { VncTab } from "./VncTab";
 import { SpiceTab } from "./SpiceTab";
+import { RdpTab } from "./RdpTab";
+import type { RdpConfig } from "./rdpParser";
 import { SftpPanel } from "./SftpPanel";
 import { CommandsPanel } from "./CommandsPanel";
 import { useSessionContext } from "./SessionContext";
@@ -1379,9 +1381,9 @@ export function App() {
       ...draft,
       id: newSessionId,
       kind: draft.kind || "ssh",
-      port: draft.port || (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : 22)
+      port: draft.port || (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : draft.kind === "rdp" ? 3389 : 22)
     };
-    if (draft.kind !== "vnc" && draft.kind !== "spice") {
+    if (draft.kind !== "vnc" && draft.kind !== "spice" && draft.kind !== "rdp") {
       delete (s as any).password;
       delete (s as any).jumpPassword;
       delete (s as any).privateKey;
@@ -1561,6 +1563,30 @@ export function App() {
               port: session.port || 5900,
               title: session.name || session.host,
               password: session.password
+            }
+          }]
+        };
+        setTabs((t) => [tab, ...t]);
+        setActiveTabId(tab.id);
+        return;
+      }
+      if (session.kind === "rdp") {
+        const ptyId = newId();
+        const tab: Tab = {
+          id: newId(),
+          title: `[RDP] ${session.name || session.host}`,
+          panes: [{
+            ptyId,
+            title: session.name || session.host,
+            sessionId: session.id,
+            kind: "rdp",
+            session,
+            rdpConfig: {
+              fullAddress: `${session.host}:${session.port || 3389}`,
+              username: session.user || "",
+              domain: (session as any).domain || "",
+              password: session.password || "",
+              title: session.name || session.host
             }
           }]
         };
@@ -3292,6 +3318,41 @@ export function App() {
     } catch {}
   };
 
+  const openRdpFile = async (filePath?: string) => {
+    try {
+      const res = await (window as any).api?.rdpOpenFile?.(filePath ? { filePath } : undefined);
+      if (!res?.ok) {
+        if (res?.error === "cancelled") return;
+        setToast(`Ошибка открытия RDP файла: ${res?.error || "неизвестная ошибка"}`);
+        return;
+      }
+      const title = res.config?.title || res.config?.fullAddress || "RDP Session";
+      const tab: Tab = {
+        id: newId(),
+        title: `[RDP] ${title}`,
+        panes: [{
+          ptyId: newId(),
+          title,
+          kind: "rdp",
+          rdpConfig: res.config,
+          rdpFilePath: res.filePath,
+          rdpNativeCommand: res.nativeCommand,
+          rdpNativeError: res.nativeError,
+          rdpLaunchedNative: res.launchedNative
+        }]
+      };
+      setTabs((t) => [tab, ...t]);
+      setActiveTabId(tab.id);
+      if (res.launchedNative) {
+        setToast(`🚀 Запущено подключение RDP к «${title}»`);
+      } else {
+        setToast(`📄 Файл RDP «${title}» загружен`);
+      }
+    } catch (err: any) {
+      setToast(`Ошибка: ${err?.message || err}`);
+    }
+  };
+
   const exportCommandsBundle = async () => {
     const payload = {
       kind: "dmterm-commands",
@@ -3513,7 +3574,11 @@ export function App() {
           if (p) {
             e.preventDefault();
             e.stopPropagation();
-            await openSpiceFile(p);
+            if (p.toLowerCase().endsWith(".rdp")) {
+              await openRdpFile(p);
+            } else {
+              await openSpiceFile(p);
+            }
           }
         }
       }}
@@ -3617,6 +3682,15 @@ export function App() {
                 }}
               >
                 {t("Открыть SPICE файл…", "Open SPICE file…")}
+              </button>
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  void openRdpFile();
+                }}
+              >
+                {t("Открыть RDP файл…", "Open RDP file…")}
               </button>
               <button
                 className="topMenuItem"
@@ -5702,13 +5776,20 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                         setDraft((d) => ({
                           ...d,
                           kind: k,
-                          port: k === "vnc" ? (d.port === 22 || !d.port ? 5900 : d.port) : k === "spice" ? (d.port === 22 || !d.port ? 5901 : d.port) : (d.port === 5900 || d.port === 5901 ? 22 : d.port)
+                          port: k === "vnc"
+                            ? (d.port === 22 || !d.port ? 5900 : d.port)
+                            : k === "spice"
+                            ? (d.port === 22 || !d.port ? 5901 : d.port)
+                            : k === "rdp"
+                            ? (d.port === 22 || !d.port ? 3389 : d.port)
+                            : (d.port === 5900 || d.port === 5901 || d.port === 3389 ? 22 : d.port)
                         }));
                       }}
                     >
                       <option value="ssh">SSH (Терминал, порт 22)</option>
                       <option value="vnc">VNC (Удалённый стол, порт 5900)</option>
                       <option value="spice">SPICE (Proxmox / KVM, порт 5901)</option>
+                      <option value="rdp">RDP (Windows / Remote Desktop, порт 3389)</option>
                     </select>
                   </div>
                   <div className="row cols2">
@@ -5719,12 +5800,47 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                     <div className="field">
                       <label>Port</label>
                       <input
-                        value={draft.port ?? (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : 22)}
-                        onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : 22) }))}
+                        value={draft.port ?? (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : draft.kind === "rdp" ? 3389 : 22)}
+                        onChange={(e) => setDraft((d) => ({ ...d, port: Number(e.target.value) || (draft.kind === "vnc" ? 5900 : draft.kind === "spice" ? 5901 : draft.kind === "rdp" ? 3389 : 22) }))}
                       />
                     </div>
                   </div>
-                  {draft.kind === "vnc" || draft.kind === "spice" ? (
+                  {draft.kind === "rdp" ? (
+                    <div style={{ marginTop: 6 }}>
+                      <div className="row cols2">
+                        <div className="field">
+                          <label>{t("Пользователь (Username)", "Username")}</label>
+                          <input
+                            value={draft.user ?? ""}
+                            onChange={(e) => setDraft((d) => ({ ...d, user: e.target.value }))}
+                            placeholder="Administrator"
+                          />
+                        </div>
+                        <div className="field">
+                          <label>{t("Домен (Domain)", "Domain")}</label>
+                          <input
+                            value={(draft as any).domain ?? ""}
+                            onChange={(e) => setDraft((d) => ({ ...d, domain: e.target.value } as any))}
+                            placeholder="WORKGROUP / CORP"
+                          />
+                        </div>
+                      </div>
+                      <div className="field" style={{ marginTop: 6 }}>
+                        <label>{t("Пароль RDP", "RDP Password")}</label>
+                        <div className="row cols2" style={{ alignItems: "center" }}>
+                          <input
+                            type="password"
+                            value={draft.password ?? ""}
+                            onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
+                            placeholder={t("Пароль пользователя Windows", "Windows user password")}
+                          />
+                          <button className="btn" onClick={addSession}>
+                            {t("Добавить", "Add")}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : draft.kind === "vnc" || draft.kind === "spice" ? (
                     <div className="field" style={{ marginTop: 6 }}>
                       <label>{draft.kind === "spice" ? t("Пароль / Ticket SPICE", "SPICE Password / Ticket") : t("Пароль VNC", "VNC Password")}</label>
                       <div className="row cols2" style={{ alignItems: "center" }}>
@@ -6245,7 +6361,43 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                             height: (paneDragOver.side === "top" || paneDragOver.side === "bottom") ? "50%" : "100%",
                           }} />
                         )}
-                        {p.kind === "spice" ? (
+                        {p.kind === "rdp" ? (
+                          <RdpTab
+                            paneId={p.ptyId}
+                            filePath={p.rdpFilePath}
+                            config={p.rdpConfig || {
+                              fullAddress: `${p.session?.host || "127.0.0.1"}:${p.session?.port || 3389}`,
+                              username: p.session?.user,
+                              domain: (p.session as any)?.domain,
+                              password: p.session?.password,
+                              title: p.title
+                            }}
+                            launchedNative={p.rdpLaunchedNative}
+                            nativeCommand={p.rdpNativeCommand}
+                            nativeError={p.rdpNativeError}
+                            active={slot?.active ?? false}
+                            visible={visible}
+                            appTheme={appTheme}
+                            onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
+                            onCloseGroup={() => forceCloseTab(activeTabId!)}
+                            onSaveToSessions={(s) => {
+                              const newS: Session = {
+                                id: newId(),
+                                name: s.name || "RDP Desktop",
+                                host: s.host || "127.0.0.1",
+                                port: s.port || 3389,
+                                kind: "rdp",
+                                user: s.user || "",
+                                domain: (s as any).domain || "",
+                                group: s.group || "RDP",
+                                password: s.password
+                              };
+                              setSessions((prev) => [newS, ...prev]);
+                              void persist([newS, ...sessions]);
+                              setToast(t("Сервер сохранён в список хостов", "Server saved to host list"));
+                            }}
+                          />
+                        ) : p.kind === "spice" ? (
                           <SpiceTab
                             paneId={p.ptyId}
                             filePath={p.spiceFilePath}

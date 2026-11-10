@@ -100,13 +100,20 @@ export function SessionSettings({
               const k = e.target.value;
               updateActive({
                 kind: k,
-                port: k === "vnc" ? (activeSession.port === 22 || !activeSession.port ? 5900 : activeSession.port) : k === "spice" ? (activeSession.port === 22 || !activeSession.port ? 5901 : activeSession.port) : (activeSession.port === 5900 || activeSession.port === 5901 ? 22 : activeSession.port)
+                port: k === "vnc"
+                  ? (activeSession.port === 22 || !activeSession.port ? 5900 : activeSession.port)
+                  : k === "spice"
+                  ? (activeSession.port === 22 || !activeSession.port ? 5901 : activeSession.port)
+                  : k === "rdp"
+                  ? (activeSession.port === 22 || !activeSession.port ? 3389 : activeSession.port)
+                  : (activeSession.port === 5900 || activeSession.port === 5901 || activeSession.port === 3389 ? 22 : activeSession.port)
               });
             }}
           >
             <option value="ssh">SSH (Терминал)</option>
             <option value="vnc">VNC (Графический стол)</option>
             <option value="spice">SPICE (Proxmox / KVM)</option>
+            <option value="rdp">RDP (Windows / Remote Desktop)</option>
           </select>
         </div>
         <div className="field">
@@ -124,7 +131,50 @@ export function SessionSettings({
         </div>
       </div>
 
-      {activeSession.kind === "vnc" || activeSession.kind === "spice" ? (
+      {activeSession.kind === "rdp" ? (
+        <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            {t("Параметры RDP подключения", "RDP Connection Settings")}
+          </div>
+          <div className="row cols2">
+            <div className="field">
+              <label>Host</label>
+              <input value={activeSession.host ?? ""} onChange={(e) => updateActive({ host: e.target.value })} placeholder="192.168.1.100" />
+            </div>
+            <div className="field">
+              <label>Port</label>
+              <input value={activeSession.port ?? 3389} onChange={(e) => updateActive({ port: Number(e.target.value) || 3389 })} />
+            </div>
+          </div>
+          <div className="row cols2" style={{ marginTop: 8 }}>
+            <div className="field">
+              <label>{t("Пользователь (Username)", "Username")}</label>
+              <input
+                value={activeSession.user ?? ""}
+                onChange={(e) => updateActive({ user: e.target.value })}
+                placeholder="Administrator"
+              />
+            </div>
+            <div className="field">
+              <label>{t("Домен (Domain)", "Domain")}</label>
+              <input
+                value={(activeSession as any).domain ?? ""}
+                onChange={(e) => updateActive({ domain: e.target.value } as any)}
+                placeholder="WORKGROUP / CORP"
+              />
+            </div>
+          </div>
+          <div className="field" style={{ marginTop: 8 }}>
+            <label>{t("Пароль RDP", "RDP Password")}</label>
+            <input
+              type="password"
+              value={activeSession.password ?? ""}
+              onChange={(e) => updateActive({ password: e.target.value })}
+              placeholder={t("Пароль пользователя Windows", "Windows user password")}
+            />
+          </div>
+        </div>
+      ) : activeSession.kind === "vnc" || activeSession.kind === "spice" ? (
         <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
           <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
             {activeSession.kind === "spice" ? t("Параметры SPICE подключения", "SPICE Connection Settings") : t("Параметры VNC подключения", "VNC Connection Settings")}
