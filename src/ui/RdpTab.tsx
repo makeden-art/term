@@ -13,6 +13,7 @@ import init, {
 
 export type RdpTabProps = {
   paneId?: string;
+  sessionId?: string;
   filePath?: string;
   config: RdpConfig;
   launchedNative?: boolean;
@@ -136,6 +137,8 @@ const SCANCODE_MAP: Record<string, number> = {
 let wasmInitialized = false;
 
 export const RdpTab: React.FC<RdpTabProps> = ({
+  paneId,
+  sessionId,
   filePath,
   config,
   visible,
@@ -153,7 +156,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
   const [errorMessage, setErrorMessage] = useState("");
   const [scaleMode, setScaleMode] = useState<"fit" | "stretch" | "1:1">("fit");
-  const [autoResizeGuest, setAutoResizeGuest] = useState(true);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 720 });
   const lastMousePosRef = useRef<{ x: number; y: number }>({ x: 200, y: 200 });
   const [canvasCssSize, setCanvasCssSize] = useState<{ width: string; height: string }>({
@@ -178,6 +180,34 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const domain = config.domain || "";
   const title = config.title || fullAddr || "RDP Desktop";
   const destination = `${host}:${port}`;
+
+  const activePasswordRef = useRef<string>(config.password || "");
+
+  // Helper to get password from config, ref, or vault
+  const resolvePassword = useCallback(async (): Promise<string> => {
+    if (activePasswordRef.current) return activePasswordRef.current;
+    if (config.password) {
+      activePasswordRef.current = config.password;
+      return config.password;
+    }
+    const api = (window as any).api;
+    if (api?.vaultGetSessionSecrets) {
+      try {
+        const targetUH = username && host ? `${username}@${host}`.trim() : "";
+        const secRes = await api.vaultGetSessionSecrets({
+          sessionId: sessionId || undefined,
+          targetUserHost: targetUH || undefined,
+        });
+        if (secRes?.ok && secRes.secrets?.password) {
+          activePasswordRef.current = secRes.secrets.password;
+          return secRes.secrets.password;
+        }
+      } catch (err) {
+        console.warn("[RDP] Failed to resolve vault password:", err);
+      }
+    }
+    return "";
+  }, [config.password, sessionId, username, host]);
 
   // Update canvas CSS dimensions based on scale mode and container dimensions
   const updateScaling = useCallback(() => {
@@ -207,10 +237,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         height: `${targetH}px`,
       });
     } else if (scaleMode === "stretch") {
-      // 100% fill container
+      // 100% fill container with no black borders
       setCanvasCssSize({
-        width: "100%",
-        height: "100%",
+        width: `${contW}px`,
+        height: `${contH}px`,
       });
     } else {
       // 1:1 original pixel resolution
@@ -269,41 +299,15 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     const el = viewportRef.current;
     if (!el) return;
 
-    let resizeTimer: any = null;
-
     const ro = new ResizeObserver(() => {
       updateScaling();
-      if (autoResizeGuest && sessionRef.current && status === "connected" && !isReconnectingRef.current) {
-        if (resizeTimer) clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
-          const contW = viewportRef.current.clientWidth;
-          const contH = viewportRef.current.clientHeight;
-          if (contW < 480 || contH < 320) return;
-
-          let targetW = contW;
-          let targetH = contH;
-          if (targetW % 4 > 0) targetW -= targetW % 4;
-          if (targetH % 4 > 0) targetH -= targetH % 4;
-
-          const diffW = Math.abs(targetW - dimensions.width);
-          const diffH = Math.abs(targetH - dimensions.height);
-
-          // If size changed significantly (>= 40px), seamlessly adapt physical resolution!
-          if (diffW >= 40 || diffH >= 40) {
-            console.log(`[RDP] Auto-adapting physical resolution on resize: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
-            connectRdp(true);
-          }
-        }, 750);
-      }
     });
 
     ro.observe(el);
     return () => {
       ro.disconnect();
-      if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [updateScaling, autoResizeGuest, status, dimensions.width, dimensions.height]);
+  }, [updateScaling]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -364,13 +368,16 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       setDimensions({ width: targetW, height: targetH });
 
+      // Resolve password from config, cache, or Vault
+      const effectivePassword = await resolvePassword();
+
       // 4. Configure SessionBuilder
       const desktopSize = new DesktopSize(targetW, targetH);
       const enableCredssp = new Extension("enable_credssp", true);
 
       const builder = new SessionBuilder();
       builder.username(username || "Administrator");
-      builder.password(password || "");
+      builder.password(effectivePassword || "");
       if (domain) {
         builder.serverDomain(domain);
       }
@@ -451,11 +458,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       setStatus("connected");
 
-      // Auto-trigger guest resize on initial connection
+      // Trigger guest resize if supported by server (Windows RDP Dynamic Display)
       setTimeout(() => {
-        if (autoResizeGuest) {
-          sendGuestResize();
-        }
+        sendGuestResize();
       }, 250);
 
       // 6. Run the session loop in background
@@ -670,6 +675,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
   const handleSaveHost = () => {
     if (!onSaveToSessions) return;
+    const effPw = activePasswordRef.current || password;
     onSaveToSessions({
       name: title,
       host,
@@ -677,7 +683,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       user: username,
       kind: "rdp",
       domain,
-      password,
+      password: effPw,
     });
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 3000);
@@ -826,26 +832,17 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
               <button
                 className="btn btn-sm"
-                onClick={() => {
-                  const next = !autoResizeGuest;
-                  setAutoResizeGuest(next);
-                  if (next) {
-                    sendGuestResize();
-                    setScaleMode("fit");
-                  }
-                }}
-                title="Автоматически изменять физическое разрешение удалённого стола при изменении размеров окна терминала или сплитов"
+                onClick={reconnectWithContainerSize}
+                title="Переподключить RDP под текущий физический размер окна (пароль из Vault подставляется автоматически, без повторного ввода)"
                 style={{
                   padding: "3px 8px",
                   fontSize: 11,
-                  backgroundColor: autoResizeGuest ? (isDark ? "rgba(31, 111, 235, 0.25)" : "rgba(9, 105, 218, 0.15)") : "transparent",
-                  color: autoResizeGuest ? (isDark ? "#58a6ff" : "#0969da") : "inherit",
-                  border: autoResizeGuest
-                    ? (isDark ? "1px solid #388bfd" : "1px solid #0969da")
-                    : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
                 }}
               >
-                🖥️ {autoResizeGuest ? "Авто-размер: ВКЛ" : "Авто-размер: ВЫКЛ"}
+                🔄 Размер окна
               </button>
               <button
                 className="btn btn-sm"
