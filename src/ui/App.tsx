@@ -6391,29 +6391,55 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                             onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
                             onCloseGroup={() => forceCloseTab(activeTabId!)}
                             onSaveToSessions={(s) => {
-                              const newSessionId = newId();
-                              const newS: Session = {
-                                id: newSessionId,
-                                name: s.name || "RDP Desktop",
-                                host: s.host || "127.0.0.1",
-                                port: s.port || 3389,
-                                kind: "rdp",
-                                user: s.user || "",
-                                domain: (s as any).domain || "",
-                                group: s.group || "RDP",
-                                password: s.password
-                              };
-                              setSessions((prev) => [newS, ...prev]);
-                              void persist([newS, ...sessions]);
-                              if (s.password && (window as any).api?.vaultSetSessionSecrets) {
-                                const uh = s.user && s.host ? `${s.user}@${s.host}`.trim() : "";
-                                void (window as any).api.vaultSetSessionSecrets({
-                                  sessionId: newSessionId,
-                                  targetUserHost: uh || undefined,
-                                  password: s.password
-                                });
+                              if (p.sessionId) {
+                                setSessions((prev) =>
+                                  prev.map((item) =>
+                                    item.id === p.sessionId
+                                      ? {
+                                          ...item,
+                                          name: s.name || item.name,
+                                          host: s.host || item.host,
+                                          port: s.port || item.port,
+                                          user: s.user || item.user,
+                                          domain: (s as any).domain || (item as any).domain,
+                                        }
+                                      : item
+                                  )
+                                );
+                                if (s.password && (window as any).api?.vaultSetSessionSecrets) {
+                                  const uh = s.user && s.host ? `${s.user}@${s.host}`.trim() : "";
+                                  void (window as any).api.vaultSetSessionSecrets({
+                                    sessionId: p.sessionId,
+                                    targetUserHost: uh || undefined,
+                                    password: s.password,
+                                  });
+                                }
+                                setToast(t("Пароль и параметры хоста обновлены", "Host secrets and settings updated"));
+                              } else {
+                                const newSessionId = newId();
+                                const newS: Session = {
+                                  id: newSessionId,
+                                  name: s.name || "RDP Desktop",
+                                  host: s.host || "127.0.0.1",
+                                  port: s.port || 3389,
+                                  kind: "rdp",
+                                  user: s.user || "",
+                                  domain: (s as any).domain || "",
+                                  group: s.group || "RDP",
+                                  password: s.password,
+                                };
+                                setSessions((prev) => [newS, ...prev]);
+                                void persist([newS, ...sessions]);
+                                if (s.password && (window as any).api?.vaultSetSessionSecrets) {
+                                  const uh = s.user && s.host ? `${s.user}@${s.host}`.trim() : "";
+                                  void (window as any).api.vaultSetSessionSecrets({
+                                    sessionId: newSessionId,
+                                    targetUserHost: uh || undefined,
+                                    password: s.password,
+                                  });
+                                }
+                                setToast(t("Сервер сохранён в список хостов", "Server saved to host list"));
                               }
-                              setToast(t("Сервер сохранён в список хостов", "Server saved to host list"));
                             }}
                           />
                         ) : p.kind === "spice" ? (
