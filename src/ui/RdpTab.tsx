@@ -247,19 +247,20 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (dimensions.width === targetW && dimensions.height === targetH) return;
 
     try {
-      console.log(`[RDP] Requesting remote desktop resize to ${targetW}x${targetH}...`);
+      console.log(`[RDP] Auto-resizing remote desktop to ${targetW}x${targetH}...`);
       sessionRef.current.resize(targetW, targetH);
-      // NOTE: We do NOT mutate canvas.width/height manually here!
-      // In HTML5, setting canvas.width immediately destroys the rendered framebuffer to blank.
-      // Furthermore, if remote server (e.g. Linux xrdp) does not resize, forcing canvas.width
-      // crops the remote desktop image.
-      // The canvas buffer is updated strictly when the server confirms via canvasResizedCallback.
-      // Meanwhile, CSS scaling immediately fits the existing canvas into the new viewport!
+      setDimensions({ width: targetW, height: targetH });
+      if (canvasRef.current) {
+        canvasRef.current.width = targetW;
+        canvasRef.current.height = targetH;
+      }
 
       // Ping remote compositor at intervals to flush graphics frame immediately
-      setTimeout(pingRemoteRepaint, 60);
-      setTimeout(pingRemoteRepaint, 200);
-      setTimeout(pingRemoteRepaint, 500);
+      // without requiring user to wiggle mouse
+      setTimeout(pingRemoteRepaint, 50);
+      setTimeout(pingRemoteRepaint, 150);
+      setTimeout(pingRemoteRepaint, 300);
+      setTimeout(pingRemoteRepaint, 600);
       setTimeout(pingRemoteRepaint, 1000);
     } catch (err) {
       console.warn("[RDP] Remote resize error:", err);
@@ -603,8 +604,29 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   };
 
   const handleRemoteResize = () => {
-    sendGuestResize();
-    setScaleMode("fit");
+    if (!sessionRef.current || !viewportRef.current) return;
+    let targetW = Math.floor(viewportRef.current.clientWidth);
+    let targetH = Math.floor(viewportRef.current.clientHeight);
+    if (targetW < 480 || targetH < 320) return;
+    if (targetW % 4 > 0) targetW -= targetW % 4;
+    if (targetH % 4 > 0) targetH -= targetH % 4;
+    try {
+      console.log(`[RDP] Manual resize trigger to ${targetW}x${targetH}...`);
+      sessionRef.current.resize(targetW, targetH);
+      setDimensions({ width: targetW, height: targetH });
+      if (canvasRef.current) {
+        canvasRef.current.width = targetW;
+        canvasRef.current.height = targetH;
+      }
+      setScaleMode("fit");
+      setTimeout(pingRemoteRepaint, 50);
+      setTimeout(pingRemoteRepaint, 150);
+      setTimeout(pingRemoteRepaint, 300);
+      setTimeout(pingRemoteRepaint, 600);
+      setTimeout(pingRemoteRepaint, 1000);
+    } catch (err) {
+      console.warn("RDP resize error:", err);
+    }
   };
 
   const syncClipboardToRemote = async () => {
@@ -907,6 +929,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
             display: status === "connected" ? "block" : "none",
             width: canvasCssSize.width,
             height: canvasCssSize.height,
+            objectFit: scaleMode === "stretch" ? "fill" : "contain",
             boxShadow: "0 4px 24px rgba(0,0,0,0.6)",
           }}
         />
