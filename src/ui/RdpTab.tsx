@@ -332,7 +332,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     }
   };
 
-  const connectRdp = async (isSeamless = false) => {
+  const connectRdp = async (isSeamless = false, customW?: number, customH?: number) => {
     if (isReconnectingRef.current) return;
     isReconnectingRef.current = true;
 
@@ -344,6 +344,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         setErrorMessage("");
       }
       cleanupSession();
+      if (isSeamless) {
+        // Wait briefly for remote xrdp/server to cleanly unbind previous session
+        await new Promise((r) => setTimeout(r, 600));
+      }
       const api = (window as any).api;
       if (!api?.rdpStartProxy) {
         throw new Error("RDP Proxy API недоступен в Electron");
@@ -369,11 +373,11 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         throw new Error("Canvas элемент не готов");
       }
 
-      // 3. Determine resolution: default to container size or config
+      // 3. Determine resolution: custom or container size or config
       const contW = viewportRef.current?.clientWidth || containerRef.current?.clientWidth || 1280;
       const contH = viewportRef.current?.clientHeight || (containerRef.current ? Math.max(320, containerRef.current.clientHeight - 38) : 720);
-      let targetW = config.desktopwidth || Math.max(480, contW);
-      let targetH = config.desktopheight || Math.max(320, contH);
+      let targetW = customW || (isSeamless ? contW : (config.desktopwidth || Math.max(480, contW)));
+      let targetH = customH || (isSeamless ? contH : (config.desktopheight || Math.max(320, contH)));
       if (targetW % 4 > 0) targetW -= targetW % 4;
       if (targetH % 4 > 0) targetH -= targetH % 4;
 
@@ -381,6 +385,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       // Resolve password from config, cache, or Vault
       const effectivePassword = await resolvePassword();
+      if (!effectivePassword) {
+        setInputPassword("");
+        setShowPasswordModal(true);
+        setStatus("disconnected");
+        setIsAdapting(false);
+        isReconnectingRef.current = false;
+        return;
+      }
 
       // 4. Configure SessionBuilder
       const desktopSize = new DesktopSize(targetW, targetH);
@@ -648,7 +660,29 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   };
 
   const reconnectWithContainerSize = () => {
-    connectRdp(true);
+    void handleFitToWindow();
+  };
+
+  const handleFitToWindow = async () => {
+    setScaleMode("fit");
+    const cont = viewportRef.current;
+    if (!cont) return;
+
+    let targetW = cont.clientWidth;
+    let targetH = cont.clientHeight;
+    if (targetW < 480 || targetH < 320) return;
+    if (targetW % 4 > 0) targetW -= targetW % 4;
+    if (targetH % 4 > 0) targetH -= targetH % 4;
+
+    // Send dynamic resize first (works for Windows RDP with dynamic display)
+    sendGuestResize(targetW, targetH);
+
+    // If resolution differs significantly, adapt physical resolution
+    const diffW = Math.abs(targetW - dimensions.width);
+    const diffH = Math.abs(targetH - dimensions.height);
+    if (diffW >= 8 || diffH >= 8) {
+      await connectRdp(true, targetW, targetH);
+    }
   };
 
   const handleRemoteResize = () => {
@@ -848,8 +882,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               >
                 <button
                   className="btn btn-sm"
-                  onClick={() => setScaleMode("fit")}
-                  title="Пропорционально вписать холст в границы окна"
+                  onClick={handleFitToWindow}
+                  title="Вписать: изменить физическое разрешение удалённого экрана под размер текущего окна/сплита (без чёрных полос и искажений)"
                   style={{
                     padding: "2px 7px",
                     fontSize: 11,
@@ -858,7 +892,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                     color: scaleMode === "fit" ? "#fff" : "inherit",
                   }}
                 >
-                  📐 Вписать
+                  {isAdapting ? "🔄 Вписываем..." : "📐 Вписать"}
                 </button>
                 <button
                   className="btn btn-sm"
@@ -909,21 +943,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                 }}
               >
                 🔑 {activePasswordRef.current ? "Пароль" : "Сохранить пароль"}
-              </button>
-
-              <button
-                className="btn btn-sm"
-                onClick={reconnectWithContainerSize}
-                title="Переподключить RDP под текущий физический размер окна (пароль из Vault подставляется автоматически)"
-                style={{
-                  padding: "3px 8px",
-                  fontSize: 11,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                {isAdapting ? "🔄 Подгонка..." : "🔄 Размер окна"}
               </button>
               <button
                 className="btn btn-sm"
