@@ -223,15 +223,10 @@ async function handleOpenRdpFile(_evt, req) {
     const raw = await fs.readFile(targetPath, "utf8");
     const config = parseRdpConfig(raw);
 
-    const viewerRes = launchRdpViewer(targetPath, config);
-
     return {
       ok: true,
       filePath: targetPath,
-      config,
-      launchedNative: viewerRes.launched,
-      nativeCommand: viewerRes.command,
-      nativeError: viewerRes.error
+      config
     };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
@@ -253,15 +248,10 @@ async function handleOpenRdpContent(_evt, req) {
     const tmpPath = path.join(tmpDir, `dmterm-${safeTitle}-${Date.now()}.rdp`);
     await fs.writeFile(tmpPath, content, "utf8");
 
-    const viewerRes = launchRdpViewer(tmpPath, config);
-
     return {
       ok: true,
       filePath: tmpPath,
-      config,
-      launchedNative: viewerRes.launched,
-      nativeCommand: viewerRes.command,
-      nativeError: viewerRes.error
+      config
     };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };

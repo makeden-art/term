@@ -3343,11 +3343,7 @@ export function App() {
       };
       setTabs((t) => [tab, ...t]);
       setActiveTabId(tab.id);
-      if (res.launchedNative) {
-        setToast(`🚀 Запущено подключение RDP к «${title}»`);
-      } else {
-        setToast(`📄 Файл RDP «${title}» загружен`);
-      }
+      setToast(`🖥️ Открыта встроенная RDP сессия «${title}»`);
     } catch (err: any) {
       setToast(`Ошибка: ${err?.message || err}`);
     }
