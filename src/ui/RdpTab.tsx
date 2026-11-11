@@ -155,16 +155,11 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
   const [errorMessage, setErrorMessage] = useState("");
-  const [scaleMode, setScaleMode] = useState<"fit" | "stretch" | "1:1">("fit");
   const [isAdapting, setIsAdapting] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [inputPassword, setInputPassword] = useState("");
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 720 });
   const lastMousePosRef = useRef<{ x: number; y: number }>({ x: 200, y: 200 });
-  const [canvasCssSize, setCanvasCssSize] = useState<{ width: string; height: string }>({
-    width: "100%",
-    height: "100%",
-  });
   const [savedToast, setSavedToast] = useState(false);
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
   const isReconnectingRef = useRef(false);
@@ -212,48 +207,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     return "";
   }, [config.password, sessionId, username, host]);
 
-  // Update canvas CSS dimensions based on scale mode and container dimensions
-  const updateScaling = useCallback(() => {
-    const cont = viewportRef.current;
-    if (!cont || !dimensions.width || !dimensions.height) return;
-
-    const contW = cont.clientWidth;
-    const contH = cont.clientHeight;
-    if (contW <= 0 || contH <= 0) return;
-
-    const curW = canvasRef.current?.width || dimensions.width || 1280;
-    const curH = canvasRef.current?.height || dimensions.height || 720;
-
-    if (scaleMode === "fit") {
-      // Proportional upscaling / downscaling: stretch up or down to fully fit container
-      const aspect = curW / curH;
-      let targetW = contW;
-      let targetH = Math.round(contW / aspect);
-
-      if (targetH > contH) {
-        targetH = contH;
-        targetW = Math.round(contH * aspect);
-      }
-
-      setCanvasCssSize({
-        width: `${targetW}px`,
-        height: `${targetH}px`,
-      });
-    } else if (scaleMode === "stretch") {
-      // 100% fill container with no black borders
-      setCanvasCssSize({
-        width: `${contW}px`,
-        height: `${contH}px`,
-      });
-    } else {
-      // 1:1 original pixel resolution
-      setCanvasCssSize({
-        width: `${curW}px`,
-        height: `${curH}px`,
-      });
-    }
-  }, [scaleMode, dimensions.width, dimensions.height]);
-
   // Synthetic mouse input ping to wake up remote compositor and trigger redraw
   // without user having to physically wiggle mouse
   const pingRemoteRepaint = useCallback(() => {
@@ -287,12 +240,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     try {
       console.log(`[RDP] Requesting remote desktop resize to ${targetW}x${targetH}...`);
       sessionRef.current.resize(targetW, targetH);
-      // NOTE: We do NOT wipe canvas.width/height manually here!
-      // In HTML5, setting canvas.width immediately erases the framebuffer to solid black.
-      // If the server (e.g. Linux xrdp) does not support live X11 resize, wiping the canvas
-      // causes a permanent black screen.
-      // The canvas buffer is updated only when the server confirms via canvasResizedCallback.
-      // Meanwhile, CSS scaling smoothly resizes the existing canvas with ZERO black screens!
       setTimeout(pingRemoteRepaint, 100);
       setTimeout(pingRemoteRepaint, 300);
     } catch (err) {
@@ -300,23 +247,46 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     }
   }, [pingRemoteRepaint]);
 
-  useEffect(() => {
-    updateScaling();
-  }, [updateScaling]);
-
+  // Auto-adapt physical resolution when container/window size changes
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
 
+    let resizeTimer: any = null;
+
     const ro = new ResizeObserver(() => {
-      updateScaling();
+      if (sessionRef.current && status === "connected" && !isReconnectingRef.current) {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
+          const contW = viewportRef.current.clientWidth;
+          const contH = viewportRef.current.clientHeight;
+          if (contW < 480 || contH < 320) return;
+
+          let targetW = contW;
+          let targetH = contH;
+          if (targetW % 4 > 0) targetW -= targetW % 4;
+          if (targetH % 4 > 0) targetH -= targetH % 4;
+
+          const diffW = Math.abs(targetW - dimensions.width);
+          const diffH = Math.abs(targetH - dimensions.height);
+
+          // If size changed significantly (>= 24px), adapt physical resolution
+          if (diffW >= 24 || diffH >= 24) {
+            console.log(`[RDP] Auto-adapting physical resolution to window size: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
+            sendGuestResize(targetW, targetH);
+            void connectRdp(true, targetW, targetH);
+          }
+        }, 500);
+      }
     });
 
     ro.observe(el);
     return () => {
       ro.disconnect();
+      if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [updateScaling]);
+  }, [status, dimensions.width, dimensions.height, sendGuestResize]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -663,37 +633,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (_) {}
   };
 
-  const reconnectWithContainerSize = () => {
-    void handleFitToWindow();
-  };
-
-  const handleFitToWindow = async () => {
-    setScaleMode("fit");
-    const cont = viewportRef.current;
-    if (!cont) return;
-
-    let targetW = cont.clientWidth;
-    let targetH = cont.clientHeight;
-    if (targetW < 480 || targetH < 320) return;
-    if (targetW % 4 > 0) targetW -= targetW % 4;
-    if (targetH % 4 > 0) targetH -= targetH % 4;
-
-    // Send dynamic resize first (works for Windows RDP with dynamic display)
-    sendGuestResize(targetW, targetH);
-
-    // If resolution differs significantly, adapt physical resolution
-    const diffW = Math.abs(targetW - dimensions.width);
-    const diffH = Math.abs(targetH - dimensions.height);
-    if (diffW >= 8 || diffH >= 8) {
-      await connectRdp(true, targetW, targetH);
-    }
-  };
-
-  const handleRemoteResize = () => {
-    sendGuestResize();
-    setScaleMode("fit");
-  };
-
   const syncClipboardToRemote = async () => {
     if (!sessionRef.current) return;
     try {
@@ -787,16 +726,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     void connectRdp(false);
   };
 
-  const cycleScaleMode = () => {
-    if (scaleMode === "fit") {
-      setScaleMode("stretch");
-    } else if (scaleMode === "stretch") {
-      setScaleMode("1:1");
-    } else {
-      setScaleMode("fit");
-    }
-  };
-
   const isDark = appTheme !== "light";
 
   return (
@@ -857,8 +786,11 @@ export const RdpTab: React.FC<RdpTabProps> = ({
             {host}:{port} {domain ? `(${domain})` : ""}
           </span>
           {status === "connected" && (
-            <span style={{ fontSize: 11, opacity: 0.5 }}>
-              [{dimensions.width}×{dimensions.height}]
+            <span style={{ fontSize: 11, opacity: 0.6, display: "inline-flex", alignItems: "center", gap: 4 }}>
+              {isAdapting && (
+                <span style={{ animation: "spin 0.8s linear infinite", display: "inline-block" }}>🔄</span>
+              )}
+              <span>[{dimensions.width}×{dimensions.height}]</span>
             </span>
           )}
         </div>
@@ -874,59 +806,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               >
                 ⌨️ Ctrl+Alt+Del
               </button>
-              
-              {/* Segmented scale mode controls */}
-              <div
-                style={{
-                  display: "inline-flex",
-                  borderRadius: 4,
-                  overflow: "hidden",
-                  border: isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)",
-                }}
-              >
-                <button
-                  className="btn btn-sm"
-                  onClick={handleFitToWindow}
-                  title="Вписать: изменить физическое разрешение удалённого экрана под размер текущего окна/сплита (без чёрных полос и искажений)"
-                  style={{
-                    padding: "2px 7px",
-                    fontSize: 11,
-                    borderRadius: 0,
-                    backgroundColor: scaleMode === "fit" ? (isDark ? "#1f6feb" : "#0969da") : "transparent",
-                    color: scaleMode === "fit" ? "#fff" : "inherit",
-                  }}
-                >
-                  {isAdapting ? "🔄 Вписываем..." : "📐 Вписать"}
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => setScaleMode("stretch")}
-                  title="Растянуть холст на 100% ширины и высоты окна"
-                  style={{
-                    padding: "2px 7px",
-                    fontSize: 11,
-                    borderRadius: 0,
-                    backgroundColor: scaleMode === "stretch" ? (isDark ? "#1f6feb" : "#0969da") : "transparent",
-                    color: scaleMode === "stretch" ? "#fff" : "inherit",
-                  }}
-                >
-                  ↔️ Растянуть
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => setScaleMode("1:1")}
-                  title="Оригинальный размер 1:1"
-                  style={{
-                    padding: "2px 7px",
-                    fontSize: 11,
-                    borderRadius: 0,
-                    backgroundColor: scaleMode === "1:1" ? (isDark ? "#1f6feb" : "#0969da") : "transparent",
-                    color: scaleMode === "1:1" ? "#fff" : "inherit",
-                  }}
-                >
-                  🔍 1:1
-                </button>
-              </div>
 
               <button
                 className="btn btn-sm"
@@ -1010,17 +889,15 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         </div>
       </div>
 
-      {/* Canvas Viewport */}
+      {/* Canvas Viewport: always 100% width and height */}
       <div
         ref={viewportRef}
         style={{
           flex: 1,
           width: "100%",
           minHeight: 0,
-          overflow: scaleMode === "1:1" ? "auto" : "hidden",
+          overflow: "hidden",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
           position: "relative",
           backgroundColor: "#000",
         }}
@@ -1032,10 +909,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           style={{
             outline: "none",
             display: status === "connected" ? "block" : "none",
-            width: canvasCssSize.width,
-            height: canvasCssSize.height,
-            objectFit: scaleMode === "stretch" ? "fill" : "contain",
-            boxShadow: "0 4px 24px rgba(0,0,0,0.6)",
+            width: "100%",
+            height: "100%",
+            objectFit: "fill",
           }}
         />
 
