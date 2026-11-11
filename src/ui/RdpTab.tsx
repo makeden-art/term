@@ -244,28 +244,21 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (targetW % 4 > 0) targetW -= targetW % 4;
     if (targetH % 4 > 0) targetH -= targetH % 4;
 
-    if (dimensions.width === targetW && dimensions.height === targetH) return;
-
     try {
-      console.log(`[RDP] Auto-resizing remote desktop to ${targetW}x${targetH}...`);
+      console.log(`[RDP] Requesting remote desktop resize to ${targetW}x${targetH}...`);
       sessionRef.current.resize(targetW, targetH);
-      setDimensions({ width: targetW, height: targetH });
-      if (canvasRef.current) {
-        canvasRef.current.width = targetW;
-        canvasRef.current.height = targetH;
-      }
-
-      // Ping remote compositor at intervals to flush graphics frame immediately
-      // without requiring user to wiggle mouse
-      setTimeout(pingRemoteRepaint, 50);
-      setTimeout(pingRemoteRepaint, 150);
+      // NOTE: We do NOT wipe canvas.width/height manually here!
+      // In HTML5, setting canvas.width immediately erases the framebuffer to solid black.
+      // If the server (e.g. Linux xrdp) does not support live X11 resize, wiping the canvas
+      // causes a permanent black screen.
+      // The canvas buffer is updated only when the server confirms via canvasResizedCallback.
+      // Meanwhile, CSS scaling smoothly resizes the existing canvas with ZERO black screens!
+      setTimeout(pingRemoteRepaint, 100);
       setTimeout(pingRemoteRepaint, 300);
-      setTimeout(pingRemoteRepaint, 600);
-      setTimeout(pingRemoteRepaint, 1000);
     } catch (err) {
       console.warn("[RDP] Remote resize error:", err);
     }
-  }, [dimensions.width, dimensions.height, pingRemoteRepaint]);
+  }, [pingRemoteRepaint]);
 
   useEffect(() => {
     updateScaling();
@@ -340,10 +333,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       }
 
       // 3. Determine resolution: default to container size or config
-      const contW = viewportRef.current?.clientWidth || containerRef.current?.clientWidth || 1920;
-      const contH = viewportRef.current?.clientHeight || (containerRef.current ? Math.max(480, containerRef.current.clientHeight - 36) : 1080);
-      let targetW = config.desktopwidth || (contW >= 800 ? contW : 1280);
-      let targetH = config.desktopheight || (contH >= 600 ? contH : 720);
+      const contW = viewportRef.current?.clientWidth || containerRef.current?.clientWidth || 1280;
+      const contH = viewportRef.current?.clientHeight || (containerRef.current ? Math.max(320, containerRef.current.clientHeight - 38) : 720);
+      let targetW = config.desktopwidth || Math.max(480, contW);
+      let targetH = config.desktopheight || Math.max(320, contH);
       if (targetW % 4 > 0) targetW -= targetW % 4;
       if (targetH % 4 > 0) targetH -= targetH % 4;
 
@@ -603,30 +596,13 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (_) {}
   };
 
+  const reconnectWithContainerSize = () => {
+    connectRdp();
+  };
+
   const handleRemoteResize = () => {
-    if (!sessionRef.current || !viewportRef.current) return;
-    let targetW = Math.floor(viewportRef.current.clientWidth);
-    let targetH = Math.floor(viewportRef.current.clientHeight);
-    if (targetW < 480 || targetH < 320) return;
-    if (targetW % 4 > 0) targetW -= targetW % 4;
-    if (targetH % 4 > 0) targetH -= targetH % 4;
-    try {
-      console.log(`[RDP] Manual resize trigger to ${targetW}x${targetH}...`);
-      sessionRef.current.resize(targetW, targetH);
-      setDimensions({ width: targetW, height: targetH });
-      if (canvasRef.current) {
-        canvasRef.current.width = targetW;
-        canvasRef.current.height = targetH;
-      }
-      setScaleMode("fit");
-      setTimeout(pingRemoteRepaint, 50);
-      setTimeout(pingRemoteRepaint, 150);
-      setTimeout(pingRemoteRepaint, 300);
-      setTimeout(pingRemoteRepaint, 600);
-      setTimeout(pingRemoteRepaint, 1000);
-    } catch (err) {
-      console.warn("RDP resize error:", err);
-    }
+    sendGuestResize();
+    setScaleMode("fit");
   };
 
   const syncClipboardToRemote = async () => {
