@@ -3201,7 +3201,22 @@ const {
   handleOpenRdpContent,
   handleLaunchRdpViewer
 } = require("./rdpHandler.cjs");
+const { startRdpProxy, stopRdpProxy } = require("./rdpProxy.cjs");
 
 ipcMain.handle("rdp:openFile", handleOpenRdpFile);
 ipcMain.handle("rdp:openContent", handleOpenRdpContent);
 ipcMain.handle("rdp:launchViewer", handleLaunchRdpViewer);
+ipcMain.handle("rdp:startProxy", async () => {
+  try {
+    return await startRdpProxy();
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("rdp:stopProxy", async (_evt, req) => {
+  try {
+    return stopRdpProxy(req?.proxyId);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});

@@ -1,6 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { Session } from "./models";
 import type { RdpConfig } from "./rdpParser";
+import init, {
+  SessionBuilder,
+  DesktopSize,
+  Extension,
+  DeviceEvent,
+  InputTransaction,
+  ClipboardData,
+  setup,
+} from "ironrdp-wasm";
 
 export type RdpTabProps = {
   paneId?: string;
@@ -17,87 +26,493 @@ export type RdpTabProps = {
   onSaveToSessions?: (session: Partial<Session>) => void;
 };
 
+const SCANCODE_MAP: Record<string, number> = {
+  Escape: 0x01,
+  Digit1: 0x02,
+  Digit2: 0x03,
+  Digit3: 0x04,
+  Digit4: 0x05,
+  Digit5: 0x06,
+  Digit6: 0x07,
+  Digit7: 0x08,
+  Digit8: 0x09,
+  Digit9: 0x0a,
+  Digit0: 0x0b,
+  Minus: 0x0c,
+  Equal: 0x0d,
+  Backspace: 0x0e,
+  Tab: 0x0f,
+  KeyQ: 0x10,
+  KeyW: 0x11,
+  KeyE: 0x12,
+  KeyR: 0x13,
+  KeyT: 0x14,
+  KeyY: 0x15,
+  KeyU: 0x16,
+  KeyI: 0x17,
+  KeyO: 0x18,
+  KeyP: 0x19,
+  BracketLeft: 0x1a,
+  BracketRight: 0x1b,
+  Enter: 0x1c,
+  ControlLeft: 0x1d,
+  KeyA: 0x1e,
+  KeyS: 0x1f,
+  KeyD: 0x20,
+  KeyF: 0x21,
+  KeyG: 0x22,
+  KeyH: 0x23,
+  KeyJ: 0x24,
+  KeyK: 0x25,
+  KeyL: 0x26,
+  Semicolon: 0x27,
+  Quote: 0x28,
+  Backquote: 0x29,
+  ShiftLeft: 0x2a,
+  Backslash: 0x2b,
+  KeyZ: 0x2c,
+  KeyX: 0x2d,
+  KeyC: 0x2e,
+  KeyV: 0x2f,
+  KeyB: 0x30,
+  KeyN: 0x31,
+  KeyM: 0x32,
+  Comma: 0x33,
+  Period: 0x34,
+  Slash: 0x35,
+  ShiftRight: 0x36,
+  NumpadMultiply: 0x37,
+  AltLeft: 0x38,
+  Space: 0x39,
+  CapsLock: 0x3a,
+  F1: 0x3b,
+  F2: 0x3c,
+  F3: 0x3d,
+  F4: 0x3e,
+  F5: 0x3f,
+  F6: 0x40,
+  F7: 0x41,
+  F8: 0x42,
+  F9: 0x43,
+  F10: 0x44,
+  NumLock: 0x45,
+  ScrollLock: 0x46,
+  Numpad7: 0x47,
+  Numpad8: 0x48,
+  Numpad9: 0x49,
+  NumpadSubtract: 0x4a,
+  Numpad4: 0x4b,
+  Numpad5: 0x4c,
+  Numpad6: 0x4d,
+  NumpadAdd: 0x4e,
+  Numpad1: 0x4f,
+  Numpad2: 0x50,
+  Numpad3: 0x51,
+  Numpad0: 0x52,
+  NumpadDecimal: 0x53,
+  F11: 0x57,
+  F12: 0x58,
+  NumpadEnter: 0xe01c,
+  ControlRight: 0xe01d,
+  NumpadDivide: 0xe035,
+  PrintScreen: 0xe037,
+  AltRight: 0xe038,
+  Home: 0xe047,
+  ArrowUp: 0xe048,
+  PageUp: 0xe049,
+  ArrowLeft: 0xe04b,
+  ArrowRight: 0xe04d,
+  End: 0xe04f,
+  ArrowDown: 0xe050,
+  PageDown: 0xe051,
+  Insert: 0xe052,
+  Delete: 0xe053,
+  MetaLeft: 0xe05b,
+  MetaRight: 0xe05c,
+  ContextMenu: 0xe05d,
+  Pause: 0xe11d45,
+};
+
+let wasmInitialized = false;
+
 export const RdpTab: React.FC<RdpTabProps> = ({
   filePath,
   config,
-  launchedNative = false,
-  nativeCommand,
-  nativeError,
   visible,
   appTheme = "dark",
   onClosePane,
+  onCloseGroup,
   onSaveToSessions,
 }) => {
-  const [isLaunching, setIsLaunching] = useState(false);
-  const [launchSuccess, setLaunchSuccess] = useState(launchedNative);
-  const [errorMessage, setErrorMessage] = useState(nativeError || "");
-  const [usedCommand, setUsedCommand] = useState(nativeCommand || "");
-  const [showDetails, setShowDetails] = useState(false);
-  const [savedToast, setSavedToast] = useState(false);
-  const [copiedInstallCmd, setCopiedInstallCmd] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sessionRef = useRef<any>(null);
+  const proxyIdRef = useRef<string | null>(null);
 
-  const handleLaunch = async () => {
-    setIsLaunching(true);
-    setErrorMessage("");
-    try {
-      const api = (window as any).api;
-      if (!api?.rdpLaunchViewer) {
-        setErrorMessage("RDP API не доступен в Electron.");
-        return;
-      }
-      const res = await api.rdpLaunchViewer({
-        filePath,
-        config
-      });
-      if (res?.launched) {
-        setLaunchSuccess(true);
-        setUsedCommand(res.command || "");
-      } else {
-        setErrorMessage(res?.error || "Не удалось запустить RDP клиент.");
-      }
-    } catch (err: any) {
-      setErrorMessage(String(err?.message || err));
-    } finally {
-      setIsLaunching(false);
+  const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [scaleMode, setScaleMode] = useState<"fit" | "1:1">("fit");
+  const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 720 });
+  const [savedToast, setSavedToast] = useState(false);
+  const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
+
+  // Parse destination from config
+  const fullAddr = config.fullAddress || "";
+  let host = fullAddr;
+  let port = 3389;
+  if (fullAddr.includes(":")) {
+    const parts = fullAddr.split(":");
+    host = parts[0] || "127.0.0.1";
+    port = parseInt(parts[1], 10) || 3389;
+  }
+  const username = config.username || "";
+  const password = config.password || "";
+  const domain = config.domain || "";
+  const title = config.title || fullAddr || "RDP Desktop";
+  const destination = `${host}:${port}`;
+
+  const cleanupSession = () => {
+    if (sessionRef.current) {
+      try {
+        sessionRef.current.shutdown();
+      } catch (_) {}
+      sessionRef.current = null;
+    }
+    if (proxyIdRef.current) {
+      const pid = proxyIdRef.current;
+      proxyIdRef.current = null;
+      (window as any).api?.rdpStopProxy?.({ proxyId: pid }).catch(() => {});
     }
   };
 
-  const handleSave = () => {
+  const connectRdp = async () => {
+    cleanupSession();
+    setStatus("connecting");
+    setErrorMessage("");
+
+    try {
+      const api = (window as any).api;
+      if (!api?.rdpStartProxy) {
+        throw new Error("RDP Proxy API недоступен в Electron");
+      }
+
+      // 1. Start local proxy
+      const proxyRes = await api.rdpStartProxy();
+      if (!proxyRes?.ok || !proxyRes?.proxyUrl) {
+        throw new Error(proxyRes?.error || "Не удалось запустить локальный RDP-прокси");
+      }
+      proxyIdRef.current = proxyRes.proxyId;
+
+      // 2. Initialize WASM module
+      if (!wasmInitialized) {
+        await init();
+        try {
+          setup("info");
+        } catch (_) {}
+        wasmInitialized = true;
+      }
+
+      if (!canvasRef.current) {
+        throw new Error("Canvas элемент не готов");
+      }
+
+      // 3. Determine resolution
+      const targetW = config.desktopwidth || 1280;
+      const targetH = config.desktopheight || 720;
+      setDimensions({ width: targetW, height: targetH });
+
+      // 4. Configure SessionBuilder
+      const destination = `${host}:${port}`;
+      const desktopSize = new DesktopSize(targetW, targetH);
+      const enableCredssp = new Extension("enable_credssp", true);
+
+      const builder = new SessionBuilder();
+      builder.username(username || "Administrator");
+      builder.password(password || "");
+      if (domain) {
+        builder.serverDomain(domain);
+      }
+      builder.destination(destination);
+      builder.proxyAddress(proxyRes.proxyUrl);
+      builder.authToken("none");
+      builder.desktopSize(desktopSize);
+      builder.renderCanvas(canvasRef.current);
+      builder.extension(enableCredssp);
+
+      // Mouse cursor styling callback
+      builder.setCursorStyleCallbackContext(canvasRef.current);
+      builder.setCursorStyleCallback((style: string) => {
+        if (canvasRef.current) {
+          canvasRef.current.style.cursor = style || "default";
+        }
+      });
+
+      // Remote clipboard callback
+      builder.remoteClipboardChangedCallback((clipboardData: any) => {
+        try {
+          if (!clipboardData.isEmpty()) {
+            const items = clipboardData.items();
+            for (const it of items) {
+              if (it.mimeType() === "text/plain") {
+                const val = it.value();
+                if (typeof val === "string" && val.length > 0) {
+                  navigator.clipboard.writeText(val).catch(() => {});
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      });
+
+      // Force clipboard update from local to remote
+      builder.forceClipboardUpdateCallback(async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          const data = new ClipboardData();
+          if (text) {
+            data.addText("text/plain", text);
+          }
+          await sessionRef.current?.onClipboardPaste?.(data);
+        } catch (_) {
+          const data = new ClipboardData();
+          await sessionRef.current?.onClipboardPaste?.(data);
+        }
+      });
+
+      // 5. Connect to RDP session
+      const session = await builder.connect();
+      sessionRef.current = session;
+
+      const ds = session.desktopSize();
+      setDimensions({ width: ds.width, height: ds.height });
+      canvasRef.current.width = ds.width;
+      canvasRef.current.height = ds.height;
+      canvasRef.current.focus();
+
+      setStatus("connected");
+
+      // 6. Run the session loop in background
+      session
+        .run()
+        .then((info: any) => {
+          console.log("RDP session ended:", info?.reason?.());
+          cleanupSession();
+          setStatus("disconnected");
+        })
+        .catch((err: any) => {
+          console.error("RDP session run error:", err);
+          cleanupSession();
+          setStatus("error");
+          setErrorMessage(String(err?.message || err));
+        });
+    } catch (err: any) {
+      console.error("RDP connection failure:", err);
+      cleanupSession();
+      setStatus("error");
+      setErrorMessage(String(err?.message || err));
+    }
+  };
+
+  useEffect(() => {
+    void connectRdp();
+    return () => {
+      cleanupSession();
+    };
+  }, [fullAddr, username, password, domain]);
+
+  // Hook canvas inputs
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!sessionRef.current) return;
+      const scancode = SCANCODE_MAP[e.code] ?? null;
+      if (scancode === null) return;
+      try {
+        const event = DeviceEvent.keyPressed(scancode);
+        const tx = new InputTransaction();
+        tx.addEvent(event);
+        sessionRef.current.applyInputs(tx);
+      } catch (_) {}
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!sessionRef.current) return;
+      const scancode = SCANCODE_MAP[e.code] ?? null;
+      if (scancode === null) return;
+      try {
+        const event = DeviceEvent.keyReleased(scancode);
+        const tx = new InputTransaction();
+        tx.addEvent(event);
+        sessionRef.current.applyInputs(tx);
+      } catch (_) {}
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!sessionRef.current) return;
+      try {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        const x = Math.round((e.clientX - rect.left) * scaleX);
+        const y = Math.round((e.clientY - rect.top) * scaleY);
+        const event = DeviceEvent.mouseMove(x, y);
+        const tx = new InputTransaction();
+        tx.addEvent(event);
+        sessionRef.current.applyInputs(tx);
+      } catch (_) {}
+    };
+
+    const handleMouseDown = (e: MouseEvent) => {
+      e.preventDefault();
+      canvas.focus();
+      if (!sessionRef.current) return;
+      try {
+        const event = DeviceEvent.mouseButtonPressed(e.button);
+        const tx = new InputTransaction();
+        tx.addEvent(event);
+        sessionRef.current.applyInputs(tx);
+      } catch (_) {}
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      e.preventDefault();
+      if (!sessionRef.current) return;
+      try {
+        const event = DeviceEvent.mouseButtonReleased(e.button);
+        const tx = new InputTransaction();
+        tx.addEvent(event);
+        sessionRef.current.applyInputs(tx);
+      } catch (_) {}
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (!sessionRef.current) return;
+      try {
+        if (e.deltaY !== 0) {
+          const amount = e.deltaY > 0 ? -1 : 1;
+          const event = DeviceEvent.wheelRotations(true, amount, 1);
+          const tx = new InputTransaction();
+          tx.addEvent(event);
+          sessionRef.current.applyInputs(tx);
+        }
+        if (e.deltaX !== 0) {
+          const amount = e.deltaX > 0 ? -1 : 1;
+          const event = DeviceEvent.wheelRotations(false, amount, 1);
+          const tx = new InputTransaction();
+          tx.addEvent(event);
+          sessionRef.current.applyInputs(tx);
+        }
+      } catch (_) {}
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    canvas.addEventListener("keydown", handleKeyDown);
+    canvas.addEventListener("keyup", handleKeyUp);
+    canvas.addEventListener("mousemove", handleMouseMove);
+    canvas.addEventListener("mousedown", handleMouseDown);
+    canvas.addEventListener("mouseup", handleMouseUp);
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    canvas.addEventListener("contextmenu", handleContextMenu);
+
+    return () => {
+      canvas.removeEventListener("keydown", handleKeyDown);
+      canvas.removeEventListener("keyup", handleKeyUp);
+      canvas.removeEventListener("mousemove", handleMouseMove);
+      canvas.removeEventListener("mousedown", handleMouseDown);
+      canvas.removeEventListener("mouseup", handleMouseUp);
+      canvas.removeEventListener("wheel", handleWheel);
+      canvas.removeEventListener("contextmenu", handleContextMenu);
+    };
+  }, []);
+
+  const sendCtrlAltDel = () => {
+    if (!sessionRef.current) return;
+    try {
+      const tx = new InputTransaction();
+      tx.addEvent(DeviceEvent.keyPressed(0x1d)); // Ctrl
+      tx.addEvent(DeviceEvent.keyPressed(0x38)); // Alt
+      tx.addEvent(DeviceEvent.keyPressed(0xe053)); // Delete
+      tx.addEvent(DeviceEvent.keyReleased(0xe053));
+      tx.addEvent(DeviceEvent.keyReleased(0x38));
+      tx.addEvent(DeviceEvent.keyReleased(0x1d));
+      sessionRef.current.applyInputs(tx);
+    } catch (_) {}
+  };
+
+  const syncClipboardToRemote = async () => {
+    if (!sessionRef.current) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        const data = new ClipboardData();
+        data.addText("text/plain", text);
+        await sessionRef.current.onClipboardPaste(data);
+      }
+    } catch (e) {
+      console.warn("Clipboard sync error:", e);
+    }
+  };
+
+  const toggleFullscreen = () => {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      containerRef.current.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  const handleLaunchExternal = async () => {
+    setIsLaunchingExternal(true);
+    try {
+      const api = (window as any).api;
+      if (api?.rdpLaunchViewer) {
+        await api.rdpLaunchViewer({ filePath, config });
+      }
+    } finally {
+      setIsLaunchingExternal(false);
+    }
+  };
+
+  const handleSaveHost = () => {
     if (!onSaveToSessions) return;
     onSaveToSessions({
-      name: config.title || `RDP ${config.host}`,
-      host: config.host || "127.0.0.1",
-      port: config.port || 3389,
+      name: title,
+      host,
+      port,
+      user: username,
       kind: "rdp",
-      group: "RDP",
-      user: config.user || undefined,
-      password: config.password || undefined,
-      domain: config.domain || undefined,
-    } as any);
+      domain,
+      password,
+    });
     setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2500);
+    setTimeout(() => setSavedToast(false), 3000);
   };
 
-  const isLinux = typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
-  const installCmd = "sudo apt update && sudo apt install freerdp2-x11";
-
-  const handleCopyInstallCmd = () => {
-    navigator.clipboard?.writeText(installCmd);
-    setCopiedInstallCmd(true);
-    setTimeout(() => setCopiedInstallCmd(false), 2500);
-  };
+  const isDark = appTheme !== "light";
 
   return (
     <div
+      ref={containerRef}
       style={{
         display: visible ? "flex" : "none",
         flexDirection: "column",
         width: "100%",
         height: "100%",
-        background: appTheme === "light" ? "#f3f4f6" : "#0a0c10",
-        color: appTheme === "light" ? "#111827" : "#e5e7eb",
-        position: "relative",
+        backgroundColor: isDark ? "#0d1117" : "#f6f8fa",
+        color: isDark ? "#c9d1d9" : "#24292f",
         overflow: "hidden",
+        position: "relative",
       }}
     >
       {/* Top Toolbar */}
@@ -106,132 +521,120 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "5px 12px",
-          background: appTheme === "light" ? "#e5e7eb" : "#161b22",
-          borderBottom: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
-          fontSize: "12px",
+          padding: "6px 12px",
+          backgroundColor: isDark ? "rgba(22, 27, 34, 0.95)" : "rgba(255, 255, 255, 0.95)",
+          borderBottom: isDark ? "1px solid rgba(255,255,255,0.08)" : "1px solid rgba(0,0,0,0.08)",
+          fontSize: 12,
           userSelect: "none",
-          gap: "8px",
           zIndex: 10,
-          flexShrink: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <span
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
             style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "4px",
-              padding: "2px 8px",
-              borderRadius: "4px",
-              fontWeight: 600,
-              fontSize: "11px",
-              background: launchSuccess
-                ? "rgba(34, 197, 94, 0.2)"
-                : errorMessage
-                ? "rgba(239, 68, 68, 0.2)"
-                : "rgba(59, 130, 246, 0.2)",
-              color: launchSuccess
-                ? "#22c55e"
-                : errorMessage
-                ? "#ef4444"
-                : "#60a5fa",
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              backgroundColor:
+                status === "connected"
+                  ? "#2ea44f"
+                  : status === "connecting"
+                  ? "#d29922"
+                  : "#cf222e",
+              boxShadow:
+                status === "connected"
+                  ? "0 0 8px #2ea44f"
+                  : status === "connecting"
+                  ? "0 0 8px #d29922"
+                  : "0 0 8px #cf222e",
             }}
-          >
-            ● {launchSuccess ? "RDP Запущено" : errorMessage ? "Ошибка RDP" : "RDP Готов"}
+          />
+          <span style={{ fontWeight: 600 }}>{title}</span>
+          <span style={{ opacity: 0.65, fontSize: 11 }}>
+            {username ? `${username}@` : ""}
+            {host}:{port} {domain ? `(${domain})` : ""}
           </span>
-
-          <span style={{ fontWeight: 600, color: appTheme === "light" ? "#1f2937" : "#f0f6fc" }}>
-            🖥️ {config.title || "RDP Session"}
-          </span>
-          <span style={{ color: "#8b949e", fontSize: "11px" }}>
-            ({config.host}:{config.port || 3389})
-          </span>
-          {config.user && (
-            <span
-              style={{
-                fontSize: "11px",
-                background: appTheme === "light" ? "#d1d5db" : "#21262d",
-                padding: "1px 6px",
-                borderRadius: "3px",
-                color: "#8b949e"
-              }}
-            >
-              👤 {config.domain ? `${config.domain}\\` : ""}{config.user}
+          {status === "connected" && (
+            <span style={{ fontSize: 11, opacity: 0.5 }}>
+              [{dimensions.width}×{dimensions.height}]
             </span>
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {status === "connected" && (
+            <>
+              <button
+                className="btn btn-sm"
+                onClick={sendCtrlAltDel}
+                title="Отправить комбинацию клавиш Ctrl+Alt+Del"
+                style={{ padding: "3px 8px", fontSize: 11 }}
+              >
+                ⌨️ Ctrl+Alt+Del
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={() => setScaleMode(scaleMode === "fit" ? "1:1" : "fit")}
+                title="Переключить режим масштабирования экрана"
+                style={{ padding: "3px 8px", fontSize: 11 }}
+              >
+                {scaleMode === "fit" ? "🔍 1:1" : "📐 Вписать"}
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={syncClipboardToRemote}
+                title="Передать текст из локального буфера обмена в RDP"
+                style={{ padding: "3px 8px", fontSize: 11 }}
+              >
+                📋 Буфер
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={toggleFullscreen}
+                title="Полноэкранный режим"
+                style={{ padding: "3px 8px", fontSize: 11 }}
+              >
+                🔲 Экран
+              </button>
+            </>
+          )}
+
           <button
-            type="button"
-            onClick={handleLaunch}
-            disabled={isLaunching}
-            style={{
-              padding: "3px 10px",
-              background: "#2563eb",
-              border: "1px solid #1d4ed8",
-              borderRadius: "4px",
-              cursor: "pointer",
-              color: "#ffffff",
-              fontSize: "11px",
-              fontWeight: 600,
-            }}
-            title="Запустить подключение RDP в окне (FreeRDP / mstsc)"
+            className="btn btn-sm"
+            onClick={connectRdp}
+            title="Переподключить RDP сессию"
+            style={{ padding: "3px 8px", fontSize: 11 }}
           >
-            {isLaunching ? "Запуск…" : "🚀 Запустить RDP"}
+            🔄
           </button>
 
           <button
-            type="button"
-            onClick={() => setShowDetails(!showDetails)}
-            style={{
-              padding: "3px 8px",
-              background: showDetails ? "#2563eb" : (appTheme === "light" ? "#ffffff" : "#21262d"),
-              border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
-              borderRadius: "4px",
-              cursor: "pointer",
-              color: showDetails ? "#ffffff" : "inherit",
-              fontSize: "11px",
-            }}
-            title="Показать / скрыть параметры подключения"
+            className="btn btn-sm"
+            onClick={handleLaunchExternal}
+            disabled={isLaunchingExternal}
+            title="Открыть в отдельном нативном клиенте (mstsc на Windows / FreeRDP на Linux)"
+            style={{ padding: "3px 8px", fontSize: 11 }}
           >
-            ℹ️
+            ↗️ Внешнее окно
           </button>
 
           {onSaveToSessions && (
             <button
-              type="button"
-              onClick={handleSave}
-              style={{
-                padding: "3px 8px",
-                background: appTheme === "light" ? "#ffffff" : "#21262d",
-                border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
-                borderRadius: "4px",
-                cursor: "pointer",
-                color: "inherit",
-                fontSize: "11px",
-              }}
-              title="Сохранить подключение в боковую панель серверов"
+              className="btn btn-sm"
+              onClick={handleSaveHost}
+              title="Сохранить подключение в боковую панель хостов"
+              style={{ padding: "3px 8px", fontSize: 11 }}
             >
-              {savedToast ? "✅ Сохранено!" : "💾 В список"}
+              {savedToast ? "✓ Сохранено" : "💾 Сохранить"}
             </button>
           )}
 
           {onClosePane && (
             <button
-              type="button"
+              className="btn btn-sm"
               onClick={onClosePane}
-              style={{
-                padding: "3px 8px",
-                background: "transparent",
-                border: "none",
-                cursor: "pointer",
-                color: "#ef4444",
-                fontSize: "13px",
-                fontWeight: "bold",
-              }}
               title="Закрыть панель"
+              style={{ padding: "3px 6px", fontSize: 11, marginLeft: 4 }}
             >
               ✕
             </button>
@@ -239,263 +642,146 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         </div>
       </div>
 
-      {/* Optional Details Overlay / Banner */}
-      {showDetails && (
-        <div
-          style={{
-            padding: "12px 16px",
-            background: appTheme === "light" ? "#f9fafb" : "#161b22",
-            borderBottom: `1px solid ${appTheme === "light" ? "#e5e7eb" : "#30363d"}`,
-            fontSize: "11px",
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-            gap: "8px",
-            flexShrink: 0,
-          }}
-        >
-          <div>
-            <span style={{ color: "#8b949e" }}>Хост:</span> <b>{config.host}</b>
-          </div>
-          <div>
-            <span style={{ color: "#8b949e" }}>Порт RDP:</span> <b>{config.port || 3389}</b>
-          </div>
-          <div>
-            <span style={{ color: "#8b949e" }}>Пользователь:</span> <b>{config.user || "—"}</b>
-          </div>
-          <div>
-            <span style={{ color: "#8b949e" }}>Домен:</span> <b>{config.domain || "—"}</b>
-          </div>
-          <div>
-            <span style={{ color: "#8b949e" }}>Разрешение:</span>{" "}
-            <b>{config.desktopWidth && config.desktopHeight ? `${config.desktopWidth}x${config.desktopHeight}` : "Авто / Dynamic"}</b>
-          </div>
-          {usedCommand && (
-            <div style={{ gridColumn: "1 / -1" }}>
-              <span style={{ color: "#8b949e" }}>Команда запуска:</span> <code style={{ fontSize: "10px" }}>{usedCommand}</code>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Main Container */}
+      {/* Canvas Viewport */}
       <div
         style={{
           flex: 1,
+          width: "100%",
+          height: "100%",
+          overflow: scaleMode === "1:1" ? "auto" : "hidden",
           display: "flex",
-          justifyContent: "center",
           alignItems: "center",
-          padding: "24px",
-          background: appTheme === "light" ? "#f3f4f6" : "#0d1117",
-          overflow: "auto",
+          justifyContent: "center",
+          position: "relative",
+          backgroundColor: "#000",
         }}
+        onClick={() => canvasRef.current?.focus()}
       >
-        <div
+        <canvas
+          ref={canvasRef}
+          tabIndex={0}
           style={{
-            maxWidth: "560px",
-            width: "100%",
-            background: appTheme === "light" ? "#ffffff" : "#161b22",
-            border: `1px solid ${appTheme === "light" ? "#e5e7eb" : "#30363d"}`,
-            borderRadius: "10px",
-            padding: "24px",
-            boxShadow: "0 10px 25px rgba(0, 0, 0, 0.25)",
-            display: "flex",
-            flexDirection: "column",
-            gap: "16px",
+            outline: "none",
+            display: status === "connected" ? "block" : "none",
+            maxWidth: scaleMode === "fit" ? "100%" : "none",
+            maxHeight: scaleMode === "fit" ? "100%" : "none",
+            objectFit: scaleMode === "fit" ? "contain" : "none",
+            boxShadow: "0 4px 24px rgba(0,0,0,0.6)",
           }}
-        >
-          {/* Card Header */}
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <div
-              style={{
-                width: "48px",
-                height: "48px",
-                borderRadius: "8px",
-                background: "rgba(37, 99, 235, 0.15)",
-                display: "flex",
-                justifyContent: "center",
-                alignItems: "center",
-                fontSize: "24px",
-              }}
-            >
-              🖥️
-            </div>
-            <div>
-              <div style={{ fontSize: "16px", fontWeight: 600, color: appTheme === "light" ? "#111827" : "#f0f6fc" }}>
-                {config.title || "Подключение RDP"}
-              </div>
-              <div style={{ fontSize: "12px", color: "#8b949e" }}>
-                Протокол Remote Desktop Protocol (Windows Server / 10 / 11 / xrdp)
-              </div>
-            </div>
-          </div>
+        />
 
-          {/* Grid Parameters */}
+        {/* Status Overlays */}
+        {status === "connecting" && (
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: "10px",
-              background: appTheme === "light" ? "#f9fafb" : "#0d1117",
-              border: `1px solid ${appTheme === "light" ? "#e5e7eb" : "#21262d"}`,
-              borderRadius: "6px",
-              padding: "12px 14px",
-              fontSize: "12px",
+              position: "absolute",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 12,
+              color: "#8b949e",
             }}
           >
-            <div>
-              <span style={{ color: "#8b949e" }}>Сервер / Хост:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.host}:{config.port || 3389}</div>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                border: "3px solid rgba(255,255,255,0.1)",
+                borderTopColor: "#58a6ff",
+                borderRadius: "50%",
+                animation: "spin 0.8s linear infinite",
+              }}
+            />
+            <div style={{ fontSize: 14 }}>
+              Подключение к RDP <b>{destination}</b>...
             </div>
-            <div>
-              <span style={{ color: "#8b949e" }}>Аутентификация:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px", color: "#60a5fa" }}>NLA / CredSSP / TLS</div>
-            </div>
-            <div>
-              <span style={{ color: "#8b949e" }}>Пользователь:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.user || "Запрос при входе"}</div>
-            </div>
-            <div>
-              <span style={{ color: "#8b949e" }}>Домен:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px" }}>{config.domain || "—"}</div>
-            </div>
-            <div>
-              <span style={{ color: "#8b949e" }}>Буфер обмена:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px", color: "#22c55e" }}>Двунаправленный</div>
-            </div>
-            <div>
-              <span style={{ color: "#8b949e" }}>Разрешение экрана:</span>
-              <div style={{ fontWeight: 600, marginTop: "2px" }}>
-                {config.desktopWidth && config.desktopHeight ? `${config.desktopWidth}x${config.desktopHeight}` : "Динамическое"}
-              </div>
+            <div style={{ fontSize: 12, opacity: 0.7 }}>
+              Инициализация WebAssembly RDP и NLA/CredSSP handshake
             </div>
           </div>
+        )}
 
-          {/* Error Message */}
-          {errorMessage && (
+        {status === "error" && (
+          <div
+            style={{
+              position: "absolute",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 14,
+              padding: 24,
+              maxWidth: 480,
+              textAlign: "center",
+              backgroundColor: "rgba(22, 27, 34, 0.95)",
+              border: "1px solid rgba(248, 81, 73, 0.4)",
+              borderRadius: 8,
+              boxShadow: "0 8px 32px rgba(0,0,0,0.8)",
+            }}
+          >
+            <div style={{ fontSize: 32 }}>⚠️</div>
+            <div style={{ fontSize: 15, fontWeight: 600, color: "#f85149" }}>
+              Не удалось подключиться к RDP
+            </div>
             <div
               style={{
-                fontSize: "12px",
-                color: "#fca5a5",
-                background: "rgba(239, 68, 68, 0.1)",
-                border: "1px solid rgba(239, 68, 68, 0.3)",
-                borderRadius: "6px",
-                padding: "10px 12px",
+                fontSize: 12,
+                color: "#c9d1d9",
+                backgroundColor: "rgba(0,0,0,0.3)",
+                padding: "8px 12px",
+                borderRadius: 4,
+                fontFamily: "monospace",
+                wordBreak: "break-word",
+                maxHeight: 120,
+                overflowY: "auto",
               }}
             >
-              ⚠️ {errorMessage}
+              {errorMessage || "Ошибка протокола или отказ сервера"}
             </div>
-          )}
-
-          {/* Linux FreeRDP Hint */}
-          {isLinux && errorMessage && (
-            <div
-              style={{
-                fontSize: "11px",
-                background: "rgba(234, 179, 8, 0.1)",
-                border: "1px solid rgba(234, 179, 8, 0.3)",
-                borderRadius: "6px",
-                padding: "10px 12px",
-                color: "#fbbf24",
-                display: "flex",
-                flexDirection: "column",
-                gap: "6px",
-              }}
-            >
-              <div>💡 <b>Для работы RDP в Linux требуется пакет FreeRDP:</b></div>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  background: "rgba(0, 0, 0, 0.3)",
-                  padding: "4px 8px",
-                  borderRadius: "4px",
-                  fontFamily: "monospace",
-                }}
-              >
-                <span>{installCmd}</span>
-                <button
-                  type="button"
-                  onClick={handleCopyInstallCmd}
-                  style={{
-                    background: "#2563eb",
-                    border: "none",
-                    borderRadius: "3px",
-                    color: "#fff",
-                    fontSize: "10px",
-                    padding: "2px 8px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {copiedInstallCmd ? "✓ Скопировано" : "Копировать"}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Launch Success Status */}
-          {launchSuccess && (
-            <div
-              style={{
-                fontSize: "12px",
-                color: "#86efac",
-                background: "rgba(34, 197, 94, 0.1)",
-                border: "1px solid rgba(34, 197, 94, 0.3)",
-                borderRadius: "6px",
-                padding: "10px 12px",
-                textAlign: "center",
-              }}
-            >
-              🚀 Подключение RDP активно в нативном графическом окне.
-            </div>
-          )}
-
-          {/* Action Buttons */}
-          <div style={{ display: "flex", gap: "10px", marginTop: "4px" }}>
-            <button
-              type="button"
-              onClick={handleLaunch}
-              disabled={isLaunching}
-              style={{
-                flex: 1,
-                padding: "10px 16px",
-                background: "#2563eb",
-                color: "#ffffff",
-                border: "none",
-                borderRadius: "6px",
-                cursor: "pointer",
-                fontSize: "13px",
-                fontWeight: 600,
-                display: "flex",
-                justifyContent: "center",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              {isLaunching ? "Запуск RDP…" : "🚀 Запустить сессию RDP"}
-            </button>
-
-            {onSaveToSessions && (
-              <button
-                type="button"
-                onClick={handleSave}
-                style={{
-                  padding: "10px 16px",
-                  background: appTheme === "light" ? "#ffffff" : "#21262d",
-                  color: "inherit",
-                  border: `1px solid ${appTheme === "light" ? "#d1d5db" : "#30363d"}`,
-                  borderRadius: "6px",
-                  cursor: "pointer",
-                  fontSize: "13px",
-                  fontWeight: 500,
-                }}
-              >
-                {savedToast ? "✅ Сохранено" : "💾 В хосты"}
+            <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
+              <button className="btn" onClick={connectRdp} style={{ padding: "6px 16px" }}>
+                🔄 Повторить попытку
               </button>
-            )}
+              <button className="btn" onClick={handleLaunchExternal} style={{ padding: "6px 16px" }}>
+                ↗️ Открыть во внешнем клиенте
+              </button>
+            </div>
           </div>
-        </div>
+        )}
+
+        {status === "disconnected" && (
+          <div
+            style={{
+              position: "absolute",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 12,
+              padding: 24,
+              backgroundColor: "rgba(22, 27, 34, 0.95)",
+              border: "1px solid rgba(255,255,255,0.1)",
+              borderRadius: 8,
+            }}
+          >
+            <div style={{ fontSize: 24 }}>🔌</div>
+            <div style={{ fontSize: 14, color: "#c9d1d9" }}>
+              Сессия RDP завершена
+            </div>
+            <button className="btn" onClick={connectRdp} style={{ padding: "6px 16px" }}>
+              🔄 Подключиться снова
+            </button>
+          </div>
+        )}
       </div>
+
+      <style>{`
+        @keyframes spin {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
+        }
+      `}</style>
     </div>
   );
 };
