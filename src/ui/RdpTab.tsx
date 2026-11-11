@@ -153,6 +153,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
   const [errorMessage, setErrorMessage] = useState("");
   const [scaleMode, setScaleMode] = useState<"fit" | "stretch" | "1:1">("fit");
+  const [autoResizeGuest, setAutoResizeGuest] = useState(true);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 720 });
   const [canvasCssSize, setCanvasCssSize] = useState<{ width: string; height: string }>({
     width: "100%",
@@ -215,6 +216,32 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     }
   }, [scaleMode, dimensions.width, dimensions.height]);
 
+  // Send guest physical resize command via RDP Display Update channel
+  const sendGuestResize = useCallback((w?: number, h?: number) => {
+    if (!sessionRef.current || !viewportRef.current) return;
+    let targetW = Math.floor(w || viewportRef.current.clientWidth);
+    let targetH = Math.floor(h || viewportRef.current.clientHeight);
+
+    if (targetW < 480 || targetH < 320) return;
+
+    if (targetW % 4 > 0) targetW -= targetW % 4;
+    if (targetH % 4 > 0) targetH -= targetH % 4;
+
+    if (dimensions.width === targetW && dimensions.height === targetH) return;
+
+    try {
+      console.log(`[RDP] Auto-resizing remote desktop to ${targetW}x${targetH}...`);
+      sessionRef.current.resize(targetW, targetH);
+      setDimensions({ width: targetW, height: targetH });
+      if (canvasRef.current) {
+        canvasRef.current.width = targetW;
+        canvasRef.current.height = targetH;
+      }
+    } catch (err) {
+      console.warn("[RDP] Remote resize error:", err);
+    }
+  }, [dimensions.width, dimensions.height]);
+
   useEffect(() => {
     updateScaling();
   }, [updateScaling]);
@@ -222,12 +249,25 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
+
+    let resizeTimer: any = null;
+
     const ro = new ResizeObserver(() => {
       updateScaling();
+      if (autoResizeGuest && sessionRef.current && status === "connected") {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          sendGuestResize();
+        }, 200);
+      }
     });
+
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [updateScaling]);
+    return () => {
+      ro.disconnect();
+      if (resizeTimer) clearTimeout(resizeTimer);
+    };
+  }, [updateScaling, autoResizeGuest, status, sendGuestResize]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -276,7 +316,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       // 3. Determine resolution: default to container size or config
       const contW = viewportRef.current?.clientWidth || containerRef.current?.clientWidth || 1920;
-      const contH = viewportRef.current?.clientHeight || containerRef.current?.clientHeight || 1080;
+      const contH = viewportRef.current?.clientHeight || (containerRef.current ? Math.max(480, containerRef.current.clientHeight - 36) : 1080);
       let targetW = config.desktopwidth || (contW >= 800 ? contW : 1280);
       let targetH = config.desktopheight || (contH >= 600 ? contH : 720);
       if (targetW % 4 > 0) targetW -= targetW % 4;
@@ -367,6 +407,13 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       canvasRef.current.focus();
 
       setStatus("connected");
+
+      // Auto-trigger guest resize on initial connection
+      setTimeout(() => {
+        if (autoResizeGuest) {
+          sendGuestResize();
+        }
+      }, 250);
 
       // 6. Run the session loop in background
       session
@@ -531,7 +578,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (!sessionRef.current || !viewportRef.current) return;
     let w = viewportRef.current.clientWidth;
     let h = viewportRef.current.clientHeight;
-    if (w < 640 || h < 480) return;
+    if (w < 480 || h < 320) return;
     if (w % 4 > 0) w -= w % 4;
     if (h % 4 > 0) h -= h % 4;
     try {
@@ -541,6 +588,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         canvasRef.current.width = w;
         canvasRef.current.height = h;
       }
+      setScaleMode("fit");
     } catch (err) {
       console.warn("RDP resize error:", err);
     }
@@ -628,7 +676,11 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "6px 12px",
+          padding: "4px 10px",
+          height: 38,
+          minHeight: 38,
+          boxSizing: "border-box",
+          flexShrink: 0,
           backgroundColor: isDark ? "rgba(22, 27, 34, 0.95)" : "rgba(255, 255, 255, 0.95)",
           borderBottom: isDark ? "1px solid rgba(255,255,255,0.08)" : "1px solid rgba(0,0,0,0.08)",
           fontSize: 12,
@@ -679,21 +731,82 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               >
                 ⌨️ Ctrl+Alt+Del
               </button>
+              
+              {/* Segmented scale mode controls */}
+              <div
+                style={{
+                  display: "inline-flex",
+                  borderRadius: 4,
+                  overflow: "hidden",
+                  border: isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)",
+                }}
+              >
+                <button
+                  className="btn btn-sm"
+                  onClick={() => setScaleMode("fit")}
+                  title="Пропорционально вписать холст в границы окна"
+                  style={{
+                    padding: "2px 7px",
+                    fontSize: 11,
+                    borderRadius: 0,
+                    backgroundColor: scaleMode === "fit" ? (isDark ? "#1f6feb" : "#0969da") : "transparent",
+                    color: scaleMode === "fit" ? "#fff" : "inherit",
+                  }}
+                >
+                  📐 Вписать
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => setScaleMode("stretch")}
+                  title="Растянуть холст на 100% ширины и высоты окна"
+                  style={{
+                    padding: "2px 7px",
+                    fontSize: 11,
+                    borderRadius: 0,
+                    backgroundColor: scaleMode === "stretch" ? (isDark ? "#1f6feb" : "#0969da") : "transparent",
+                    color: scaleMode === "stretch" ? "#fff" : "inherit",
+                  }}
+                >
+                  ↔️ Растянуть
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => setScaleMode("1:1")}
+                  title="Оригинальный размер 1:1"
+                  style={{
+                    padding: "2px 7px",
+                    fontSize: 11,
+                    borderRadius: 0,
+                    backgroundColor: scaleMode === "1:1" ? (isDark ? "#1f6feb" : "#0969da") : "transparent",
+                    color: scaleMode === "1:1" ? "#fff" : "inherit",
+                  }}
+                >
+                  🔍 1:1
+                </button>
+              </div>
+
               <button
                 className="btn btn-sm"
-                onClick={cycleScaleMode}
-                title="Переключить режим масштабирования: Вписать / Растянуть / 1:1"
-                style={{ padding: "3px 8px", fontSize: 11 }}
+                onClick={() => {
+                  const next = !autoResizeGuest;
+                  setAutoResizeGuest(next);
+                  if (next) {
+                    sendGuestResize();
+                    setScaleMode("fit");
+                  }
+                }}
+                title="Автоматически изменять физическое разрешение удалённого стола при изменении размеров окна терминала или сплитов"
+                style={{
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  backgroundColor: autoResizeGuest ? (isDark ? "rgba(31, 111, 235, 0.25)" : "rgba(9, 105, 218, 0.15)") : "transparent",
+                  color: autoResizeGuest ? (isDark ? "#58a6ff" : "#0969da") : "inherit",
+                  border: autoResizeGuest
+                    ? (isDark ? "1px solid #388bfd" : "1px solid #0969da")
+                    : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
+                }}
               >
-                {scaleMode === "fit" ? "📐 Вписать" : scaleMode === "stretch" ? "↔️ Растянуть" : "🔍 1:1"}
-              </button>
-              <button
-                className="btn btn-sm"
-                onClick={handleRemoteResize}
-                title="Изменить физическое разрешение удалённого рабочего стола под размер окна"
-                style={{ padding: "3px 8px", fontSize: 11 }}
-              >
-                🖥️ Авто-размер
+                🖥️ {autoResizeGuest ? "Авто-размер: ВКЛ" : "Авто-размер: ВЫКЛ"}
               </button>
               <button
                 className="btn btn-sm"
@@ -763,7 +876,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         style={{
           flex: 1,
           width: "100%",
-          height: "100%",
+          minHeight: 0,
           overflow: scaleMode === "1:1" ? "auto" : "hidden",
           display: "flex",
           alignItems: "center",
