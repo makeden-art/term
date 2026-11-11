@@ -1571,6 +1571,19 @@ export function App() {
         return;
       }
       if (session.kind === "rdp") {
+        let password = session.password || "";
+        if (!password && session.id && (window as any).api?.vaultGetSessionSecrets) {
+          try {
+            const targetUH = session.user && session.host ? `${session.user}@${session.host}`.trim() : "";
+            const secRes = await (window as any).api.vaultGetSessionSecrets({
+              sessionId: session.id,
+              targetUserHost: targetUH || undefined
+            });
+            if (secRes?.ok && secRes.secrets?.password) {
+              password = secRes.secrets.password;
+            }
+          } catch (_) {}
+        }
         const ptyId = newId();
         const tab: Tab = {
           id: newId(),
@@ -1580,12 +1593,12 @@ export function App() {
             title: session.name || session.host,
             sessionId: session.id,
             kind: "rdp",
-            session,
+            session: { ...session, password },
             rdpConfig: {
               fullAddress: `${session.host}:${session.port || 3389}`,
               username: session.user || "",
               domain: (session as any).domain || "",
-              password: session.password || "",
+              password,
               title: session.name || session.host
             }
           }]
@@ -6360,6 +6373,7 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                         {p.kind === "rdp" ? (
                           <RdpTab
                             paneId={p.ptyId}
+                            sessionId={p.sessionId || p.session?.id}
                             filePath={p.rdpFilePath}
                             config={p.rdpConfig || {
                               fullAddress: `${p.session?.host || "127.0.0.1"}:${p.session?.port || 3389}`,
@@ -6377,8 +6391,9 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                             onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
                             onCloseGroup={() => forceCloseTab(activeTabId!)}
                             onSaveToSessions={(s) => {
+                              const newSessionId = newId();
                               const newS: Session = {
-                                id: newId(),
+                                id: newSessionId,
                                 name: s.name || "RDP Desktop",
                                 host: s.host || "127.0.0.1",
                                 port: s.port || 3389,
@@ -6390,6 +6405,14 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                               };
                               setSessions((prev) => [newS, ...prev]);
                               void persist([newS, ...sessions]);
+                              if (s.password && (window as any).api?.vaultSetSessionSecrets) {
+                                const uh = s.user && s.host ? `${s.user}@${s.host}`.trim() : "";
+                                void (window as any).api.vaultSetSessionSecrets({
+                                  sessionId: newSessionId,
+                                  targetUserHost: uh || undefined,
+                                  password: s.password
+                                });
+                              }
                               setToast(t("Сервер сохранён в список хостов", "Server saved to host list"));
                             }}
                           />
