@@ -155,6 +155,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [scaleMode, setScaleMode] = useState<"fit" | "stretch" | "1:1">("fit");
   const [autoResizeGuest, setAutoResizeGuest] = useState(true);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 720 });
+  const lastMousePosRef = useRef<{ x: number; y: number }>({ x: 200, y: 200 });
   const [canvasCssSize, setCanvasCssSize] = useState<{ width: string; height: string }>({
     width: "100%",
     height: "100%",
@@ -186,9 +187,12 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     const contH = cont.clientHeight;
     if (contW <= 0 || contH <= 0) return;
 
+    const curW = canvasRef.current?.width || dimensions.width || 1280;
+    const curH = canvasRef.current?.height || dimensions.height || 720;
+
     if (scaleMode === "fit") {
       // Proportional upscaling / downscaling: stretch up or down to fully fit container
-      const aspect = dimensions.width / dimensions.height;
+      const aspect = curW / curH;
       let targetW = contW;
       let targetH = Math.round(contW / aspect);
 
@@ -210,11 +214,24 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } else {
       // 1:1 original pixel resolution
       setCanvasCssSize({
-        width: `${dimensions.width}px`,
-        height: `${dimensions.height}px`,
+        width: `${curW}px`,
+        height: `${curH}px`,
       });
     }
   }, [scaleMode, dimensions.width, dimensions.height]);
+
+  // Synthetic mouse input ping to wake up remote compositor and trigger redraw
+  // without user having to physically wiggle mouse
+  const pingRemoteRepaint = useCallback(() => {
+    if (!sessionRef.current) return;
+    try {
+      const pos = lastMousePosRef.current || { x: 200, y: 200 };
+      const event = DeviceEvent.mouseMove(pos.x, pos.y);
+      const tx = new InputTransaction();
+      tx.addEvent(event);
+      sessionRef.current.applyInputs(tx);
+    } catch (_) {}
+  }, []);
 
   // Send guest physical resize command via RDP Display Update channel
   const sendGuestResize = useCallback((w?: number, h?: number) => {
@@ -230,17 +247,24 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (dimensions.width === targetW && dimensions.height === targetH) return;
 
     try {
-      console.log(`[RDP] Auto-resizing remote desktop to ${targetW}x${targetH}...`);
+      console.log(`[RDP] Requesting remote desktop resize to ${targetW}x${targetH}...`);
       sessionRef.current.resize(targetW, targetH);
-      setDimensions({ width: targetW, height: targetH });
-      if (canvasRef.current) {
-        canvasRef.current.width = targetW;
-        canvasRef.current.height = targetH;
-      }
+      // NOTE: We do NOT mutate canvas.width/height manually here!
+      // In HTML5, setting canvas.width immediately destroys the rendered framebuffer to blank.
+      // Furthermore, if remote server (e.g. Linux xrdp) does not resize, forcing canvas.width
+      // crops the remote desktop image.
+      // The canvas buffer is updated strictly when the server confirms via canvasResizedCallback.
+      // Meanwhile, CSS scaling immediately fits the existing canvas into the new viewport!
+
+      // Ping remote compositor at intervals to flush graphics frame immediately
+      setTimeout(pingRemoteRepaint, 60);
+      setTimeout(pingRemoteRepaint, 200);
+      setTimeout(pingRemoteRepaint, 500);
+      setTimeout(pingRemoteRepaint, 1000);
     } catch (err) {
       console.warn("[RDP] Remote resize error:", err);
     }
-  }, [dimensions.width, dimensions.height]);
+  }, [dimensions.width, dimensions.height, pingRemoteRepaint]);
 
   useEffect(() => {
     updateScaling();
@@ -347,11 +371,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           const rw = Number(w);
           const rh = Number(h);
           if (rw > 0 && rh > 0) {
+            console.log(`[RDP] Remote server confirmed resize to ${rw}x${rh}`);
             setDimensions({ width: rw, height: rh });
-            if (canvasRef.current) {
+            if (canvasRef.current && (canvasRef.current.width !== rw || canvasRef.current.height !== rh)) {
               canvasRef.current.width = rw;
               canvasRef.current.height = rh;
             }
+            setTimeout(pingRemoteRepaint, 50);
+            setTimeout(pingRemoteRepaint, 200);
           }
         });
       } catch (_) {}
@@ -486,6 +513,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         const scaleY = canvas.height / rect.height;
         const x = Math.round((e.clientX - rect.left) * scaleX);
         const y = Math.round((e.clientY - rect.top) * scaleY);
+        lastMousePosRef.current = { x, y };
         const event = DeviceEvent.mouseMove(x, y);
         const tx = new InputTransaction();
         tx.addEvent(event);
@@ -575,23 +603,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   };
 
   const handleRemoteResize = () => {
-    if (!sessionRef.current || !viewportRef.current) return;
-    let w = viewportRef.current.clientWidth;
-    let h = viewportRef.current.clientHeight;
-    if (w < 480 || h < 320) return;
-    if (w % 4 > 0) w -= w % 4;
-    if (h % 4 > 0) h -= h % 4;
-    try {
-      sessionRef.current.resize(w, h);
-      setDimensions({ width: w, height: h });
-      if (canvasRef.current) {
-        canvasRef.current.width = w;
-        canvasRef.current.height = h;
-      }
-      setScaleMode("fit");
-    } catch (err) {
-      console.warn("RDP resize error:", err);
-    }
+    sendGuestResize();
+    setScaleMode("fit");
   };
 
   const syncClipboardToRemote = async () => {
