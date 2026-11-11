@@ -156,6 +156,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
   const [errorMessage, setErrorMessage] = useState("");
   const [scaleMode, setScaleMode] = useState<"fit" | "stretch" | "1:1">("fit");
+  const [autoAdapt, setAutoAdapt] = useState(true);
+  const [isAdapting, setIsAdapting] = useState(false);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 720 });
   const lastMousePosRef = useRef<{ x: number; y: number }>({ x: 200, y: 200 });
   const [canvasCssSize, setCanvasCssSize] = useState<{ width: string; height: string }>({
@@ -257,10 +259,16 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (!sessionRef.current) return;
     try {
       const pos = lastMousePosRef.current || { x: 200, y: 200 };
-      const event = DeviceEvent.mouseMove(pos.x, pos.y);
-      const tx = new InputTransaction();
-      tx.addEvent(event);
-      sessionRef.current.applyInputs(tx);
+      const jitterX = pos.x > 5 ? pos.x - 1 : pos.x + 1;
+      const event1 = DeviceEvent.mouseMove(jitterX, pos.y);
+      const tx1 = new InputTransaction();
+      tx1.addEvent(event1);
+      sessionRef.current.applyInputs(tx1);
+
+      const event2 = DeviceEvent.mouseMove(pos.x, pos.y);
+      const tx2 = new InputTransaction();
+      tx2.addEvent(event2);
+      sessionRef.current.applyInputs(tx2);
     } catch (_) {}
   }, []);
 
@@ -299,15 +307,42 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     const el = viewportRef.current;
     if (!el) return;
 
+    let resizeTimer: any = null;
+
     const ro = new ResizeObserver(() => {
       updateScaling();
+
+      if (autoAdapt && sessionRef.current && status === "connected" && !isReconnectingRef.current) {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
+          const contW = viewportRef.current.clientWidth;
+          const contH = viewportRef.current.clientHeight;
+          if (contW < 480 || contH < 320) return;
+
+          let targetW = contW;
+          let targetH = contH;
+          if (targetW % 4 > 0) targetW -= targetW % 4;
+          if (targetH % 4 > 0) targetH -= targetH % 4;
+
+          const diffW = Math.abs(targetW - dimensions.width);
+          const diffH = Math.abs(targetH - dimensions.height);
+
+          // If size changed significantly (>= 40px), seamlessly adapt physical resolution!
+          if (diffW >= 40 || diffH >= 40) {
+            console.log(`[RDP] Auto-adapting physical resolution on resize: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
+            void connectRdp(true);
+          }
+        }, 800);
+      }
     });
 
     ro.observe(el);
     return () => {
       ro.disconnect();
+      if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [updateScaling]);
+  }, [updateScaling, autoAdapt, status, dimensions.width, dimensions.height]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -328,7 +363,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     isReconnectingRef.current = true;
 
     try {
-      if (!isSeamless) {
+      if (isSeamless) {
+        setIsAdapting(true);
+      } else {
         setStatus("connecting");
         setErrorMessage("");
       }
@@ -458,10 +495,16 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       setStatus("connected");
 
+      // Auto-ping remote compositor to render dirty rects immediately without needing mouse wiggles
+      setTimeout(pingRemoteRepaint, 100);
+      setTimeout(pingRemoteRepaint, 250);
+      setTimeout(pingRemoteRepaint, 500);
+      setTimeout(pingRemoteRepaint, 1000);
+
       // Trigger guest resize if supported by server (Windows RDP Dynamic Display)
       setTimeout(() => {
         sendGuestResize();
-      }, 250);
+      }, 300);
 
       // 6. Run the session loop in background
       session
@@ -487,6 +530,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       setStatus("error");
       setErrorMessage(String(err?.message || err));
     } finally {
+      setIsAdapting(false);
       isReconnectingRef.current = false;
     }
   };
@@ -832,17 +876,32 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
               <button
                 className="btn btn-sm"
-                onClick={reconnectWithContainerSize}
-                title="Переподключить RDP под текущий физический размер окна (пароль из Vault подставляется автоматически, без повторного ввода)"
+                onClick={() => {
+                  const next = !autoAdapt;
+                  setAutoAdapt(next);
+                  if (next) {
+                    void connectRdp(true);
+                  }
+                }}
+                title={
+                  autoAdapt
+                    ? "Автоматическая подгонка разрешения ВКЛ: терминал сам переподключает сессию под точный размер окна при изменении сплитов (нажмите, чтобы отключить)"
+                    : "Автоматическая подгонка разрешения ВЫКЛ: нажмите, чтобы включить автоматическую адаптацию под размер окна"
+                }
                 style={{
                   padding: "3px 8px",
                   fontSize: 11,
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 4,
+                  backgroundColor: autoAdapt ? (isDark ? "rgba(31, 111, 235, 0.25)" : "rgba(9, 105, 218, 0.15)") : "transparent",
+                  color: autoAdapt ? (isDark ? "#58a6ff" : "#0969da") : "inherit",
+                  border: autoAdapt
+                    ? (isDark ? "1px solid #388bfd" : "1px solid #0969da")
+                    : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
                 }}
               >
-                🔄 Размер окна
+                {isAdapting ? "🔄 Подгонка..." : autoAdapt ? "🖥️ Авто-размер: ВКЛ" : "🖥️ Авто-размер: ВЫКЛ"}
               </button>
               <button
                 className="btn btn-sm"
