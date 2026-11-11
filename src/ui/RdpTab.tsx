@@ -162,6 +162,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   });
   const [savedToast, setSavedToast] = useState(false);
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
+  const isReconnectingRef = useRef(false);
 
   // Parse destination from config
   const fullAddr = config.fullAddress || "";
@@ -272,11 +273,28 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
     const ro = new ResizeObserver(() => {
       updateScaling();
-      if (autoResizeGuest && sessionRef.current && status === "connected") {
+      if (autoResizeGuest && sessionRef.current && status === "connected" && !isReconnectingRef.current) {
         if (resizeTimer) clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-          sendGuestResize();
-        }, 200);
+          if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
+          const contW = viewportRef.current.clientWidth;
+          const contH = viewportRef.current.clientHeight;
+          if (contW < 480 || contH < 320) return;
+
+          let targetW = contW;
+          let targetH = contH;
+          if (targetW % 4 > 0) targetW -= targetW % 4;
+          if (targetH % 4 > 0) targetH -= targetH % 4;
+
+          const diffW = Math.abs(targetW - dimensions.width);
+          const diffH = Math.abs(targetH - dimensions.height);
+
+          // If size changed significantly (>= 40px), seamlessly adapt physical resolution!
+          if (diffW >= 40 || diffH >= 40) {
+            console.log(`[RDP] Auto-adapting physical resolution on resize: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
+            connectRdp(true);
+          }
+        }, 750);
       }
     });
 
@@ -285,7 +303,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       ro.disconnect();
       if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [updateScaling, autoResizeGuest, status, sendGuestResize]);
+  }, [updateScaling, autoResizeGuest, status, dimensions.width, dimensions.height]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -301,12 +319,16 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     }
   };
 
-  const connectRdp = async () => {
-    cleanupSession();
-    setStatus("connecting");
-    setErrorMessage("");
+  const connectRdp = async (isSeamless = false) => {
+    if (isReconnectingRef.current) return;
+    isReconnectingRef.current = true;
 
     try {
+      if (!isSeamless) {
+        setStatus("connecting");
+        setErrorMessage("");
+      }
+      cleanupSession();
       const api = (window as any).api;
       if (!api?.rdpStartProxy) {
         throw new Error("RDP Proxy API недоступен в Electron");
@@ -442,19 +464,25 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         .then((info: any) => {
           console.log("RDP session ended:", info?.reason?.());
           cleanupSession();
-          setStatus("disconnected");
+          if (!isReconnectingRef.current) {
+            setStatus("disconnected");
+          }
         })
         .catch((err: any) => {
           console.error("RDP session run error:", err);
           cleanupSession();
-          setStatus("error");
-          setErrorMessage(String(err?.message || err));
+          if (!isReconnectingRef.current) {
+            setStatus("error");
+            setErrorMessage(String(err?.message || err));
+          }
         });
     } catch (err: any) {
       console.error("RDP connection failure:", err);
       cleanupSession();
       setStatus("error");
       setErrorMessage(String(err?.message || err));
+    } finally {
+      isReconnectingRef.current = false;
     }
   };
 
@@ -597,7 +625,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   };
 
   const reconnectWithContainerSize = () => {
-    connectRdp();
+    connectRdp(true);
   };
 
   const handleRemoteResize = () => {
