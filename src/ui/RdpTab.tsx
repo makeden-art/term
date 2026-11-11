@@ -156,8 +156,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("connecting");
   const [errorMessage, setErrorMessage] = useState("");
   const [scaleMode, setScaleMode] = useState<"fit" | "stretch" | "1:1">("fit");
-  const [autoAdapt, setAutoAdapt] = useState(true);
   const [isAdapting, setIsAdapting] = useState(false);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [inputPassword, setInputPassword] = useState("");
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 720 });
   const lastMousePosRef = useRef<{ x: number; y: number }>({ x: 200, y: 200 });
   const [canvasCssSize, setCanvasCssSize] = useState<{ width: string; height: string }>({
@@ -307,42 +308,15 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     const el = viewportRef.current;
     if (!el) return;
 
-    let resizeTimer: any = null;
-
     const ro = new ResizeObserver(() => {
       updateScaling();
-
-      if (autoAdapt && sessionRef.current && status === "connected" && !isReconnectingRef.current) {
-        if (resizeTimer) clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
-          const contW = viewportRef.current.clientWidth;
-          const contH = viewportRef.current.clientHeight;
-          if (contW < 480 || contH < 320) return;
-
-          let targetW = contW;
-          let targetH = contH;
-          if (targetW % 4 > 0) targetW -= targetW % 4;
-          if (targetH % 4 > 0) targetH -= targetH % 4;
-
-          const diffW = Math.abs(targetW - dimensions.width);
-          const diffH = Math.abs(targetH - dimensions.height);
-
-          // If size changed significantly (>= 40px), seamlessly adapt physical resolution!
-          if (diffW >= 40 || diffH >= 40) {
-            console.log(`[RDP] Auto-adapting physical resolution on resize: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
-            void connectRdp(true);
-          }
-        }, 800);
-      }
     });
 
     ro.observe(el);
     return () => {
       ro.disconnect();
-      if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [updateScaling, autoAdapt, status, dimensions.width, dimensions.height]);
+  }, [updateScaling]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -733,6 +707,48 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     setTimeout(() => setSavedToast(false), 3000);
   };
 
+  const handleSavePassword = async () => {
+    if (!inputPassword) return;
+    const pw = inputPassword;
+    activePasswordRef.current = pw;
+    setShowPasswordModal(false);
+    setInputPassword("");
+
+    // Save to Vault
+    const api = (window as any).api;
+    if (api?.vaultSetSessionSecrets) {
+      try {
+        const targetUH = username && host ? `${username}@${host}`.trim() : "";
+        await api.vaultSetSessionSecrets({
+          sessionId: sessionId || undefined,
+          targetUserHost: targetUH || undefined,
+          password: pw,
+        });
+      } catch (err) {
+        console.warn("[RDP] Failed to save password to vault:", err);
+      }
+    }
+
+    // Save to session list
+    if (onSaveToSessions) {
+      onSaveToSessions({
+        name: title,
+        host,
+        port,
+        user: username,
+        kind: "rdp",
+        domain,
+        password: pw,
+      });
+    }
+
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 3000);
+
+    // Reconnect seamlessly with new password
+    void connectRdp(false);
+  };
+
   const cycleScaleMode = () => {
     if (scaleMode === "fit") {
       setScaleMode("stretch");
@@ -877,31 +893,37 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               <button
                 className="btn btn-sm"
                 onClick={() => {
-                  const next = !autoAdapt;
-                  setAutoAdapt(next);
-                  if (next) {
-                    void connectRdp(true);
-                  }
+                  setInputPassword(activePasswordRef.current || config.password || "");
+                  setShowPasswordModal(true);
                 }}
-                title={
-                  autoAdapt
-                    ? "Автоматическая подгонка разрешения ВКЛ: терминал сам переподключает сессию под точный размер окна при изменении сплитов (нажмите, чтобы отключить)"
-                    : "Автоматическая подгонка разрешения ВЫКЛ: нажмите, чтобы включить автоматическую адаптацию под размер окна"
-                }
+                title={activePasswordRef.current ? "Пароль RDP сохранён (нажмите, чтобы изменить)" : "Сохранить пароль для автоматического входа без показа окна xrdp"}
                 style={{
                   padding: "3px 8px",
                   fontSize: 11,
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 4,
-                  backgroundColor: autoAdapt ? (isDark ? "rgba(31, 111, 235, 0.25)" : "rgba(9, 105, 218, 0.15)") : "transparent",
-                  color: autoAdapt ? (isDark ? "#58a6ff" : "#0969da") : "inherit",
-                  border: autoAdapt
-                    ? (isDark ? "1px solid #388bfd" : "1px solid #0969da")
-                    : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
+                  backgroundColor: !activePasswordRef.current ? (isDark ? "rgba(210, 153, 34, 0.2)" : "rgba(154, 103, 0, 0.15)") : "transparent",
+                  color: !activePasswordRef.current ? (isDark ? "#e3b341" : "#9a6700") : "inherit",
+                  border: !activePasswordRef.current ? "1px solid #d29922" : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
                 }}
               >
-                {isAdapting ? "🔄 Подгонка..." : autoAdapt ? "🖥️ Авто-размер: ВКЛ" : "🖥️ Авто-размер: ВЫКЛ"}
+                🔑 {activePasswordRef.current ? "Пароль" : "Сохранить пароль"}
+              </button>
+
+              <button
+                className="btn btn-sm"
+                onClick={reconnectWithContainerSize}
+                title="Переподключить RDP под текущий физический размер окна (пароль из Vault подставляется автоматически)"
+                style={{
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                }}
+              >
+                {isAdapting ? "🔄 Подгонка..." : "🔄 Размер окна"}
               </button>
               <button
                 className="btn btn-sm"
@@ -1099,6 +1121,85 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Password Entry / Update Modal */}
+      {showPasswordModal && (
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(0,0,0,0.6)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 100,
+          }}
+          onClick={() => setShowPasswordModal(false)}
+        >
+          <div
+            style={{
+              backgroundColor: isDark ? "#161b22" : "#ffffff",
+              border: isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)",
+              borderRadius: 8,
+              padding: 20,
+              width: 380,
+              maxWidth: "90%",
+              boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
+              color: isDark ? "#c9d1d9" : "#24292f",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
+              <span>🔑</span>
+              <span>Пароль RDP ({username ? `${username}@` : ""}{host})</span>
+            </div>
+            <div style={{ fontSize: 12, opacity: 0.75, marginBottom: 14 }}>
+              Пароль надёжно шифруется и сохраняется в Vault. При подключении xrdp не будет запрашивать логин и пароль.
+            </div>
+            <input
+              type="password"
+              autoFocus
+              value={inputPassword}
+              onChange={(e) => setInputPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleSavePassword();
+                if (e.key === "Escape") setShowPasswordModal(false);
+              }}
+              placeholder="Введите пароль..."
+              style={{
+                width: "100%",
+                padding: "8px 10px",
+                borderRadius: 6,
+                border: isDark ? "1px solid rgba(255,255,255,0.2)" : "1px solid rgba(0,0,0,0.2)",
+                backgroundColor: isDark ? "#0d1117" : "#f6f8fa",
+                color: isDark ? "#c9d1d9" : "#24292f",
+                marginBottom: 16,
+                boxSizing: "border-box",
+                outline: "none",
+              }}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button
+                className="btn secondary"
+                onClick={() => setShowPasswordModal(false)}
+                style={{ padding: "6px 14px", fontSize: 12 }}
+              >
+                Отмена
+              </button>
+              <button
+                className="btn"
+                onClick={handleSavePassword}
+                style={{ padding: "6px 16px", fontSize: 12, backgroundColor: "#238636", color: "#fff" }}
+              >
+                Сохранить и войти
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <style>{`
         @keyframes spin {
