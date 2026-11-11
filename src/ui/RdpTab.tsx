@@ -397,6 +397,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       // 4. Configure SessionBuilder
       const desktopSize = new DesktopSize(targetW, targetH);
       const enableCredssp = new Extension("enable_credssp", true);
+      const enableDvc = new Extension("support_dyn_vc_gfx_protocol", true);
+      const enableSurface = new Extension("enable_surface_commands", true);
 
       const builder = new SessionBuilder();
       builder.username(username || "Administrator");
@@ -410,6 +412,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.desktopSize(desktopSize);
       builder.renderCanvas(canvasRef.current);
       builder.extension(enableCredssp);
+      builder.extension(enableDvc);
+      builder.extension(enableSurface);
 
       // Handle dynamic server desktop resize notifications
       try {
