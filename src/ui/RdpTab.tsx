@@ -134,6 +134,42 @@ const SCANCODE_MAP: Record<string, number> = {
   Pause: 0xe11d45,
 };
 
+function formatRdpError(err: any): string {
+  if (!err) return "Неизвестная ошибка протокола RDP";
+  if (typeof err === "string") return err;
+  try {
+    if (typeof err.backtrace === "function") {
+      const bt = err.backtrace();
+      if (bt && typeof bt === "string") return bt;
+    }
+  } catch (_) {}
+  try {
+    if (typeof err.kind === "function") {
+      const k = err.kind();
+      const kinds = [
+        "Общая ошибка (General)",
+        "Неверный пароль (WrongPassword)",
+        "Ошибка авторизации (LogonFailure)",
+        "Доступ запрещен (AccessDenied)",
+        "Ошибка прокси RDCleanPath (RDCleanPath)",
+        "Не удалось подключиться к прокси (ProxyConnect)",
+        "Ошибка согласования протокола безопасности (NegotiationFailure)",
+      ];
+      return kinds[k] || `Код ошибки протокола: ${k}`;
+    }
+  } catch (_) {}
+  if (err.message && typeof err.message === "string") return err.message;
+  try {
+    const s = JSON.stringify(err);
+    if (s && s !== "{}" && s !== "[]") return s;
+  } catch (_) {}
+  try {
+    const s = String(err);
+    if (s && s !== "[object Object]") return s;
+  } catch (_) {}
+  return "Ошибка согласования протокола или авторизации NLA/CredSSP";
+}
+
 let wasmInitialized = false;
 
 export const RdpTab: React.FC<RdpTabProps> = ({
@@ -404,13 +440,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.extension(enableDvc);
       builder.extension(enableSurface);
 
-      // Enable standard RDP security + autologon for Linux xrdp so it never prompts for password
-      try {
-        builder.extension(new Extension("enable_standard_rdp_security", true));
-        builder.extension(new Extension("autologon", true));
-        builder.extension(new Extension("enable_tls", true));
-      } catch (_) {}
-
       const curSharedFolder = (sharedFolder || config.sharedFolder || "").trim();
       if (curSharedFolder) {
         try {
@@ -517,14 +546,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           cleanupSession();
           if (!isReconnectingRef.current) {
             setStatus("error");
-            setErrorMessage(String(err?.message || err));
+            setErrorMessage(formatRdpError(err));
           }
         });
     } catch (err: any) {
       console.error("RDP connection failure:", err);
       cleanupSession();
       setStatus("error");
-      setErrorMessage(String(err?.message || err));
+      setErrorMessage(formatRdpError(err));
     } finally {
       setIsAdapting(false);
       isReconnectingRef.current = false;
@@ -734,13 +763,20 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const handleLaunchExternal = async () => {
     setIsLaunchingExternal(true);
     try {
+      const effectivePw = await resolvePassword();
       const api = (window as any).api;
       if (api?.rdpLaunchViewer) {
         await api.rdpLaunchViewer({
           filePath,
           config: {
             ...config,
-            sharedFolder: sharedFolder || config.sharedFolder,
+            host,
+            port,
+            user: username,
+            password: effectivePw,
+            domain,
+            sharedFolder: (sharedFolder || config.sharedFolder || "").trim(),
+            title,
           }
         });
       }
@@ -1049,6 +1085,45 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           )}
         </div>
       </div>
+
+      {/* Shared Folder Banner for mounting drive inside guest */}
+      {sharedFolder && (
+        <div
+          style={{
+            padding: "4px 12px",
+            fontSize: 11,
+            backgroundColor: isDark ? "rgba(56, 139, 253, 0.15)" : "rgba(9, 105, 218, 0.1)",
+            borderBottom: isDark ? "1px solid rgba(56, 139, 253, 0.3)" : "1px solid rgba(9, 105, 218, 0.2)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexShrink: 0,
+            zIndex: 9,
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            📁 <b>Общая папка:</b>{" "}
+            <code style={{ background: "rgba(0,0,0,0.2)", padding: "2px 6px", borderRadius: 3 }}>
+              {sharedFolder}
+            </code>
+          </span>
+          <button
+            className="btn btn-sm"
+            onClick={handleLaunchExternal}
+            disabled={isLaunchingExternal}
+            style={{
+              padding: "2px 8px",
+              fontSize: 11,
+              backgroundColor: isDark ? "rgba(56, 139, 253, 0.3)" : "rgba(9, 105, 218, 0.2)",
+              border: "1px solid #388bfd",
+              color: isDark ? "#58a6ff" : "#0969da",
+            }}
+            title="Монтировать общую папку как сетевой диск \\tsclient\shared в Windows Explorer через нативный клиент"
+          >
+            ↗️ Подключить диск в Windows (FreeRDP / mstsc)
+          </button>
+        </div>
+      )}
 
       {/* Canvas Viewport: always 100% width and height */}
       <div

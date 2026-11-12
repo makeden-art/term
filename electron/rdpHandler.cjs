@@ -142,7 +142,7 @@ function findRdpExecutable() {
   return null;
 }
 
-function launchRdpViewer(filePath, config) {
+function launchRdpViewer(filePath, config = {}) {
   const isWin = process.platform === "win32";
   const execPath = findRdpExecutable();
 
@@ -154,6 +154,17 @@ function launchRdpViewer(filePath, config) {
         : "Клиент FreeRDP (xfreerdp) не найден в системе. Установите: sudo apt install freerdp2-x11"
     };
   }
+
+  const normConfig = { ...config };
+  if (!normConfig.host && normConfig.fullAddress) {
+    const parts = normConfig.fullAddress.split(":");
+    normConfig.host = parts[0];
+    if (parts[1] && !normConfig.port) normConfig.port = Number(parts[1]);
+  }
+  if (!normConfig.user && normConfig.username) {
+    normConfig.user = normConfig.username;
+  }
+  config = normConfig;
 
   try {
     let args = [];

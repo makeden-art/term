@@ -9,6 +9,7 @@ export type RdpConfig = {
   desktopHeight?: number;
   fullscreen?: boolean;
   sharedFolder?: string;
+  rdpClientMode?: "embedded" | "native";
   raw?: string;
 };
 

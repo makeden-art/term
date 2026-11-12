@@ -54,6 +54,7 @@ export type Session = {
   password?: string;
   domain?: string;
   sharedFolder?: string;
+  rdpClientMode?: "embedded" | "native";
   jumpPassword?: string;
   privateKey?: string;
   sftpIdentityFile?: string;

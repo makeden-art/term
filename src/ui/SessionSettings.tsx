@@ -198,6 +198,20 @@ export function SessionSettings({
               </button>
             </div>
           </div>
+          <div className="field" style={{ marginTop: 8 }}>
+            <label>{t("Режим RDP-клиента", "RDP Client Mode")}</label>
+            <select
+              value={activeSession.rdpClientMode || "embedded"}
+              onChange={(e) => updateActive({ rdpClientMode: e.target.value as any })}
+              style={{ width: "100%", padding: "6px 8px", background: "var(--bg-input, #1e1e1e)", color: "var(--fg, #ccc)", border: "1px solid var(--border, #444)", borderRadius: 4 }}
+            >
+              <option value="embedded">{t("Встроенный во вкладку (WASM-клиент)", "Embedded in tab (WASM client)")}</option>
+              <option value="native">{t("Нативный внешний клиент (FreeRDP / mstsc — монтирование дисков/папок)", "Native client (FreeRDP / mstsc — drive redirection)")}</option>
+            </select>
+            <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
+              {t("💡 Для монтирования локальной папки как сетевого диска внутри Windows рекомендуется нативный клиент (FreeRDP / mstsc).", "💡 To mount a local folder as a network drive inside Windows, the native client (FreeRDP / mstsc) is recommended.")}
+            </div>
+          </div>
         </div>
       ) : activeSession.kind === "vnc" || activeSession.kind === "spice" ? (
         <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>

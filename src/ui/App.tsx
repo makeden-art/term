@@ -1584,6 +1584,24 @@ export function App() {
             }
           } catch (_) {}
         }
+        if ((session as any).rdpClientMode === "native") {
+          try {
+            await (window as any).api?.rdpLaunchViewer?.({
+              config: {
+                host: session.host,
+                port: session.port || 3389,
+                user: session.user || "",
+                domain: (session as any).domain || "",
+                password,
+                sharedFolder: session.sharedFolder || "",
+                title: session.name || session.host
+              }
+            });
+            return;
+          } catch (err) {
+            console.error("Failed to launch native RDP:", err);
+          }
+        }
         const ptyId = newId();
         const tab: Tab = {
           id: newId(),
@@ -1595,8 +1613,11 @@ export function App() {
             kind: "rdp",
             session: { ...session, password },
             rdpConfig: {
+              host: session.host,
+              port: session.port || 3389,
               fullAddress: `${session.host}:${session.port || 3389}`,
               username: session.user || "",
+              user: session.user || "",
               domain: (session as any).domain || "",
               password,
               sharedFolder: session.sharedFolder || "",
@@ -5868,6 +5889,17 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                             📁 Обзор…
                           </button>
                         </div>
+                      </div>
+                      <div className="field" style={{ marginTop: 6 }}>
+                        <label>{t("Режим RDP-клиента", "RDP Client Mode")}</label>
+                        <select
+                          value={(draft as any).rdpClientMode || "embedded"}
+                          onChange={(e) => setDraft((d) => ({ ...d, rdpClientMode: e.target.value } as any))}
+                          style={{ width: "100%", padding: "5px 8px", background: "var(--bg-input, #1e1e1e)", color: "var(--fg, #ccc)", border: "1px solid var(--border, #444)", borderRadius: 4 }}
+                        >
+                          <option value="embedded">{t("Встроенный во вкладку (WASM)", "Embedded in tab (WASM)")}</option>
+                          <option value="native">{t("Нативный внешний клиент (FreeRDP / mstsc — монтирование дисков)", "Native client (FreeRDP / mstsc — drive redirection)")}</option>
+                        </select>
                       </div>
                       <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
                         <button className="btn" onClick={addSession}>
