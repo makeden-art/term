@@ -362,11 +362,11 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         throw new Error("Canvas элемент не готов");
       }
 
-      // 3. Determine resolution: custom or container size or config
+      // 3. Determine resolution: custom or container size
       const contW = viewportRef.current?.clientWidth || containerRef.current?.clientWidth || 1280;
       const contH = viewportRef.current?.clientHeight || (containerRef.current ? Math.max(320, containerRef.current.clientHeight - 38) : 720);
-      let targetW = customW || (isSeamless ? contW : (config.desktopwidth || Math.max(480, contW)));
-      let targetH = customH || (isSeamless ? contH : (config.desktopheight || Math.max(320, contH)));
+      let targetW = customW || contW;
+      let targetH = customH || contH;
       if (targetW % 4 > 0) targetW -= targetW % 4;
       if (targetH % 4 > 0) targetH -= targetH % 4;
 
@@ -403,6 +403,13 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.extension(enableCredssp);
       builder.extension(enableDvc);
       builder.extension(enableSurface);
+
+      // Enable standard RDP security + autologon for Linux xrdp so it never prompts for password
+      try {
+        builder.extension(new Extension("enable_standard_rdp_security", true));
+        builder.extension(new Extension("autologon", true));
+        builder.extension(new Extension("enable_tls", true));
+      } catch (_) {}
 
       const curSharedFolder = (sharedFolder || config.sharedFolder || "").trim();
       if (curSharedFolder) {
@@ -742,6 +749,19 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     }
   };
 
+  const handleAdaptResolution = useCallback(() => {
+    if (!viewportRef.current) return;
+    let targetW = Math.floor(viewportRef.current.clientWidth);
+    let targetH = Math.floor(viewportRef.current.clientHeight);
+    if (targetW < 480 || targetH < 320) return;
+    if (targetW % 4 > 0) targetW -= targetW % 4;
+    if (targetH % 4 > 0) targetH -= targetH % 4;
+
+    console.log(`[RDP] User requested resolution adaptation to ${targetW}x${targetH}`);
+    sendGuestResize(targetW, targetH);
+    void connectRdp(true, targetW, targetH);
+  }, [sendGuestResize]);
+
   const handleSaveHost = () => {
     if (!onSaveToSessions) return;
     const effPw = activePasswordRef.current || password;
@@ -971,6 +991,21 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               </button>
             </>
           )}
+
+          <button
+            className="btn btn-sm"
+            onClick={handleAdaptResolution}
+            title="Пересчитать физические пиксели (разрешение) удалённого стола под текущий размер окна"
+            style={{
+              padding: "3px 8px",
+              fontSize: 11,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+            }}
+          >
+            📐 Разрешение
+          </button>
 
           <button
             className="btn btn-sm"
