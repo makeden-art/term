@@ -5838,6 +5838,37 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                   </div>
                   {draft.kind === "rdp" ? (
                     <div style={{ marginTop: 6 }}>
+                      <div className="field" style={{ marginBottom: 6 }}>
+                        <label>{t("Профиль (Identity)", "Profile (Identity)")}</label>
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            if (val === "__new__") {
+                              setKeychainIdentitiesOpen(true);
+                              return;
+                            }
+                            const idObj = savedIdentities.find((i) => i.id === val);
+                            if (idObj) {
+                              setDraft((d) => ({
+                                ...d,
+                                user: idObj.username,
+                                password: idObj.password || d.password,
+                              }));
+                              setToast(t(`Применен профиль «${idObj.name}»`, `Applied profile '${idObj.name}'`));
+                            }
+                          }}
+                        >
+                          <option value="">{t("-- Выбрать сохраненный профиль --", "-- Select saved profile --")}</option>
+                          {savedIdentities.map((i) => (
+                            <option key={i.id} value={i.id}>
+                              {i.name} ({i.username})
+                            </option>
+                          ))}
+                          <option value="__new__">{t("+ Создать новый профиль…", "+ Create new profile…")}</option>
+                        </select>
+                      </div>
                       <div className="row cols2">
                         <div className="field">
                           <label>{t("Пользователь (Username)", "Username")}</label>
@@ -5910,13 +5941,13 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                   ) : draft.kind === "vnc" || draft.kind === "spice" ? (
                     <div className="field" style={{ marginTop: 6 }}>
                       <label>{draft.kind === "spice" ? t("Пароль / Ticket SPICE", "SPICE Password / Ticket") : t("Пароль VNC", "VNC Password")}</label>
-                      <div className="row cols2" style={{ alignItems: "center" }}>
-                        <input
-                          type="password"
-                          value={draft.password ?? ""}
-                          onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-                          placeholder={t("Пароль (если требуется)", "Password (if required)")}
-                        />
+                      <input
+                        type="password"
+                        value={draft.password ?? ""}
+                        onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
+                        placeholder={t("Пароль (если требуется)", "Password (if required)")}
+                      />
+                      <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
                         <button className="btn" onClick={addSession}>
                           {t("Добавить", "Add")}
                         </button>
@@ -5957,24 +5988,19 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                           <option value="__new__">{t("+ Создать новый профиль…", "+ Create new profile…")}</option>
                         </select>
                       </div>
-                      <div className="row cols2">
-                        <div className="field">
-                          <label>User</label>
-                          <input
-                            list="dmterm-identities-list"
-                            value={draft.user ?? ""}
-                            onChange={(e) => setDraft((d) => ({ ...d, user: e.target.value }))}
-                            placeholder="root"
-                          />
-                          <datalist id="dmterm-identities-list">
-                            {savedIdentities.map((u) => (
-                              <option key={u.id} value={u.username} />
-                            ))}
-                          </datalist>
-                        </div>
-                        <button className="btn" onClick={addSession}>
-                          {t("Добавить", "Add")}
-                        </button>
+                      <div className="field">
+                        <label>User</label>
+                        <input
+                          list="dmterm-identities-list"
+                          value={draft.user ?? ""}
+                          onChange={(e) => setDraft((d) => ({ ...d, user: e.target.value }))}
+                          placeholder="root"
+                        />
+                        <datalist id="dmterm-identities-list">
+                          {savedIdentities.map((u) => (
+                            <option key={u.id} value={u.username} />
+                          ))}
+                        </datalist>
                       </div>
                       <div className="field">
                         <label>{t("SSH ключ", "SSH Key")}</label>
@@ -6008,6 +6034,11 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                         <div className="muted" style={{ fontSize: 12 }}>
                           {draft.user && draft.host ? `${draft.user}@${draft.host}` : t("Укажите User и Host", "Specify User and Host")}
                         </div>
+                      </div>
+                      <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
+                        <button className="btn" onClick={addSession}>
+                          {t("Добавить", "Add")}
+                        </button>
                       </div>
                     </>
                   )}
