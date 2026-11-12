@@ -146,6 +146,38 @@ export function SessionSettings({
               <input value={activeSession.port ?? 3389} onChange={(e) => updateActive({ port: Number(e.target.value) || 3389 })} />
             </div>
           </div>
+          {identities && identities.length > 0 && (
+            <div className="field" style={{ marginTop: 8 }}>
+              <label>{t("Профиль (Identity)", "Profile (Identity)")}</label>
+              <select
+                value=""
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) return;
+                  if (val === "__new__") {
+                    onManageIdentities?.();
+                    return;
+                  }
+                  const idObj = identities.find((i) => i.id === val);
+                  if (idObj) {
+                    updateActive({
+                      user: idObj.username,
+                      password: idObj.password || activeSession.password,
+                    });
+                    setToast(t(`Применен профиль «${idObj.name}»`, `Applied profile '${idObj.name}'`));
+                  }
+                }}
+              >
+                <option value="">{t("-- Выбрать сохраненный профиль пользователя --", "-- Select saved user profile --")}</option>
+                {identities.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name} ({i.username}){i.password ? ` · [${t("пароль", "password")}]` : ""}
+                  </option>
+                ))}
+                {onManageIdentities && <option value="__new__">{t("+ Создать / изменить профили…", "+ Manage profiles…")}</option>}
+              </select>
+            </div>
+          )}
           <div className="row cols2" style={{ marginTop: 8 }}>
             <div className="field">
               <label>{t("Пользователь (Username)", "Username")}</label>

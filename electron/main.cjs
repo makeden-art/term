@@ -1025,11 +1025,21 @@ function allowedUserHosts() {
       }
     }
   }
+  try {
+    if (typeof ptySession !== "undefined" && ptySession) {
+      for (const s of ptySession.values()) {
+        if (s?.user && s?.host) {
+          const t = normalizeUserHost(s.user, s.host);
+          if (t) out.add(t);
+        }
+      }
+    }
+  } catch (_) {}
   return out;
 }
 
 function parseUserHostFromPasswordPrompt(buf) {
-  const text = String(buf || "").trimEnd();
+  const text = stripAnsi(String(buf || "")).trimEnd();
   const lines = text.split(/\r?\n/);
   const ln = String(lines[lines.length - 1] || "").trim();
   if (!ln.endsWith(":")) return "";
@@ -1103,7 +1113,7 @@ function persistSessionPassword(sessionId, kind, value) {
 }
 
 function promptLineForSig(buf) {
-  const text = String(buf || "").trimEnd();
+  const text = stripAnsi(String(buf || "")).trimEnd();
   const lines = text.split(/\r?\n/);
   return lines[lines.length - 1]?.trim() || "";
 }
@@ -2328,10 +2338,12 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 ptyAuto.set(id, st);
               }
             } else if (/(password|пароль)\s*:\s*$/i.test(promptLine)) {
-              // Check 2: Password prompt: act ONLY on explicit "user@host's password:".
-              const userHost = parseUserHostFromPasswordPrompt(promptLine);
+              // Check 2: Password prompt: act on explicit "user@host's password:" or fallback to target session credentials
+              let userHost = parseUserHostFromPasswordPrompt(promptLine);
+              if (!userHost && session?.user && session?.host) {
+                userHost = normalizeUserHost(session.user, session.host);
+              }
               if (!userHost) {
-                // If ssh prints just "Password:" without user@host, we do nothing (no guessing).
                 st.currentUserHost = "";
                 st.awaitingPw = false;
                 st.pwBuf = "";
@@ -2341,7 +2353,21 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.awaitingPw = true;
                 st.pwBuf = "";
 
-                const pw = getCredPassword(userHost);
+                let pw = getCredPassword(userHost);
+                if (!pw && session?.password) pw = session.password;
+                if (!pw && session?.id && vaultState.sessions?.[session.id]?.password) {
+                  pw = vaultState.sessions[session.id].password;
+                }
+                if (!pw) {
+                  const lowerUh = userHost.toLowerCase();
+                  for (const val of Object.values(vaultState.creds || {})) {
+                    if (val && typeof val === "object" && val.userHost && val.userHost.toLowerCase() === lowerUh && val.password) {
+                      pw = val.password;
+                      break;
+                    }
+                  }
+                }
+
                 const sigKey = `cred:${userHost}`;
                 const sig = promptSig(sigKey, promptLine);
                 const lastSig = st.lastPromptSigByKind?.[sigKey] || "";
