@@ -365,6 +365,14 @@ function performRDPHandshake(host, port, x224Request) {
                     const certChain = extractCertChain(peerCert);
                     console.log(`${logPrefix} ✓ Extracted ${certChain.length} certificate(s)`);
 
+                    // Clear initial handshake timeout so idle connections don't drop after 15 seconds!
+                    tcpSocket.setTimeout(0);
+                    tcpSocket.removeAllListeners('timeout');
+                    tlsSocket.setTimeout(0);
+                    tlsSocket.removeAllListeners('timeout');
+                    tcpSocket.setKeepAlive(true, 5000);
+                    tlsSocket.setKeepAlive(true, 5000);
+
                     resolve({ x224Response: Buffer.from(x224Response), certChain, tlsSocket });
                 }
             );
@@ -426,6 +434,16 @@ function setupRelay(ws, tlsSocket) {
     let tlsBytesForwarded = 0;
 
     const logPrefix = '[relay]';
+
+    // Disable inactivity timeouts and enable keepalive
+    tlsSocket.setTimeout(0);
+    tlsSocket.removeAllListeners('timeout');
+    tlsSocket.setKeepAlive(true, 5000);
+    if (ws._socket) {
+        ws._socket.setTimeout(0);
+        ws._socket.removeAllListeners('timeout');
+        ws._socket.setKeepAlive(true, 5000);
+    }
 
     // TLS → WebSocket (RDP server → browser)
     tlsSocket.on('data', (data) => {

@@ -8,6 +8,7 @@ export type RdpConfig = {
   desktopWidth?: number;
   desktopHeight?: number;
   fullscreen?: boolean;
+  sharedFolder?: string;
   raw?: string;
 };
 
@@ -101,6 +102,8 @@ export function parseRdpConfig(raw: string): RdpConfig {
   const screenMode = Number(map["screen mode id"]);
   const fullscreen = screenMode === 2 || map["fullscreen"] === "1" || map["fullscreen"] === "true";
 
+  const sharedFolder = map["shared folder"] || map["sharedfolder"] || map["drive"] || map["drivestoredirect"] || undefined;
+
   let title = map["title"] || map["alternate shell"] || "";
   if (!title) {
     title = user ? `${user}@${host}:${port}` : `${host}:${port}`;
@@ -116,6 +119,7 @@ export function parseRdpConfig(raw: string): RdpConfig {
     desktopWidth,
     desktopHeight,
     fullscreen,
+    sharedFolder,
     raw
   };
 }

@@ -53,6 +53,7 @@ export type Session = {
   // For SFTP (MVP). In real life you'd store secrets in OS keychain.
   password?: string;
   domain?: string;
+  sharedFolder?: string;
   jumpPassword?: string;
   privateKey?: string;
   sftpIdentityFile?: string;

@@ -1599,6 +1599,7 @@ export function App() {
               username: session.user || "",
               domain: (session as any).domain || "",
               password,
+              sharedFolder: session.sharedFolder || "",
               title: session.name || session.host
             }
           }]
@@ -5836,17 +5837,42 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                       </div>
                       <div className="field" style={{ marginTop: 6 }}>
                         <label>{t("Пароль RDP", "RDP Password")}</label>
-                        <div className="row cols2" style={{ alignItems: "center" }}>
+                        <input
+                          type="password"
+                          value={draft.password ?? ""}
+                          onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
+                          placeholder={t("Пароль пользователя Windows", "Windows user password")}
+                        />
+                      </div>
+                      <div className="field" style={{ marginTop: 6 }}>
+                        <label>{t("Общая папка (Shared Folder / Диск)", "Shared Folder (Drive Redirection)")}</label>
+                        <div style={{ display: "flex", gap: 6 }}>
                           <input
-                            type="password"
-                            value={draft.password ?? ""}
-                            onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-                            placeholder={t("Пароль пользователя Windows", "Windows user password")}
+                            value={(draft as any).sharedFolder ?? ""}
+                            onChange={(e) => setDraft((d) => ({ ...d, sharedFolder: e.target.value } as any))}
+                            placeholder="/home/kudryavtsevvg/distr или C:\distr"
+                            style={{ flex: 1 }}
                           />
-                          <button className="btn" onClick={addSession}>
-                            {t("Добавить", "Add")}
+                          <button
+                            className="btn secondary"
+                            type="button"
+                            onClick={async () => {
+                              const res = await (window as any).api?.rdpSelectDirectory?.();
+                              if (res?.ok && res.path) {
+                                setDraft((d) => ({ ...d, sharedFolder: res.path } as any));
+                              }
+                            }}
+                            title="Выбрать папку на диске"
+                            style={{ padding: "4px 10px", fontSize: 12 }}
+                          >
+                            📁 Обзор…
                           </button>
                         </div>
+                      </div>
+                      <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
+                        <button className="btn" onClick={addSession}>
+                          {t("Добавить", "Add")}
+                        </button>
                       </div>
                     </div>
                   ) : draft.kind === "vnc" || draft.kind === "spice" ? (

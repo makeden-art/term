@@ -164,6 +164,22 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
   const isReconnectingRef = useRef(false);
 
+  // Shared folder (Drive redirection)
+  const [sharedFolder, setSharedFolder] = useState<string>(config.sharedFolder || "");
+  const [showSharedFolderModal, setShowSharedFolderModal] = useState(false);
+  const [inputSharedFolder, setInputSharedFolder] = useState<string>(config.sharedFolder || "");
+
+  // Bidirectional clipboard sync toggle
+  const [isClipboardSyncEnabled, setIsClipboardSyncEnabled] = useState(true);
+  const clipboardSyncRef = useRef(true);
+  clipboardSyncRef.current = isClipboardSyncEnabled;
+
+  // Inactivity tracking for keepalive heartbeat
+  const lastActivityTimeRef = useRef<number>(Date.now());
+  const markUserActivity = useCallback(() => {
+    lastActivityTimeRef.current = Date.now();
+  }, []);
+
   // Parse destination from config
   const fullAddr = config.fullAddress || "";
   let host = fullAddr;
@@ -388,6 +404,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.extension(enableDvc);
       builder.extension(enableSurface);
 
+      const curSharedFolder = (sharedFolder || config.sharedFolder || "").trim();
+      if (curSharedFolder) {
+        try {
+          const driveExt = new Extension("shared_folder", curSharedFolder);
+          builder.extension(driveExt);
+        } catch (_) {}
+      }
+
       // Handle dynamic server desktop resize notifications
       try {
         builder.canvasResizedCallback((w: any, h: any) => {
@@ -416,6 +440,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       // Remote clipboard callback
       builder.remoteClipboardChangedCallback((clipboardData: any) => {
+        if (!clipboardSyncRef.current) return;
         try {
           if (!clipboardData.isEmpty()) {
             const items = clipboardData.items();
@@ -433,6 +458,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       // Force clipboard update from local to remote
       builder.forceClipboardUpdateCallback(async () => {
+        if (!clipboardSyncRef.current) return;
         try {
           const text = await navigator.clipboard.readText();
           const data = new ClipboardData();
@@ -511,6 +537,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (!canvas) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      markUserActivity();
       e.preventDefault();
       e.stopPropagation();
       if (!sessionRef.current) return;
@@ -525,6 +552,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      markUserActivity();
       e.preventDefault();
       e.stopPropagation();
       if (!sessionRef.current) return;
@@ -539,6 +567,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     };
 
     const handleMouseMove = (e: MouseEvent) => {
+      markUserActivity();
       if (!sessionRef.current) return;
       try {
         const rect = canvas.getBoundingClientRect();
@@ -556,6 +585,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     };
 
     const handleMouseDown = (e: MouseEvent) => {
+      markUserActivity();
       e.preventDefault();
       canvas.focus();
       if (!sessionRef.current) return;
@@ -568,6 +598,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     };
 
     const handleMouseUp = (e: MouseEvent) => {
+      markUserActivity();
       e.preventDefault();
       if (!sessionRef.current) return;
       try {
@@ -579,6 +610,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     };
 
     const handleWheel = (e: WheelEvent) => {
+      markUserActivity();
       e.preventDefault();
       if (!sessionRef.current) return;
       try {
@@ -622,6 +654,19 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     };
   }, []);
 
+  // Periodic heartbeat / ping to keep remote compositor & TCP connection alive during idle periods
+  useEffect(() => {
+    if (status !== "connected") return;
+    const timer = setInterval(() => {
+      const idleMs = Date.now() - lastActivityTimeRef.current;
+      // If idle for >= 8 seconds, send synthetic micro-jitter ping to prevent freezing
+      if (idleMs >= 8000) {
+        pingRemoteRepaint();
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [status, pingRemoteRepaint]);
+
   const sendCtrlAltDel = () => {
     if (!sessionRef.current) return;
     try {
@@ -636,8 +681,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (_) {}
   };
 
-  const syncClipboardToRemote = async () => {
-    if (!sessionRef.current) return;
+  const syncClipboardToRemote = useCallback(async () => {
+    if (!sessionRef.current || !clipboardSyncRef.current) return;
     try {
       const text = await navigator.clipboard.readText();
       if (text) {
@@ -648,7 +693,27 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (e) {
       console.warn("Clipboard sync error:", e);
     }
-  };
+  }, []);
+
+  const toggleClipboardSync = useCallback(async () => {
+    const nextState = !clipboardSyncRef.current;
+    clipboardSyncRef.current = nextState;
+    setIsClipboardSyncEnabled(nextState);
+    if (nextState) {
+      await syncClipboardToRemote();
+    }
+  }, [syncClipboardToRemote]);
+
+  // Synchronize local clipboard to remote when window regains focus
+  useEffect(() => {
+    const onWindowFocus = () => {
+      if (status === "connected" && clipboardSyncRef.current) {
+        void syncClipboardToRemote();
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => window.removeEventListener("focus", onWindowFocus);
+  }, [status, syncClipboardToRemote]);
 
   const toggleFullscreen = () => {
     if (!containerRef.current) return;
@@ -664,7 +729,13 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     try {
       const api = (window as any).api;
       if (api?.rdpLaunchViewer) {
-        await api.rdpLaunchViewer({ filePath, config });
+        await api.rdpLaunchViewer({
+          filePath,
+          config: {
+            ...config,
+            sharedFolder: sharedFolder || config.sharedFolder,
+          }
+        });
       }
     } finally {
       setIsLaunchingExternal(false);
@@ -682,7 +753,28 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       kind: "rdp",
       domain,
       password: effPw,
+      sharedFolder: sharedFolder || undefined,
     });
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 3000);
+  };
+
+  const handleSaveSharedFolder = () => {
+    const trimmed = inputSharedFolder.trim();
+    setSharedFolder(trimmed);
+    setShowSharedFolderModal(false);
+    if (onSaveToSessions) {
+      onSaveToSessions({
+        name: title,
+        host,
+        port,
+        user: username,
+        kind: "rdp",
+        domain,
+        password: activePasswordRef.current || password,
+        sharedFolder: trimmed,
+      });
+    }
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 3000);
   };
@@ -832,11 +924,42 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               </button>
               <button
                 className="btn btn-sm"
-                onClick={syncClipboardToRemote}
-                title="Передать текст из локального буфера обмена в RDP"
-                style={{ padding: "3px 8px", fontSize: 11 }}
+                onClick={toggleClipboardSync}
+                title={isClipboardSyncEnabled ? "Буфер обмена: ВКЛ (двусторонняя синхронизация). Нажмите, чтобы выключить" : "Буфер обмена: ВЫКЛ (синхронизация отключена). Нажмите, чтобы включить"}
+                style={{
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  backgroundColor: isClipboardSyncEnabled ? (isDark ? "rgba(46, 164, 79, 0.2)" : "rgba(35, 134, 54, 0.15)") : "transparent",
+                  color: isClipboardSyncEnabled ? (isDark ? "#3fb950" : "#1a7f37") : (isDark ? "#8b949e" : "#57606a"),
+                  border: isClipboardSyncEnabled ? "1px solid #2ea44f" : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
+                  fontWeight: isClipboardSyncEnabled ? 600 : 400,
+                }}
               >
-                📋 Буфер
+                📋 Буфер: {isClipboardSyncEnabled ? "ВКЛ" : "ВЫКЛ"}
+              </button>
+
+              <button
+                className="btn btn-sm"
+                onClick={() => {
+                  setInputSharedFolder(sharedFolder);
+                  setShowSharedFolderModal(true);
+                }}
+                title={sharedFolder ? `Общая папка: ${sharedFolder} (нажмите для настройки)` : "Подключить общую папку хоста внутрь RDP (сетевой диск)"}
+                style={{
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  backgroundColor: sharedFolder ? (isDark ? "rgba(56, 139, 253, 0.2)" : "rgba(9, 105, 218, 0.15)") : "transparent",
+                  color: sharedFolder ? (isDark ? "#58a6ff" : "#0969da") : "inherit",
+                  border: sharedFolder ? "1px solid #388bfd" : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
+                }}
+              >
+                📁 {sharedFolder ? (sharedFolder.replace(/[\\/]$/, "").split(/[\\/]/).pop() || "Папка") : "Папка"}
               </button>
               <button
                 className="btn btn-sm"
@@ -1097,6 +1220,100 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                 style={{ padding: "6px 16px", fontSize: 12, backgroundColor: "#238636", color: "#fff" }}
               >
                 Сохранить и войти
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shared Folder Entry / Update Modal */}
+      {showSharedFolderModal && (
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(0,0,0,0.6)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 100,
+          }}
+          onClick={() => setShowSharedFolderModal(false)}
+        >
+          <div
+            style={{
+              backgroundColor: isDark ? "#161b22" : "#ffffff",
+              border: isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)",
+              borderRadius: 8,
+              padding: 20,
+              width: 460,
+              maxWidth: "92%",
+              boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
+              color: isDark ? "#c9d1d9" : "#24292f",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
+              <span>📁</span>
+              <span>Общая папка RDP (Drive Redirection)</span>
+            </div>
+            <div style={{ fontSize: 12, opacity: 0.75, marginBottom: 14 }}>
+              Папка с локального компьютера будет смонтирована внутри RDP (в проводнике Windows) как сетевой диск.
+            </div>
+            <div style={{ display: "flex", gap: 6, marginBottom: 16 }}>
+              <input
+                type="text"
+                autoFocus
+                value={inputSharedFolder}
+                onChange={(e) => setInputSharedFolder(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSaveSharedFolder();
+                  if (e.key === "Escape") setShowSharedFolderModal(false);
+                }}
+                placeholder="/home/kudryavtsevvg/distr или C:\distr"
+                style={{
+                  flex: 1,
+                  padding: "8px 10px",
+                  borderRadius: 6,
+                  border: isDark ? "1px solid rgba(255,255,255,0.2)" : "1px solid rgba(0,0,0,0.2)",
+                  backgroundColor: isDark ? "#0d1117" : "#f6f8fa",
+                  color: isDark ? "#c9d1d9" : "#24292f",
+                  boxSizing: "border-box",
+                  outline: "none",
+                }}
+              />
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={async () => {
+                  const res = await (window as any).api?.rdpSelectDirectory?.();
+                  if (res?.ok && res.path) {
+                    setInputSharedFolder(res.path);
+                  }
+                }}
+                title="Выбрать папку в проводнике"
+                style={{ padding: "6px 12px", fontSize: 12 }}
+              >
+                📁 Обзор…
+              </button>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button
+                className="btn secondary"
+                onClick={() => setShowSharedFolderModal(false)}
+                style={{ padding: "6px 14px", fontSize: 12 }}
+              >
+                Отмена
+              </button>
+              <button
+                className="btn"
+                onClick={handleSaveSharedFolder}
+                style={{ padding: "6px 16px", fontSize: 12, backgroundColor: "#238636", color: "#fff" }}
+              >
+                Сохранить
               </button>
             </div>
           </div>

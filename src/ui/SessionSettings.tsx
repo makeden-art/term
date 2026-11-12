@@ -173,6 +173,31 @@ export function SessionSettings({
               placeholder={t("Пароль пользователя Windows", "Windows user password")}
             />
           </div>
+          <div className="field" style={{ marginTop: 8 }}>
+            <label>{t("Общая папка (Shared Folder / Диск)", "Shared Folder (Drive Redirection)")}</label>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                value={activeSession.sharedFolder ?? ""}
+                onChange={(e) => updateActive({ sharedFolder: e.target.value })}
+                placeholder="/home/kudryavtsevvg/distr или C:\distr"
+                style={{ flex: 1 }}
+              />
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={async () => {
+                  const res = await (window as any).api?.rdpSelectDirectory?.();
+                  if (res?.ok && res.path) {
+                    updateActive({ sharedFolder: res.path });
+                  }
+                }}
+                title="Выбрать папку на диске"
+                style={{ padding: "4px 10px", fontSize: 12 }}
+              >
+                📁 Обзор…
+              </button>
+            </div>
+          </div>
         </div>
       ) : activeSession.kind === "vnc" || activeSession.kind === "spice" ? (
         <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
