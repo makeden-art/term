@@ -247,7 +247,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     }
   }, [pingRemoteRepaint]);
 
-  // Auto-adapt physical resolution when container/window size changes
+  // Dynamically request resolution adaptation if supported by guest protocol,
+  // without EVER dropping or reconnecting the TCP session.
+  // Scaling is 100% seamless client-side via CSS/GPU (width: 100%, height: 100%, object-fit: fill),
+  // preventing xrdp from disconnecting or dropping back to the login dialog.
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -255,10 +258,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     let resizeTimer: any = null;
 
     const ro = new ResizeObserver(() => {
-      if (sessionRef.current && status === "connected" && !isReconnectingRef.current) {
+      if (sessionRef.current && status === "connected") {
         if (resizeTimer) clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-          if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
+          if (!viewportRef.current || !sessionRef.current) return;
           const contW = viewportRef.current.clientWidth;
           const contH = viewportRef.current.clientHeight;
           if (contW < 480 || contH < 320) return;
@@ -271,13 +274,13 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           const diffW = Math.abs(targetW - dimensions.width);
           const diffH = Math.abs(targetH - dimensions.height);
 
-          // If size changed significantly (>= 24px), adapt physical resolution
+          // If size changed significantly, send dynamic resize request over DVC
+          // (No physical reconnect! The active connection is never dropped)
           if (diffW >= 24 || diffH >= 24) {
-            console.log(`[RDP] Auto-adapting physical resolution to window size: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
+            console.log(`[RDP] Requesting guest dynamic resize: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
             sendGuestResize(targetW, targetH);
-            void connectRdp(true, targetW, targetH);
           }
-        }, 500);
+        }, 300);
       }
     });
 
