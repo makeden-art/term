@@ -83,6 +83,8 @@ function parseRdpConfig(raw) {
   const screenMode = Number(map["screen mode id"]);
   const fullscreen = screenMode === 2 || map["fullscreen"] === "1" || map["fullscreen"] === "true";
 
+  const sharedFolder = map["shared folder"] || map["sharedfolder"] || map["drive"] || map["drivestoredirect"] || undefined;
+
   let title = map["title"] || map["alternate shell"] || "";
   if (!title) {
     title = user ? `${user}@${host}:${port}` : `${host}:${port}`;
@@ -98,6 +100,7 @@ function parseRdpConfig(raw) {
     desktopWidth,
     desktopHeight,
     fullscreen,
+    sharedFolder,
     raw
   };
 }
@@ -169,6 +172,8 @@ function launchRdpViewer(filePath, config) {
           `screen mode id:i:${config.fullscreen ? 2 : 1}`,
           "prompt for credentials:i:1",
           "administrative session:i:0",
+          config.sharedFolder ? `drivestoredirect:s:*` : "",
+          config.sharedFolder ? `redirectdrives:i:1` : "",
           ""
         ].filter(Boolean).join("\r\n");
 
@@ -185,6 +190,9 @@ function launchRdpViewer(filePath, config) {
       args.push("+clipboard");
       args.push("/cert:ignore");
       if (config.fullscreen) args.push("/f");
+      if (config.sharedFolder) {
+        args.push(`/drive:shared,${config.sharedFolder}`);
+      }
     }
 
     const child = spawn(execPath, args, {

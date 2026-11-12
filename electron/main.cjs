@@ -3213,6 +3213,19 @@ ipcMain.handle("rdp:startProxy", async () => {
     return { ok: false, error: String(err?.message || err) };
   }
 });
+ipcMain.handle("rdp:selectDirectory", async () => {
+  try {
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
+    const result = await dialog.showOpenDialog(win || undefined, {
+      title: "Выберите общую папку для RDP (Drive Redirection)",
+      properties: ["openDirectory", "createDirectory"]
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, canceled: true };
+    return { ok: true, path: result.filePaths[0] };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
 ipcMain.handle("rdp:stopProxy", async (_evt, req) => {
   try {
     return stopRdpProxy(req?.proxyId);

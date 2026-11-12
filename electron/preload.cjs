@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld("api", {
   rdpOpenFile: (req) => ipcRenderer.invoke("rdp:openFile", req),
   rdpOpenContent: (req) => ipcRenderer.invoke("rdp:openContent", req),
   rdpLaunchViewer: (req) => ipcRenderer.invoke("rdp:launchViewer", req),
+  rdpSelectDirectory: () => ipcRenderer.invoke("rdp:selectDirectory"),
   rdpStartProxy: (req) => ipcRenderer.invoke("rdp:startProxy", req),
   rdpStopProxy: (req) => ipcRenderer.invoke("rdp:stopProxy", req)
 });
