@@ -155,19 +155,27 @@ function formatRdpError(err: any): string {
         "Не удалось подключиться к прокси (ProxyConnect)",
         "Ошибка согласования протокола безопасности (NegotiationFailure)",
       ];
-      return kinds[k] || `Код ошибки протокола: ${k}`;
+      if (kinds[k]) return kinds[k];
+      if (k != null) return `Код ошибки протокола: ${k}`;
     }
   } catch (_) {}
   if (err.message && typeof err.message === "string") return err.message;
+  if (err.reason && typeof err.reason === "string") return err.reason;
+  if (typeof err.reason === "function") {
+    try {
+      const r = err.reason();
+      if (r && typeof r === "string") return r;
+    } catch (_) {}
+  }
   try {
     const s = JSON.stringify(err);
-    if (s && s !== "{}" && s !== "[]") return s;
+    if (s && s !== "{}" && s !== "[]" && s !== '""') return s;
   } catch (_) {}
   try {
     const s = String(err);
-    if (s && s !== "[object Object]") return s;
+    if (s && s !== "[object Object]" && s !== "undefined") return s;
   } catch (_) {}
-  return "Ошибка согласования протокола или авторизации NLA/CredSSP";
+  return "Ошибка согласования протокола безопасности или авторизации NLA/CredSSP";
 }
 
 let wasmInitialized = false;
@@ -422,6 +430,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       // 4. Configure SessionBuilder
       const desktopSize = new DesktopSize(targetW, targetH);
       const enableCredssp = new Extension("enable_credssp", true);
+      const enableTls = new Extension("enable_tls", true);
+      const enableAutoLogon = new Extension("autologon", true);
       const enableDvc = new Extension("support_dyn_vc_gfx_protocol", true);
       const enableSurface = new Extension("enable_surface_commands", true);
 
@@ -437,6 +447,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.desktopSize(desktopSize);
       builder.renderCanvas(canvasRef.current);
       builder.extension(enableCredssp);
+      builder.extension(enableTls);
+      builder.extension(enableAutoLogon);
       builder.extension(enableDvc);
       builder.extension(enableSurface);
 
@@ -766,7 +778,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       const effectivePw = await resolvePassword();
       const api = (window as any).api;
       if (api?.rdpLaunchViewer) {
-        await api.rdpLaunchViewer({
+        const res = await api.rdpLaunchViewer({
           filePath,
           config: {
             ...config,
@@ -779,6 +791,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
             title,
           }
         });
+        if (res && !res.launched && res.error) {
+          alert(`Не удалось запустить внешний RDP-клиент:\n${res.error}`);
+        }
       }
     } finally {
       setIsLaunchingExternal(false);
@@ -793,10 +808,15 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (targetW % 4 > 0) targetW -= targetW % 4;
     if (targetH % 4 > 0) targetH -= targetH % 4;
 
-    console.log(`[RDP] User requested resolution adaptation to ${targetW}x${targetH}`);
-    sendGuestResize(targetW, targetH);
-    void connectRdp(true, targetW, targetH);
-  }, [sendGuestResize]);
+    console.log(`[RDP] User requested dynamic resolution adaptation to ${targetW}x${targetH}`);
+    if (sessionRef.current && status === "connected") {
+      // Dynamic Display Update (MS-RDPEDISP): tell remote X11/xrdp or Windows to adjust resolution
+      // WITHOUT dropping the session, exactly like Remmina!
+      sendGuestResize(targetW, targetH);
+    } else {
+      void connectRdp(true, targetW, targetH);
+    }
+  }, [status, sendGuestResize]);
 
   const handleSaveHost = () => {
     if (!onSaveToSessions) return;
@@ -1218,7 +1238,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                 overflowY: "auto",
               }}
             >
-              {errorMessage || "Ошибка протокола или отказ сервера"}
+              {typeof errorMessage === "string" && errorMessage && errorMessage !== "[object Object]"
+                ? errorMessage
+                : "Ошибка согласования протокола безопасности или авторизации NLA/CredSSP"}
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
               <button className="btn" onClick={connectRdp} style={{ padding: "6px 16px" }}>
