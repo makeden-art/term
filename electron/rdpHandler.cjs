@@ -174,6 +174,7 @@ function launchRdpViewer(filePath, config = {}) {
         args = [filePath];
       } else {
         // Create a temporary .rdp file
+        const cleanPath = config.sharedFolder ? String(config.sharedFolder).trim().replace(/[\/\\]+$/, "") : "";
         const tmpDir = os.tmpdir();
         const tmpRdp = path.join(tmpDir, `dmterm-${Date.now()}.rdp`);
         const rdpContent = [
@@ -183,8 +184,8 @@ function launchRdpViewer(filePath, config = {}) {
           `screen mode id:i:${config.fullscreen ? 2 : 1}`,
           "prompt for credentials:i:1",
           "administrative session:i:0",
-          config.sharedFolder ? `drivestoredirect:s:*` : "",
-          config.sharedFolder ? `redirectdrives:i:1` : "",
+          cleanPath ? `drivestoredirect:s:*` : "",
+          cleanPath ? `redirectdrives:i:1` : "",
           ""
         ].filter(Boolean).join("\r\n");
 
@@ -200,9 +201,14 @@ function launchRdpViewer(filePath, config = {}) {
       args.push("/dynamic-resolution");
       args.push("+clipboard");
       args.push("/cert:ignore");
+      if (config.title) args.push(`/t:${config.title}`);
       if (config.fullscreen) args.push("/f");
       if (config.sharedFolder) {
-        args.push(`/drive:shared,${config.sharedFolder}`);
+        const cleanPath = String(config.sharedFolder).trim().replace(/[\/\\]+$/, "");
+        if (cleanPath) {
+          const driveName = path.basename(cleanPath) || "shared";
+          args.push(`/drive:${driveName},${cleanPath}`);
+        }
       }
     }
 

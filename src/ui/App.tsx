@@ -1584,9 +1584,13 @@ export function App() {
             }
           } catch (_) {}
         }
-        if ((session as any).rdpClientMode === "native") {
+        const hasSharedFolder = Boolean(session.sharedFolder && session.sharedFolder.trim());
+        const clientMode = (session as any).rdpClientMode || "auto";
+        const wantsNative = clientMode === "native" || (clientMode === "auto" && hasSharedFolder);
+
+        if (wantsNative) {
           try {
-            await (window as any).api?.rdpLaunchViewer?.({
+            const res = await (window as any).api?.rdpLaunchViewer?.({
               config: {
                 host: session.host,
                 port: session.port || 3389,
@@ -1597,7 +1601,18 @@ export function App() {
                 title: session.name || session.host
               }
             });
-            return;
+            if (res?.launched) {
+              setToast(t(
+                `RDP запущен с сетевым диском (${session.name || session.host})`,
+                `RDP launched with network drive (${session.name || session.host})`
+              ));
+              return;
+            } else if (res?.error) {
+              setToast(t(
+                `Ошибка нативного RDP: ${res.error}. Запуск во встроенной вкладке...`,
+                `Native RDP error: ${res.error}. Opening in embedded tab...`
+              ));
+            }
           } catch (err) {
             console.error("Failed to launch native RDP:", err);
           }
@@ -5924,12 +5939,13 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                       <div className="field" style={{ marginTop: 6 }}>
                         <label>{t("Режим RDP-клиента", "RDP Client Mode")}</label>
                         <select
-                          value={(draft as any).rdpClientMode || "embedded"}
+                          value={(draft as any).rdpClientMode || "auto"}
                           onChange={(e) => setDraft((d) => ({ ...d, rdpClientMode: e.target.value } as any))}
                           style={{ width: "100%", padding: "5px 8px", background: "var(--bg-input, #1e1e1e)", color: "var(--fg, #ccc)", border: "1px solid var(--border, #444)", borderRadius: 4 }}
                         >
-                          <option value="embedded">{t("Встроенный во вкладку (WASM)", "Embedded in tab (WASM)")}</option>
+                          <option value="auto">{t("Авто (Нативный при наличии папки, иначе во вкладке)", "Auto (Native if shared folder set, otherwise tab)")}</option>
                           <option value="native">{t("Нативный внешний клиент (FreeRDP / mstsc — монтирование дисков)", "Native client (FreeRDP / mstsc — drive redirection)")}</option>
+                          <option value="embedded">{t("Всегда встроенный во вкладку (WASM)", "Always embedded in tab (WASM)")}</option>
                         </select>
                       </div>
                       <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
