@@ -1535,7 +1535,28 @@ export function App() {
   const openSshTabForSession = useCallback(
     async (session: Session | null) => {
       if (!session?.host) return;
-      if (session.kind === "vnc") {
+
+      const isRdp = session.kind === "rdp" || session.port === 3389 || (session.name && /\brdp\b/i.test(session.name));
+      const isVnc = session.kind === "vnc" || (session.port === 5900 && (!session.kind || session.kind === "ssh"));
+      const isSpice = session.kind === "spice" || (session.port === 5901 && (!session.kind || session.kind === "ssh"));
+
+      if (isRdp && session.kind !== "rdp") {
+        session.kind = "rdp";
+        setSessions((prev) => prev.map((item) => (item.id === session.id ? { ...item, kind: "rdp" } : item)));
+        void persist(sessions.map((item) => (item.id === session.id ? { ...item, kind: "rdp" } : item)));
+      }
+      if (isVnc && session.kind !== "vnc") {
+        session.kind = "vnc";
+        setSessions((prev) => prev.map((item) => (item.id === session.id ? { ...item, kind: "vnc" } : item)));
+        void persist(sessions.map((item) => (item.id === session.id ? { ...item, kind: "vnc" } : item)));
+      }
+      if (isSpice && session.kind !== "spice") {
+        session.kind = "spice";
+        setSessions((prev) => prev.map((item) => (item.id === session.id ? { ...item, kind: "spice" } : item)));
+        void persist(sessions.map((item) => (item.id === session.id ? { ...item, kind: "spice" } : item)));
+      }
+
+      if (isVnc) {
         const ptyId = newId();
         const tab: Tab = {
           id: newId(),
@@ -1546,7 +1567,7 @@ export function App() {
         setActiveTabId(tab.id);
         return;
       }
-      if (session.kind === "spice") {
+      if (isSpice) {
         const ptyId = newId();
         const tab: Tab = {
           id: newId(),
@@ -1570,7 +1591,7 @@ export function App() {
         setActiveTabId(tab.id);
         return;
       }
-      if (session.kind === "rdp") {
+      if (isRdp) {
         let password = session.password || "";
         if (!password && session.id && (window as any).api?.vaultGetSessionSecrets) {
           try {

@@ -311,25 +311,37 @@ function sessionRowFull(
       <span className="sessionItemName">{s.kind === "spice" || s.kind === "vnc" || s.kind === "rdp" ? "🖥️ " : ""}{s.name || s.host || t("без имени", "untitled")}</span>
     );
 
+  const isRdp = s.kind === "rdp" || s.port === 3389 || (s.name && /\brdp\b/i.test(s.name));
+  const isVnc = s.kind === "vnc" || s.port === 5900;
+  const isSpice = s.kind === "spice" || s.port === 5901;
+
   const tmuxPills = (
     <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-      <label
-        className="pill"
-        style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
-        title="tmux: включить/выключить"
-        onClick={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <input
-          type="checkbox"
-          checked={!!s.useTmux}
-          onChange={(e) => setSessionTmuxEnabled(s.id, e.target.checked)}
+      {isRdp ? (
+        <span className="pill" style={{ color: "#58a6ff", borderColor: "rgba(56, 139, 253, 0.4)", fontWeight: 600 }}>RDP</span>
+      ) : isVnc ? (
+        <span className="pill" style={{ color: "#3fb950", borderColor: "rgba(63, 185, 80, 0.4)", fontWeight: 600 }}>VNC</span>
+      ) : isSpice ? (
+        <span className="pill" style={{ color: "#d29922", borderColor: "rgba(210, 153, 34, 0.4)", fontWeight: 600 }}>SPICE</span>
+      ) : (
+        <label
+          className="pill"
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
+          title="tmux: включить/выключить"
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
-        />
-        tmux
-      </label>
-      <span className="pill">{s.port || 22}</span>
+        >
+          <input
+            type="checkbox"
+            checked={!!s.useTmux}
+            onChange={(e) => setSessionTmuxEnabled(s.id, e.target.checked)}
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+          />
+          tmux
+        </label>
+      )}
+      <span className="pill">{s.port || (isRdp ? 3389 : isVnc ? 5900 : isSpice ? 5901 : 22)}</span>
     </div>
   );
 
@@ -857,22 +869,30 @@ function miniSessionBtn(
             />
           </label>
           <span className="miniSessionName">{short}</span>
-          <span className="miniBadge">{s.port || 22}</span>
-          <label
-            className="miniTmuxToggle"
-            title="tmux: включить/выключить"
-            onClick={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <input
-              type="checkbox"
-              checked={!!s.useTmux}
+          <span className="miniBadge">{s.port || (isRdp ? 3389 : isVnc ? 5900 : isSpice ? 5901 : 22)}</span>
+          {isRdp ? (
+            <span className="miniBadge" style={{ color: "#58a6ff", fontWeight: 600 }}>RDP</span>
+          ) : isVnc ? (
+            <span className="miniBadge" style={{ color: "#3fb950", fontWeight: 600 }}>VNC</span>
+          ) : isSpice ? (
+            <span className="miniBadge" style={{ color: "#d29922", fontWeight: 600 }}>SPICE</span>
+          ) : (
+            <label
+              className="miniTmuxToggle"
+              title="tmux: включить/выключить"
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
-              onChange={(e) => p.setSessionTmuxEnabled(s.id, e.target.checked)}
-            />
-            <span>tmux</span>
-          </label>
+            >
+              <input
+                type="checkbox"
+                checked={!!s.useTmux}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onChange={(e) => p.setSessionTmuxEnabled(s.id, e.target.checked)}
+              />
+              <span>tmux</span>
+            </label>
+          )}
           <span className="miniSessionSubline">
             {s.user ? `${s.user}@` : ""}
             {s.host || "host?"}
@@ -881,22 +901,30 @@ function miniSessionBtn(
       ) : (
         <>
           <span className="miniSessionName">{short}</span>
-          <span className="miniBadge">{s.port || 22}</span>
-          <label
-            className="miniTmuxToggle"
-            title="tmux: включить/выключить"
-            onClick={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <input
-              type="checkbox"
-              checked={!!s.useTmux}
+          <span className="miniBadge">{s.port || (isRdp ? 3389 : isVnc ? 5900 : isSpice ? 5901 : 22)}</span>
+          {isRdp ? (
+            <span className="miniBadge" style={{ color: "#58a6ff", fontWeight: 600 }}>RDP</span>
+          ) : isVnc ? (
+            <span className="miniBadge" style={{ color: "#3fb950", fontWeight: 600 }}>VNC</span>
+          ) : isSpice ? (
+            <span className="miniBadge" style={{ color: "#d29922", fontWeight: 600 }}>SPICE</span>
+          ) : (
+            <label
+              className="miniTmuxToggle"
+              title="tmux: включить/выключить"
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
-              onChange={(e) => p.setSessionTmuxEnabled(s.id, e.target.checked)}
-            />
-            <span>tmux</span>
-          </label>
+            >
+              <input
+                type="checkbox"
+                checked={!!s.useTmux}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onChange={(e) => p.setSessionTmuxEnabled(s.id, e.target.checked)}
+              />
+              <span>tmux</span>
+            </label>
+          )}
         </>
       )}
     </button>
