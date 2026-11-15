@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu, powerMonitor } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu, powerMonitor, clipboard } = require("electron");
 const path = require("path");
 const os = require("os");
 const { spawnSync } = require("child_process");
@@ -3320,6 +3320,21 @@ ipcMain.handle("rdp:selectDirectory", async () => {
 ipcMain.handle("rdp:stopProxy", async (_evt, req) => {
   try {
     return stopRdpProxy(req?.proxyId);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("clipboard:readText", () => {
+  try {
+    return { ok: true, text: clipboard.readText() };
+  } catch (err) {
+    return { ok: false, text: "", error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("clipboard:writeText", (_evt, text) => {
+  try {
+    clipboard.writeText(String(text ?? ""));
+    return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
