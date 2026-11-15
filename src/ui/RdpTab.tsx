@@ -222,6 +222,35 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [isClipboardSyncEnabled, setIsClipboardSyncEnabled] = useState(true);
   const clipboardSyncRef = useRef(true);
   clipboardSyncRef.current = isClipboardSyncEnabled;
+  const lastSyncedClipboardRef = useRef<string>("");
+
+  const readLocalClipboardText = useCallback(async (): Promise<string> => {
+    try {
+      const api = (window as any).api;
+      if (api?.clipboardReadText) {
+        const res = await api.clipboardReadText();
+        if (res?.ok && typeof res.text === "string") return res.text;
+      }
+    } catch (_) {}
+    try {
+      return await navigator.clipboard.readText();
+    } catch (_) {
+      return "";
+    }
+  }, []);
+
+  const writeLocalClipboardText = useCallback(async (text: string): Promise<void> => {
+    try {
+      const api = (window as any).api;
+      if (api?.clipboardWriteText) {
+        const res = await api.clipboardWriteText(text);
+        if (res?.ok) return;
+      }
+    } catch (_) {}
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {}
+  }, []);
 
   // Inactivity tracking for keepalive heartbeat
   const lastActivityTimeRef = useRef<number>(Date.now());
@@ -546,10 +575,19 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           if (!clipboardData.isEmpty()) {
             const items = clipboardData.items();
             for (const it of items) {
-              if (it.mimeType() === "text/plain") {
-                const val = it.value();
-                if (typeof val === "string" && val.length > 0) {
-                  navigator.clipboard.writeText(val).catch(() => {});
+              const mime = String(it.mimeType?.() || "").toLowerCase();
+              if (mime.startsWith("text/plain")) {
+                const rawVal = it.value();
+                const textVal =
+                  typeof rawVal === "string"
+                    ? rawVal
+                    : rawVal instanceof Uint8Array
+                    ? new TextDecoder().decode(rawVal)
+                    : "";
+                if (textVal.length > 0) {
+                  lastSyncedClipboardRef.current = textVal;
+                  void writeLocalClipboardText(textVal);
+                  break;
                 }
               }
             }
@@ -561,9 +599,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.forceClipboardUpdateCallback(async () => {
         if (!clipboardSyncRef.current) return;
         try {
-          const text = await navigator.clipboard.readText();
+          const text = await readLocalClipboardText();
           const data = new ClipboardData();
           if (text) {
+            lastSyncedClipboardRef.current = text;
             data.addText("text/plain", text);
           }
           await sessionRef.current?.onClipboardPaste?.(data);
@@ -818,11 +857,12 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     }
   }, [status, autoTypePassword, pingRemoteRepaint, config.password]);
 
-  const syncClipboardToRemote = useCallback(async () => {
+  const syncClipboardToRemote = useCallback(async (force = false) => {
     if (!sessionRef.current || !clipboardSyncRef.current) return;
     try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
+      const text = await readLocalClipboardText();
+      if (text && (force || text !== lastSyncedClipboardRef.current)) {
+        lastSyncedClipboardRef.current = text;
         const data = new ClipboardData();
         data.addText("text/plain", text);
         await sessionRef.current.onClipboardPaste(data);
@@ -830,27 +870,40 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (e) {
       console.warn("Clipboard sync error:", e);
     }
-  }, []);
+  }, [readLocalClipboardText]);
 
   const toggleClipboardSync = useCallback(async () => {
     const nextState = !clipboardSyncRef.current;
     clipboardSyncRef.current = nextState;
     setIsClipboardSyncEnabled(nextState);
     if (nextState) {
-      await syncClipboardToRemote();
+      await syncClipboardToRemote(true);
     }
   }, [syncClipboardToRemote]);
 
-  // Synchronize local clipboard to remote when window regains focus
+  // Synchronize local clipboard to remote on connect, window focus, and lightweight polling while active
   useEffect(() => {
+    if (status !== "connected") return;
+    void syncClipboardToRemote(true);
+
     const onWindowFocus = () => {
-      if (status === "connected" && clipboardSyncRef.current) {
+      if (clipboardSyncRef.current) {
         void syncClipboardToRemote();
       }
     };
     window.addEventListener("focus", onWindowFocus);
-    return () => window.removeEventListener("focus", onWindowFocus);
-  }, [status, syncClipboardToRemote]);
+
+    const interval = setInterval(() => {
+      if (active && clipboardSyncRef.current) {
+        void syncClipboardToRemote();
+      }
+    }, 800);
+
+    return () => {
+      window.removeEventListener("focus", onWindowFocus);
+      clearInterval(interval);
+    };
+  }, [status, active, syncClipboardToRemote]);
 
   const toggleFullscreen = () => {
     if (!containerRef.current) return;
@@ -1229,6 +1282,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         <canvas
           ref={canvasRef}
           tabIndex={0}
+          onFocus={() => void syncClipboardToRemote()}
+          onMouseEnter={() => void syncClipboardToRemote()}
           style={{
             outline: "none",
             display: status === "connected" ? "block" : "none",
