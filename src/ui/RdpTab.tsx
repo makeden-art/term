@@ -218,11 +218,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const pendingResizeRef = useRef<{ width: number; height: number } | null>(null);
   const pendingResizeTimerRef = useRef<any>(null);
 
-  // Shared folder (Drive redirection)
-  const [sharedFolder, setSharedFolder] = useState<string>(config.sharedFolder || "");
-  const [showSharedFolderModal, setShowSharedFolderModal] = useState(false);
-  const [inputSharedFolder, setInputSharedFolder] = useState<string>(config.sharedFolder || "");
-
   // Bidirectional clipboard sync toggle
   const [isClipboardSyncEnabled, setIsClipboardSyncEnabled] = useState(true);
   const clipboardSyncRef = useRef(true);
@@ -511,14 +506,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.extension(enableAutoLogon);
       builder.extension(enableDvc);
       builder.extension(enableSurface);
-
-      const curSharedFolder = (sharedFolder || config.sharedFolder || "").trim();
-      if (curSharedFolder) {
-        try {
-          const driveExt = new Extension("shared_folder", curSharedFolder);
-          builder.extension(driveExt);
-        } catch (_) {}
-      }
 
       // Handle dynamic server desktop resize notifications
       try {
@@ -889,7 +876,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
             user: username,
             password: effectivePw,
             domain,
-            sharedFolder: (sharedFolder || config.sharedFolder || "").trim(),
+            sharedFolder: (config.sharedFolder || "").trim(),
             title,
           }
         });
@@ -931,28 +918,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       kind: "rdp",
       domain,
       password: effPw,
-      sharedFolder: sharedFolder || undefined,
     });
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 3000);
-  };
-
-  const handleSaveSharedFolder = () => {
-    const trimmed = inputSharedFolder.trim();
-    setSharedFolder(trimmed);
-    setShowSharedFolderModal(false);
-    if (onSaveToSessions) {
-      onSaveToSessions({
-        name: title,
-        host,
-        port,
-        user: username,
-        kind: "rdp",
-        domain,
-        password: activePasswordRef.current || password,
-        sharedFolder: trimmed,
-      });
-    }
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 3000);
   };
@@ -1176,29 +1142,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
               <button
                 className="btn btn-sm"
-                onClick={() => {
-                  setInputSharedFolder(sharedFolder);
-                  setShowSharedFolderModal(true);
-                }}
-                title={sharedFolder ? `Общая папка: ${sharedFolder} (нажмите для настройки)` : "Подключить общую папку хоста внутрь RDP (сетевой диск)"}
-                style={{
-                  padding: "3px 8px",
-                  fontSize: 11,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                  whiteSpace: "nowrap",
-                  flexShrink: 0,
-                  lineHeight: 1.2,
-                  backgroundColor: sharedFolder ? (isDark ? "rgba(56, 139, 253, 0.2)" : "rgba(9, 105, 218, 0.15)") : "transparent",
-                  color: sharedFolder ? (isDark ? "#58a6ff" : "#0969da") : "inherit",
-                  border: sharedFolder ? "1px solid #388bfd" : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
-                }}
-              >
-                📁 {sharedFolder ? (sharedFolder.replace(/[\\/]$/, "").split(/[\\/]/).pop() || "Папка") : "Папка"}
-              </button>
-              <button
-                className="btn btn-sm"
                 onClick={toggleFullscreen}
                 title="Полноэкранный режим"
                 style={{ padding: "3px 8px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.2 }}
@@ -1268,45 +1211,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           )}
         </div>
       </div>
-
-      {/* Shared Folder Banner for mounting drive inside guest */}
-      {sharedFolder && (
-        <div
-          style={{
-            padding: "4px 12px",
-            fontSize: 11,
-            backgroundColor: isDark ? "rgba(56, 139, 253, 0.15)" : "rgba(9, 105, 218, 0.1)",
-            borderBottom: isDark ? "1px solid rgba(56, 139, 253, 0.3)" : "1px solid rgba(9, 105, 218, 0.2)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexShrink: 0,
-            zIndex: 9,
-          }}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            📁 <b>Общая папка:</b>{" "}
-            <code style={{ background: "rgba(0,0,0,0.2)", padding: "2px 6px", borderRadius: 3 }}>
-              {sharedFolder}
-            </code>
-          </span>
-          <button
-            className="btn btn-sm"
-            onClick={handleLaunchExternal}
-            disabled={isLaunchingExternal}
-            style={{
-              padding: "2px 8px",
-              fontSize: 11,
-              backgroundColor: isDark ? "rgba(56, 139, 253, 0.3)" : "rgba(9, 105, 218, 0.2)",
-              border: "1px solid #388bfd",
-              color: isDark ? "#58a6ff" : "#0969da",
-            }}
-            title="Монтировать общую папку как сетевой диск \\tsclient\shared в Windows Explorer через нативный клиент"
-          >
-            ↗️ Подключить диск в Windows (FreeRDP / mstsc)
-          </button>
-        </div>
-      )}
 
       {/* Canvas Viewport: always 100% width and height */}
       <div
@@ -1549,100 +1453,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                 style={{ padding: "6px 16px", fontSize: 12, backgroundColor: "#238636", color: "#fff" }}
               >
                 Сохранить и войти
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Shared Folder Entry / Update Modal */}
-      {showSharedFolderModal && (
-        <div
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: "rgba(0,0,0,0.6)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 100,
-          }}
-          onClick={() => setShowSharedFolderModal(false)}
-        >
-          <div
-            style={{
-              backgroundColor: isDark ? "#161b22" : "#ffffff",
-              border: isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)",
-              borderRadius: 8,
-              padding: 20,
-              width: 460,
-              maxWidth: "92%",
-              boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
-              color: isDark ? "#c9d1d9" : "#24292f",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
-              <span>📁</span>
-              <span>Общая папка RDP (Drive Redirection)</span>
-            </div>
-            <div style={{ fontSize: 12, opacity: 0.75, marginBottom: 14 }}>
-              Папка с локального компьютера будет смонтирована внутри RDP (в проводнике Windows) как сетевой диск.
-            </div>
-            <div style={{ display: "flex", gap: 6, marginBottom: 16 }}>
-              <input
-                type="text"
-                autoFocus
-                value={inputSharedFolder}
-                onChange={(e) => setInputSharedFolder(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSaveSharedFolder();
-                  if (e.key === "Escape") setShowSharedFolderModal(false);
-                }}
-                placeholder="/home/user/share или C:\share"
-                style={{
-                  flex: 1,
-                  padding: "8px 10px",
-                  borderRadius: 6,
-                  border: isDark ? "1px solid rgba(255,255,255,0.2)" : "1px solid rgba(0,0,0,0.2)",
-                  backgroundColor: isDark ? "#0d1117" : "#f6f8fa",
-                  color: isDark ? "#c9d1d9" : "#24292f",
-                  boxSizing: "border-box",
-                  outline: "none",
-                }}
-              />
-              <button
-                className="btn secondary"
-                type="button"
-                onClick={async () => {
-                  const res = await (window as any).api?.rdpSelectDirectory?.();
-                  if (res?.ok && res.path) {
-                    setInputSharedFolder(res.path);
-                  }
-                }}
-                title="Выбрать папку в проводнике"
-                style={{ padding: "6px 12px", fontSize: 12 }}
-              >
-                📁 Обзор…
-              </button>
-            </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-              <button
-                className="btn secondary"
-                onClick={() => setShowSharedFolderModal(false)}
-                style={{ padding: "6px 14px", fontSize: 12 }}
-              >
-                Отмена
-              </button>
-              <button
-                className="btn"
-                onClick={handleSaveSharedFolder}
-                style={{ padding: "6px 16px", fontSize: 12, backgroundColor: "#238636", color: "#fff" }}
-              >
-                Сохранить
               </button>
             </div>
           </div>
