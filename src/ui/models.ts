@@ -74,7 +74,7 @@ export type TabPane = {
   title: string;
   sessionId?: string;
   ignoreBroadcast?: boolean;
-  kind?: "terminal" | "vnc" | "spice" | "rdp";
+  kind?: "terminal" | "vnc" | "spice" | "rdp" | "sftp";
   session?: Session;
   spiceConfig?: any;
   spiceFilePath?: string;

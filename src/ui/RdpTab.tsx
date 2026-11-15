@@ -138,6 +138,12 @@ function formatRdpError(err: any): string {
   if (!err) return "Неизвестная ошибка протокола RDP";
   if (typeof err === "string") return err;
   try {
+    if (typeof err.to_string === "function") {
+      const s = err.to_string();
+      if (s && typeof s === "string") return s;
+    }
+  } catch (_) {}
+  try {
     if (typeof err.backtrace === "function") {
       const bt = err.backtrace();
       if (bt && typeof bt === "string") return bt;
@@ -160,6 +166,7 @@ function formatRdpError(err: any): string {
     }
   } catch (_) {}
   if (err.message && typeof err.message === "string") return err.message;
+  if (err.description && typeof err.description === "string") return err.description;
   if (err.reason && typeof err.reason === "string") return err.reason;
   if (typeof err.reason === "function") {
     try {
@@ -168,7 +175,7 @@ function formatRdpError(err: any): string {
     } catch (_) {}
   }
   try {
-    const s = JSON.stringify(err);
+    const s = JSON.stringify(err, Object.getOwnPropertyNames(err));
     if (s && s !== "{}" && s !== "[]" && s !== '""') return s;
   } catch (_) {}
   try {
@@ -233,13 +240,22 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     host = parts[0] || "127.0.0.1";
     port = parseInt(parts[1], 10) || 3389;
   }
-  const username = config.username || "";
+  let username = config.username || "";
+  if (host.includes("@")) {
+    const atIdx = host.lastIndexOf("@");
+    if (!username) username = host.slice(0, atIdx);
+    host = host.slice(atIdx + 1);
+  }
   const password = config.password || "";
   const domain = config.domain || "";
   const title = config.title || fullAddr || "RDP Desktop";
   const destination = `${host}:${port}`;
 
   const activePasswordRef = useRef<string>(config.password || "");
+  const currentDimensionsRef = useRef<{ width: number; height: number }>({
+    width: dimensions.width,
+    height: dimensions.height,
+  });
 
   // Helper to get password from config, ref, or vault
   const resolvePassword = useCallback(async (): Promise<string> => {
@@ -300,10 +316,16 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     try {
       console.log(`[RDP] Requesting remote desktop resize to ${targetW}x${targetH}...`);
       sessionRef.current.resize(targetW, targetH);
+      if (canvasRef.current) {
+        canvasRef.current.width = targetW;
+        canvasRef.current.height = targetH;
+      }
+      currentDimensionsRef.current = { width: targetW, height: targetH };
+      setDimensions({ width: targetW, height: targetH });
       setTimeout(pingRemoteRepaint, 100);
       setTimeout(pingRemoteRepaint, 300);
     } catch (err) {
-      console.warn("[RDP] Remote resize error:", err);
+      console.warn("[RDP] Remote resize warning:", err);
     }
   }, [pingRemoteRepaint]);
 
@@ -331,16 +353,18 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           if (targetW % 4 > 0) targetW -= targetW % 4;
           if (targetH % 4 > 0) targetH -= targetH % 4;
 
-          const diffW = Math.abs(targetW - dimensions.width);
-          const diffH = Math.abs(targetH - dimensions.height);
+          const curW = currentDimensionsRef.current.width;
+          const curH = currentDimensionsRef.current.height;
+          const diffW = Math.abs(targetW - curW);
+          const diffH = Math.abs(targetH - curH);
 
-          // If size changed significantly, send dynamic resize request over DVC
+          // If size changed, send dynamic resize request over DVC
           // (No physical reconnect! The active connection is never dropped)
-          if (diffW >= 24 || diffH >= 24) {
-            console.log(`[RDP] Requesting guest dynamic resize: ${dimensions.width}x${dimensions.height} -> ${targetW}x${targetH}`);
+          if (diffW >= 16 || diffH >= 16) {
+            console.log(`[RDP] Requesting guest dynamic resize: ${curW}x${curH} -> ${targetW}x${targetH}`);
             sendGuestResize(targetW, targetH);
           }
-        }, 300);
+        }, 200);
       }
     });
 
@@ -349,7 +373,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       ro.disconnect();
       if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [status, dimensions.width, dimensions.height, sendGuestResize]);
+  }, [status, sendGuestResize]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -1405,7 +1429,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                   if (e.key === "Enter") handleSaveSharedFolder();
                   if (e.key === "Escape") setShowSharedFolderModal(false);
                 }}
-                placeholder="/home/kudryavtsevvg/distr или C:\distr"
+                placeholder="/home/user/share или C:\share"
                 style={{
                   flex: 1,
                   padding: "8px 10px",

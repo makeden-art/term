@@ -2506,127 +2506,190 @@ async function buildSftpTargetAuth(session) {
 }
 
 /**
- * Прямое подключение или TCP через jump (аналог ssh -W / ProxyJump).
- * @returns {Promise<{ connectCfg: Record<string, unknown>, jumpClient: import("ssh2").Client | null }>}
+ * Прямое подключение или TCP через цепочку jump (аналог ssh -J h1,h2 / ProxyJump).
+ * @returns {Promise<{ connectCfg: Record<string, unknown>, jumpClient: { end: () => void } | null }>}
  */
 async function buildSftpConnectBundle(session) {
   const targetAuth = await buildSftpTargetAuth(session);
-  let jumpProxy = String(session.jumpProxy || "").trim();
-  let jumpIdentityFile = String(session.jumpIdentityFile || "").trim();
-  let jumpPassword = String(session.jumpPassword || "").trim();
+  const targetHost = String(session.host || "").trim();
+  const targetPort = Math.max(1, Number(session.port) || 22);
+  if (!targetHost) throw new Error("SFTP: нет целевого host.");
 
-  // If session.jumpProxies array is configured, support it seamlessly
-  if (!jumpProxy && Array.isArray(session.jumpProxies) && session.jumpProxies.length > 0) {
-    const j0 = session.jumpProxies[0];
-    if (j0?.host) {
-      const ju = j0.user ? `${j0.user}@` : "";
-      jumpProxy = `${ju}${j0.host}:${j0.port || 22}`;
-      if (j0.identityFile) jumpIdentityFile = j0.identityFile;
-      if (j0.password) jumpPassword = j0.password;
+  // Collect and normalize all jump hops
+  /** @type {Array<{ host: string, port: number, user: string, password?: string, identityFile?: string }>} */
+  const rawHops = [];
+
+  if (Array.isArray(session.jumpProxies) && session.jumpProxies.length > 0) {
+    let cfgSessions = null;
+    for (const j of session.jumpProxies) {
+      if (j.linkedSessionId) {
+        if (!cfgSessions) {
+          try {
+            const cfg = await readConfigFile();
+            cfgSessions = cfg?.sessions || [];
+          } catch (_) {
+            cfgSessions = [];
+          }
+        }
+        const linked = cfgSessions.find((x) => x.id === j.linkedSessionId);
+        if (linked) {
+          const lUh = normalizeUserHost(linked.user, linked.host);
+          const lSec = getSessionSecrets(linked.id);
+          const lPass = linked.password || lSec?.password || (lUh ? getCredPassword(lUh) : "") || "";
+          rawHops.push({
+            host: String(linked.host || "").trim(),
+            port: Number(linked.port) || 22,
+            user: String(linked.user || "").trim(),
+            password: lPass,
+            identityFile: linked.identityFile || j.identityFile || ""
+          });
+          continue;
+        }
+      }
+      if (j.host) {
+        const jUh = normalizeUserHost(j.user, j.host);
+        const jPass = j.password || (jUh ? getCredPassword(jUh) : "") || String(session.jumpPassword || "").trim();
+        rawHops.push({
+          host: String(j.host || "").trim(),
+          port: Number(j.port) || 22,
+          user: String(j.user || "").trim(),
+          password: jPass,
+          identityFile: j.identityFile || ""
+        });
+      }
     }
   }
 
-  if (!jumpProxy) {
+  // Fallback to legacy string jumpProxy (e.g. "user@host:port" or "h1,h2")
+  if (rawHops.length === 0 && session.jumpProxy) {
+    const parts = String(session.jumpProxy).split(",").map((p) => p.trim()).filter(Boolean);
+    for (const p of parts) {
+      const jp = parseUserHostPort(p);
+      const jumpUserHostRaw = String(jp.userHost || "").trim();
+      let jumpUsername = "";
+      if (jumpUserHostRaw.includes("@")) {
+        jumpUsername = String(jumpUserHostRaw.split("@")[0] || "").trim();
+      }
+      if (!jumpUsername) jumpUsername = String(session.user || "").trim();
+      const jumpHost = String(jp.host || "").trim();
+      const jumpPort = jp.port || 22;
+      const jUh = normalizeUserHost(jumpUsername, jumpHost);
+      const jPass = String(session.jumpPassword || "").trim() || (jUh ? getCredPassword(jUh) : "") || "";
+      if (jumpHost) {
+        rawHops.push({
+          host: jumpHost,
+          port: jumpPort,
+          user: jumpUsername,
+          password: jPass,
+          identityFile: session.jumpIdentityFile || ""
+        });
+      }
+    }
+  }
+
+  // If no jump hops, connect directly to target
+  if (rawHops.length === 0) {
     const connectCfg = {
-      host: session.host,
-      port: session.port || 22,
+      host: targetHost,
+      port: targetPort,
       ...targetAuth
     };
     return { connectCfg, jumpClient: null };
   }
 
-  if (jumpProxy.includes(",")) {
-    throw new Error(
-      "SFTP: цепочка из нескольких jump (запятая, как в ssh -J h1,h2) пока не поддержана — укажите один бастион."
-    );
-  }
-
-  const jp = parseUserHostPort(jumpProxy);
-  const jumpUserHostRaw = String(jp.userHost || "").trim();
-  let jumpUsername = "";
-  if (jumpUserHostRaw.includes("@")) {
-    jumpUsername = String(jumpUserHostRaw.split("@")[0] || "").trim();
-  }
-  if (!jumpUsername) jumpUsername = String(session.user || "").trim();
-  if (!jumpUsername) {
-    throw new Error("SFTP через jump: в поле jump укажите user@host или задайте user сессии.");
-  }
-
-  const targetHost = String(session.host || "").trim();
-  const targetPort = Math.max(1, Number(session.port) || 22);
-  if (!targetHost) throw new Error("SFTP: нет целевого host.");
-
-  const jumpHost = String(jp.host || "").trim();
-  const jumpPort = jp.port;
-  if (!jumpHost) throw new Error("SFTP: неверный jump (host).");
-
-  const noPortForVault = (jumpProxy.split(":")[0] || "").trim();
-  const jumpVaultUh = noPortForVault.includes("@")
-    ? noPortForVault
-    : normalizeUserHost(jumpUsername, jumpHost);
-
-  if (!jumpPassword) {
-    jumpPassword =
-      String(session.jumpPassword || "").trim() ||
-      (jumpVaultUh ? getCredPassword(jumpVaultUh) : "") ||
-      "";
-  }
-
-  /** @type {Record<string, unknown>} */
-  const jumpCfg = {
-    host: jumpHost,
-    port: jumpPort,
-    username: jumpUsername,
-    readyTimeout: 45000
+  // Connect through jump hops chain
+  const openedClients = [];
+  const compositeCloser = {
+    end: () => {
+      for (const cl of openedClients) {
+        try { cl.end(); } catch (_) {}
+      }
+    }
   };
 
-  if (jumpIdentityFile) {
-    try {
-      const pk = await fs.readFile(jumpIdentityFile, "utf8");
-      if (pk) {
-        jumpCfg.privateKey = pk;
-        if (jumpPassword) jumpCfg.passphrase = jumpPassword;
+  try {
+    let currentStream = null;
+
+    for (let i = 0; i < rawHops.length; i++) {
+      const hop = rawHops[i];
+      const jumpCfg = {
+        host: hop.host,
+        port: hop.port,
+        username: hop.user || String(session.user || "").trim(),
+        readyTimeout: 45000
+      };
+
+      if (hop.identityFile) {
+        try {
+          const pk = await fs.readFile(hop.identityFile, "utf8");
+          if (pk) {
+            jumpCfg.privateKey = pk;
+            if (hop.password) jumpCfg.passphrase = hop.password;
+          }
+        } catch (_) {}
       }
-    } catch {
-      /* password below */
-    }
-  }
-  if (jumpPassword) jumpCfg.password = jumpPassword;
-  if (process.env.SSH_AUTH_SOCK && fsSync.existsSync(process.env.SSH_AUTH_SOCK)) {
-    jumpCfg.agent = process.env.SSH_AUTH_SOCK;
-  }
+      if (hop.password && !jumpCfg.privateKey) {
+        jumpCfg.password = hop.password;
+      }
+      const sockAgent = findSshAuthSock();
+      if (sockAgent) {
+        jumpCfg.agent = sockAgent;
+      }
 
-  if (!jumpCfg.privateKey && !jumpCfg.password && !jumpCfg.agent) {
-    throw new Error("SFTP через jump: нужен ключ или пароль для бастиона (как для SSH).");
-  }
+      if (currentStream) {
+        jumpCfg.sock = currentStream;
+      }
 
-  const jumpClient = new SshClient();
-  const sock = await new Promise((resolve, reject) => {
-    const onError = (err) => {
-      try {
-        jumpClient.end();
-      } catch {}
-      reject(err);
-    };
-    jumpClient.once("error", onError);
-    jumpClient.connect(jumpCfg);
-    jumpClient.once("ready", () => {
-      jumpClient.removeListener("error", onError);
-      jumpClient.forwardOut("127.0.0.1", 0, targetHost, targetPort, (err, stream) => {
-        if (err) {
-          try {
-            jumpClient.end();
-          } catch {}
-          reject(err);
-          return;
-        }
-        resolve(stream);
+      const client = new SshClient();
+      openedClients.push(client);
+
+      await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          compositeCloser.end();
+          reject(new Error(`SFTP jump [${hop.host}:${hop.port}]: ${err.message}`));
+        };
+        client.once("error", onError);
+        client.connect(jumpCfg);
+        client.once("ready", () => {
+          client.removeListener("error", onError);
+          resolve();
+        });
       });
-    });
-  });
 
-  const connectCfg = { sock, ...targetAuth };
-  return { connectCfg, jumpClient };
+      // If there is a next hop, forward to it
+      if (i < rawHops.length - 1) {
+        const nextHop = rawHops[i + 1];
+        currentStream = await new Promise((resolve, reject) => {
+          client.forwardOut("127.0.0.1", 0, nextHop.host, nextHop.port, (err, stream) => {
+            if (err) {
+              compositeCloser.end();
+              reject(new Error(`SFTP jump forward to next hop [${nextHop.host}]: ${err.message}`));
+            } else {
+              resolve(stream);
+            }
+          });
+        });
+      } else {
+        // Last hop: forward to target host
+        currentStream = await new Promise((resolve, reject) => {
+          client.forwardOut("127.0.0.1", 0, targetHost, targetPort, (err, stream) => {
+            if (err) {
+              compositeCloser.end();
+              reject(new Error(`SFTP forward to target [${targetHost}:${targetPort}]: ${err.message}`));
+            } else {
+              resolve(stream);
+            }
+          });
+        });
+      }
+    }
+
+    const connectCfg = { sock: currentStream, ...targetAuth };
+    return { connectCfg, jumpClient: compositeCloser };
+  } catch (err) {
+    compositeCloser.end();
+    throw err;
+  }
 }
 
 ipcMain.handle("sftp:list", async (_evt, { session, remotePath }) => {

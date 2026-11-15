@@ -276,25 +276,29 @@ function buildRDCleanPathError(errorCode, httpStatusCode) {
  * Default port is 3389.
  */
 function parseDestination(destination) {
+    let clean = String(destination || "").trim();
+    if (clean.includes("@")) {
+        clean = clean.slice(clean.lastIndexOf("@") + 1);
+    }
     // IPv6: [host]:port
-    if (destination.startsWith('[')) {
-        const bracketEnd = destination.indexOf(']');
-        if (bracketEnd === -1) throw new Error(`Invalid IPv6 destination: ${destination}`);
-        const host = destination.slice(1, bracketEnd);
-        const rest = destination.slice(bracketEnd + 1);
+    if (clean.startsWith('[')) {
+        const bracketEnd = clean.indexOf(']');
+        if (bracketEnd === -1) throw new Error(`Invalid IPv6 destination: ${clean}`);
+        const host = clean.slice(1, bracketEnd);
+        const rest = clean.slice(bracketEnd + 1);
         const port = rest.startsWith(':') ? parseInt(rest.slice(1), 10) : 3389;
         return { host, port };
     }
 
     // Regular host:port
-    const lastColon = destination.lastIndexOf(':');
+    const lastColon = clean.lastIndexOf(':');
     if (lastColon === -1) {
-        return { host: destination, port: 3389 };
+        return { host: clean, port: 3389 };
     }
-    const host = destination.slice(0, lastColon);
-    const port = parseInt(destination.slice(lastColon + 1), 10);
+    const host = clean.slice(0, lastColon);
+    const port = parseInt(clean.slice(lastColon + 1), 10);
     if (isNaN(port)) {
-        return { host: destination, port: 3389 };
+        return { host: clean, port: 3389 };
     }
     return { host, port };
 }
