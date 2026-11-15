@@ -214,6 +214,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [savedToast, setSavedToast] = useState(false);
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
   const isReconnectingRef = useRef(false);
+  const lastAutoReconnectAtRef = useRef(0);
 
   // Shared folder (Drive redirection)
   const [sharedFolder, setSharedFolder] = useState<string>(config.sharedFolder || "");
@@ -303,12 +304,13 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   }, []);
 
   // Send guest physical resize command via RDP Display Update channel
-  const sendGuestResize = useCallback((w?: number, h?: number) => {
-    if (!sessionRef.current || !viewportRef.current) return;
+  // Returns true if dynamic resize succeeded, false if server does not support MS-RDPEDISP
+  const sendGuestResize = useCallback((w?: number, h?: number): boolean => {
+    if (!sessionRef.current || !viewportRef.current) return false;
     let targetW = Math.floor(w || viewportRef.current.clientWidth);
     let targetH = Math.floor(h || viewportRef.current.clientHeight);
 
-    if (targetW < 480 || targetH < 320) return;
+    if (targetW < 480 || targetH < 320) return false;
 
     if (targetW % 4 > 0) targetW -= targetW % 4;
     if (targetH % 4 > 0) targetH -= targetH % 4;
@@ -324,15 +326,18 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       setDimensions({ width: targetW, height: targetH });
       setTimeout(pingRemoteRepaint, 100);
       setTimeout(pingRemoteRepaint, 300);
+      return true;
     } catch (err) {
-      console.warn("[RDP] Remote resize warning:", err);
+      console.warn("[RDP] Remote dynamic resize unsupported/failed:", err);
+      return false;
     }
   }, [pingRemoteRepaint]);
 
-  // Dynamically request resolution adaptation if supported by guest protocol,
-  // without EVER dropping or reconnecting the TCP session.
-  // Scaling is 100% seamless client-side via CSS/GPU (width: 100%, height: 100%, object-fit: fill),
-  // preventing xrdp from disconnecting or dropping back to the login dialog.
+  // Dynamically adapt resolution when the pane/window resizes:
+  // 1) Try MS-RDPEDISP dynamic resize first (zero-flicker on Windows RDP / newer xrdp).
+  // 2) If server does not support dynamic resize (e.g. Astra Linux xrdp 0.9.x),
+  //    seamlessly reconnect with the new resolution when a password is saved
+  //    (auto-login will re-enter the existing session automatically).
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -340,10 +345,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     let resizeTimer: any = null;
 
     const ro = new ResizeObserver(() => {
-      if (sessionRef.current && status === "connected") {
+      if (sessionRef.current && status === "connected" && !isReconnectingRef.current) {
         if (resizeTimer) clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-          if (!viewportRef.current || !sessionRef.current) return;
+          if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
           const contW = viewportRef.current.clientWidth;
           const contH = viewportRef.current.clientHeight;
           if (contW < 480 || contH < 320) return;
@@ -358,13 +363,20 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           const diffW = Math.abs(targetW - curW);
           const diffH = Math.abs(targetH - curH);
 
-          // If size changed, send dynamic resize request over DVC
-          // (No physical reconnect! The active connection is never dropped)
-          if (diffW >= 16 || diffH >= 16) {
-            console.log(`[RDP] Requesting guest dynamic resize: ${curW}x${curH} -> ${targetW}x${targetH}`);
-            sendGuestResize(targetW, targetH);
+          if (diffW >= 24 || diffH >= 24) {
+            console.log(`[RDP] Viewport resized: ${curW}x${curH} -> ${targetW}x${targetH}`);
+            const ok = sendGuestResize(targetW, targetH);
+            if (!ok) {
+              const hasPw = Boolean(activePasswordRef.current || config.password);
+              const now = Date.now();
+              if (hasPw && now - lastAutoReconnectAtRef.current > 3000) {
+                lastAutoReconnectAtRef.current = now;
+                console.log(`[RDP] Dynamic resize not supported by server; auto-reconnecting at ${targetW}x${targetH}`);
+                void connectRdp(true, targetW, targetH);
+              }
+            }
           }
-        }, 200);
+        }, 600);
       }
     });
 
@@ -373,7 +385,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       ro.disconnect();
       if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [status, sendGuestResize]);
+  }, [status, sendGuestResize, config.password]);
 
   const cleanupSession = () => {
     if (sessionRef.current) {
@@ -549,6 +561,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       sessionRef.current = session;
 
       const ds = session.desktopSize();
+      currentDimensionsRef.current = { width: ds.width, height: ds.height };
       setDimensions({ width: ds.width, height: ds.height });
       canvasRef.current.width = ds.width;
       canvasRef.current.height = ds.height;
@@ -561,11 +574,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       setTimeout(pingRemoteRepaint, 250);
       setTimeout(pingRemoteRepaint, 500);
       setTimeout(pingRemoteRepaint, 1000);
-
-      // Trigger guest resize if supported by server (Windows RDP Dynamic Display)
-      setTimeout(() => {
-        sendGuestResize();
-      }, 300);
 
       // 6. Run the session loop in background
       session
@@ -866,9 +874,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
     console.log(`[RDP] User requested dynamic resolution adaptation to ${targetW}x${targetH}`);
     if (sessionRef.current && status === "connected") {
-      // Dynamic Display Update (MS-RDPEDISP): tell remote X11/xrdp or Windows to adjust resolution
-      // WITHOUT dropping the session, exactly like Remmina!
-      sendGuestResize(targetW, targetH);
+      const ok = sendGuestResize(targetW, targetH);
+      if (!ok) {
+        void connectRdp(true, targetW, targetH);
+      }
     } else {
       void connectRdp(true, targetW, targetH);
     }
@@ -980,9 +989,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "4px 10px",
-          height: 38,
-          minHeight: 38,
+          flexWrap: "wrap",
+          gap: "6px 10px",
+          padding: "5px 10px",
+          minHeight: 36,
           boxSizing: "border-box",
           flexShrink: 0,
           backgroundColor: isDark ? "rgba(22, 27, 34, 0.95)" : "rgba(255, 255, 255, 0.95)",
@@ -992,11 +1002,21 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           zIndex: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            minWidth: 0,
+            flex: "1 1 180px",
+            overflow: "hidden",
+          }}
+        >
           <div
             style={{
               width: 8,
               height: 8,
+              flexShrink: 0,
               borderRadius: "50%",
               backgroundColor:
                 status === "connected"
@@ -1012,13 +1032,15 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                   : "0 0 8px #cf222e",
             }}
           />
-          <span style={{ fontWeight: 600 }}>{title}</span>
-          <span style={{ opacity: 0.65, fontSize: 11 }}>
+          <span style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {title}
+          </span>
+          <span style={{ opacity: 0.65, fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {username ? `${username}@` : ""}
             {host}:{port} {domain ? `(${domain})` : ""}
           </span>
           {status === "connected" && (
-            <span style={{ fontSize: 11, opacity: 0.6, display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span style={{ fontSize: 11, opacity: 0.6, display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0, whiteSpace: "nowrap" }}>
               {isAdapting && (
                 <span style={{ animation: "spin 0.8s linear infinite", display: "inline-block" }}>🔄</span>
               )}
@@ -1027,14 +1049,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 5 }}>
           {status === "connected" && (
             <>
               <button
                 className="btn btn-sm"
                 onClick={sendCtrlAltDel}
                 title="Отправить комбинацию клавиш Ctrl+Alt+Del"
-                style={{ padding: "3px 8px", fontSize: 11 }}
+                style={{ padding: "3px 8px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.2 }}
               >
                 ⌨️ Ctrl+Alt+Del
               </button>
@@ -1058,13 +1080,16 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 4,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  lineHeight: 1.2,
                   backgroundColor: isDark ? "rgba(35, 134, 54, 0.25)" : "rgba(35, 134, 54, 0.15)",
                   color: isDark ? "#3fb950" : "#1a7f37",
                   border: "1px solid rgba(46, 160, 67, 0.4)",
                   fontWeight: 600,
                 }}
               >
-                ⚡ Авто-вход (xrdp)
+                ⚡ Авто-вход
               </button>
 
               <button
@@ -1080,6 +1105,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 4,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  lineHeight: 1.2,
                   backgroundColor: !activePasswordRef.current ? (isDark ? "rgba(210, 153, 34, 0.2)" : "rgba(154, 103, 0, 0.15)") : "transparent",
                   color: !activePasswordRef.current ? (isDark ? "#e3b341" : "#9a6700") : "inherit",
                   border: !activePasswordRef.current ? "1px solid #d29922" : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
@@ -1097,6 +1125,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 4,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  lineHeight: 1.2,
                   backgroundColor: isClipboardSyncEnabled ? (isDark ? "rgba(46, 164, 79, 0.2)" : "rgba(35, 134, 54, 0.15)") : "transparent",
                   color: isClipboardSyncEnabled ? (isDark ? "#3fb950" : "#1a7f37") : (isDark ? "#8b949e" : "#57606a"),
                   border: isClipboardSyncEnabled ? "1px solid #2ea44f" : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
@@ -1119,6 +1150,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 4,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  lineHeight: 1.2,
                   backgroundColor: sharedFolder ? (isDark ? "rgba(56, 139, 253, 0.2)" : "rgba(9, 105, 218, 0.15)") : "transparent",
                   color: sharedFolder ? (isDark ? "#58a6ff" : "#0969da") : "inherit",
                   border: sharedFolder ? "1px solid #388bfd" : (isDark ? "1px solid rgba(255,255,255,0.15)" : "1px solid rgba(0,0,0,0.15)"),
@@ -1130,7 +1164,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                 className="btn btn-sm"
                 onClick={toggleFullscreen}
                 title="Полноэкранный режим"
-                style={{ padding: "3px 8px", fontSize: 11 }}
+                style={{ padding: "3px 8px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.2 }}
               >
                 🔲 Экран
               </button>
@@ -1147,6 +1181,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               display: "inline-flex",
               alignItems: "center",
               gap: 4,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+              lineHeight: 1.2,
             }}
           >
             📐 Разрешение
@@ -1154,9 +1191,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
           <button
             className="btn btn-sm"
-            onClick={connectRdp}
+            onClick={() => void connectRdp()}
             title="Переподключить RDP сессию"
-            style={{ padding: "3px 8px", fontSize: 11 }}
+            style={{ padding: "3px 8px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.2 }}
           >
             🔄
           </button>
@@ -1166,7 +1203,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
             onClick={handleLaunchExternal}
             disabled={isLaunchingExternal}
             title="Открыть в отдельном нативном клиенте (mstsc на Windows / FreeRDP на Linux)"
-            style={{ padding: "3px 8px", fontSize: 11 }}
+            style={{ padding: "3px 8px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.2 }}
           >
             ↗️ Внешнее окно
           </button>
@@ -1176,7 +1213,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               className="btn btn-sm"
               onClick={handleSaveHost}
               title="Сохранить подключение в боковую панель хостов"
-              style={{ padding: "3px 8px", fontSize: 11 }}
+              style={{ padding: "3px 8px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.2 }}
             >
               {savedToast ? "✓ Сохранено" : "💾 Сохранить"}
             </button>
@@ -1187,7 +1224,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               className="btn btn-sm"
               onClick={onClosePane}
               title="Закрыть панель"
-              style={{ padding: "3px 6px", fontSize: 11, marginLeft: 4 }}
+              style={{ padding: "3px 6px", fontSize: 11, marginLeft: 2, whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.2 }}
             >
               ✕
             </button>
