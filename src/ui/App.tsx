@@ -4332,17 +4332,20 @@ export function App() {
               )}
             </div>
             <div className="row" style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
-              <div style={{ fontSize: 12, color: "var(--text-secondary, #94a3b8)", lineHeight: 1.5 }}>
-                Пример структуры файла (разделитель — точка с запятой «;»):
+              <div style={{ fontSize: 12, color: appTheme === "light" ? "#334155" : "var(--text-secondary, #94a3b8)", lineHeight: 1.5 }}>
+                {t("Пример структуры файла (разделитель — точка с запятой «;»):", "File structure example (delimiter is semicolon ';'):")}
                 <pre style={{
-                  background: "rgba(0,0,0,0.3)",
-                  padding: "8px 10px",
+                  background: appTheme === "light" ? "#f1f5f9" : "rgba(0,0,0,0.35)",
+                  color: appTheme === "light" ? "#0f172a" : "#58a6ff",
+                  padding: "10px 12px",
                   borderRadius: 6,
                   marginTop: 6,
-                  fontSize: 11,
+                  fontSize: 12,
+                  lineHeight: "1.5",
+                  fontWeight: 600,
                   fontFamily: "monospace",
                   userSelect: "all",
-                  border: "1px solid rgba(255,255,255,0.08)"
+                  border: appTheme === "light" ? "1px solid #cbd5e1" : "1px solid rgba(255,255,255,0.12)"
                 }}>
 {`Name;Host;ConnectionType
 server1-prod;server1.example.com;SSHShell
@@ -4355,7 +4358,9 @@ server3-dev;192.168.0.3;SSHShell`}
                 <button type="button" className="btn secondary" onClick={() => void handlePickCsvFile()} style={{ fontSize: 12 }}>
                   📁 Выбрать CSV-файл на диске…
                 </button>
-                <span className="muted" style={{ fontSize: 12 }}>или вставьте текст ниже:</span>
+                <span style={{ fontSize: 12, color: appTheme === "light" ? "#475569" : "var(--text-secondary, #94a3b8)" }}>
+                  {t("или вставьте текст ниже:", "or paste text below:")}
+                </span>
               </div>
 
               <div className="field">
