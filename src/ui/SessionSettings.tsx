@@ -211,7 +211,7 @@ export function SessionSettings({
               <input
                 value={activeSession.sharedFolder ?? ""}
                 onChange={(e) => updateActive({ sharedFolder: e.target.value })}
-                placeholder="/home/kudryavtsevvg/distr или C:\distr"
+                placeholder="/home/user/share или C:\share"
                 style={{ flex: 1 }}
               />
               <button

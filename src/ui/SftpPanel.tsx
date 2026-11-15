@@ -65,12 +65,14 @@ function joinRemotePath(dir: string, name: string): string {
 export function SftpPanel({
   session,
   sessions = [],
-  open,
+  open = true,
+  isTabMode = false,
   onClose
 }: {
   session: Session | null;
   sessions?: Session[];
-  open: boolean;
+  open?: boolean;
+  isTabMode?: boolean;
   onClose?: () => void;
 }) {
   // Session selection for remote panel
@@ -98,7 +100,28 @@ export function SftpPanel({
   }, [sessions, serverSearch]);
 
   const effectiveSession = useMemo(() => {
-    return sessions.find((s) => s.id === selectedSessionId) || session;
+    const raw = sessions.find((s) => s.id === selectedSessionId) || session;
+    if (!raw) return raw;
+    if (Array.isArray(raw.jumpProxies) && raw.jumpProxies.length > 0) {
+      const resolvedJumps = raw.jumpProxies.map((j) => {
+        if (j.linkedSessionId) {
+          const linked = sessions.find((x) => x.id === j.linkedSessionId);
+          if (linked) {
+            return {
+              ...j,
+              host: linked.host,
+              port: linked.port || 22,
+              user: linked.user || "",
+              identityFile: linked.identityFile || j.identityFile,
+              password: linked.password || j.password,
+            };
+          }
+        }
+        return j;
+      });
+      return { ...raw, jumpProxies: resolvedJumps };
+    }
+    return raw;
   }, [sessions, selectedSessionId, session]);
 
   // Local state
@@ -470,10 +493,15 @@ export function SftpPanel({
     }
   };
 
-  if (!open) return null;
+  if (!open && !isTabMode) return null;
 
   return (
-    <div className="sftpDualPane" role="region" aria-label="SFTP Dual Pane Manager">
+    <div
+      className="sftpDualPane"
+      role="region"
+      aria-label="SFTP Dual Pane Manager"
+      style={isTabMode ? { position: "relative", width: "100%", height: "100%", zIndex: 1 } : undefined}
+    >
       {/* Top Header */}
       <div className="sftpTopBar">
         <div className="sftpTopTitle">

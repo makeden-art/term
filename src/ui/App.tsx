@@ -2452,6 +2452,26 @@ export function App() {
     }
   };
 
+  const openSftpTab = (targetSession?: Session | null) => {
+    const s = targetSession || activeSession || sessions[0];
+    const sTitle = s ? `[SFTP] ${s.name || s.host}` : "[SFTP]";
+    const ptyId = `sftp-${s?.id || "default"}-${Date.now()}`;
+    const newPane: TabPane = {
+      ptyId,
+      title: sTitle,
+      sessionId: s?.id,
+      session: s || undefined,
+      kind: "sftp"
+    };
+    const newTab: Tab = {
+      id: `tab-sftp-${Date.now()}`,
+      title: sTitle,
+      panes: [newPane]
+    };
+    setTabs((prev) => [...prev, newTab]);
+    setActiveTabId(newTab.id);
+  };
+
 
 
   const moveTab = (fromId: string, targetId: string, place: "before" | "after") => {
@@ -4325,9 +4345,9 @@ export function App() {
                   border: "1px solid rgba(255,255,255,0.08)"
                 }}>
 {`Name;Host;ConnectionType
-nmb2b-t-wbl2;nmb2b-t-wbl2;SSHShell
-nmb2b-t-wbl1;nmb2b-t-wbl1;SSHShell
-nmb2b-d-wbl1;192.168.0.2;SSHShell`}
+server1-prod;server1.example.com;SSHShell
+server2-test;192.168.0.2;SSHShell
+server3-dev;192.168.0.3;SSHShell`}
                 </pre>
               </div>
 
@@ -5318,7 +5338,8 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
               setSessionMenu(null);
               setActiveSessionId(sid);
               setShowCommandsPanel(false);
-              setShowSftp(true);
+              const targetS = sessions.find((s) => s.id === sid);
+              openSftpTab(targetS);
             }}
           >
             SFTP
@@ -5938,7 +5959,7 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                           <input
                             value={(draft as any).sharedFolder ?? ""}
                             onChange={(e) => setDraft((d) => ({ ...d, sharedFolder: e.target.value } as any))}
-                            placeholder="/home/kudryavtsevvg/distr или C:\distr"
+                            placeholder="/home/user/share или C:\share"
                             style={{ flex: 1 }}
                           />
                           <button
@@ -6605,6 +6626,14 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
                             onClosePane={(activeTab?.panes?.length || 0) > 1 ? () => closePane(activeTabId!, p.ptyId) : undefined}
                             onCloseGroup={() => forceCloseTab(activeTabId!)}
                           />
+                        ) : p.kind === "sftp" ? (
+                          <SftpPanel
+                            session={p.session || sessions.find((s) => s.id === p.sessionId) || activeSession}
+                            sessions={sessions}
+                            open={true}
+                            isTabMode={true}
+                            onClose={() => closePane(activeTabId!, p.ptyId)}
+                          />
                         ) : (
                           <TerminalTab
                             ptyId={p.ptyId}
@@ -6673,12 +6702,7 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
             }}
           />
         ) : null}
-        <SftpPanel
-          session={activeSession}
-          sessions={sessions}
-          open={showSftp}
-          onClose={() => setShowSftp(false)}
-        />
+
       </main>
       <div className="rightDockHandles">
         <button
@@ -6726,13 +6750,9 @@ nmb2b-d-wbl1;192.168.0.2;SSHShell`}
         </button>
         <button 
           type="button" 
-          className={`rightDockHandle ${showSftp ? "open" : ""}`}
+          className="rightDockHandle"
           onClick={() => {
-            setShowSftp((v) => {
-              const next = !v;
-              if (next) setShowCommandsPanel(false);
-              return next;
-            });
+            openSftpTab(activeSession);
           }}
           title="SFTP"
         >

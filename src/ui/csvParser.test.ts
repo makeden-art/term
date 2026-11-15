@@ -2,25 +2,25 @@ import { describe, it, expect } from "vitest";
 import { parseSessionsFromCsv } from "./csvParser";
 
 describe("parseSessionsFromCsv", () => {
-  it("parses ticket #88 example with semicolon delimiter", () => {
+  it("parses CSV example with semicolon delimiter", () => {
     const csv = `Name;Host;ConnectionType
-nmb2b-t-wbl2;nmb2b-t-wbl2;SSHShell
-nmb2b-t-wbl1;nmb2b-t-wbl1;SSHShell
-nmb2b-d-wbl1;192.168.0.2;SSHShell
-nmb2b-d-wbl4;192.168.0.3;SSHShell`;
+server1-prod;server1.example.com;SSHShell
+server2-test;192.168.0.2;SSHShell
+server3-dev;192.168.0.3;SSHShell
+server4-stage;192.168.0.4;SSHShell`;
 
     const sessions = parseSessionsFromCsv(csv);
     expect(sessions).toHaveLength(4);
     expect(sessions[0]).toEqual({
-      name: "nmb2b-t-wbl2",
-      host: "nmb2b-t-wbl2",
+      name: "server1-prod",
+      host: "server1.example.com",
       port: 22,
       user: "",
       connectionType: "SSHShell",
       kind: "ssh"
     });
-    expect(sessions[2]).toEqual({
-      name: "nmb2b-d-wbl1",
+    expect(sessions[1]).toEqual({
+      name: "server2-test",
       host: "192.168.0.2",
       port: 22,
       user: "",

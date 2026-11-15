@@ -172,20 +172,60 @@ function launchRdpViewer(filePath, config = {}) {
     if (isWin) {
       if (filePath && fsSync.existsSync(filePath)) {
         args = [filePath];
+        if (config.user && config.password) {
+          try {
+            const userArg = config.domain ? `${config.domain}\\${config.user}` : config.user;
+            const targetHost = String(config.host || "").replace(/.*@/, "");
+            execSync(`cmdkey /generic:TERMSRV/${targetHost} /user:"${userArg}" /pass:"${config.password}"`, { stdio: "ignore" });
+          } catch (_) {}
+        }
       } else {
         // Create a temporary .rdp file
         const cleanPath = config.sharedFolder ? String(config.sharedFolder).trim().replace(/[\/\\]+$/, "") : "";
+        let redirectedDriveLetter = "";
+        if (cleanPath && fsSync.existsSync(cleanPath)) {
+          if (!/^[a-zA-Z]:\\?$/.test(cleanPath)) {
+            const letters = "ZYXWVUTSRQPONMLKJIHGFED";
+            for (const ch of letters) {
+              if (!fsSync.existsSync(`${ch}:\\`)) {
+                try {
+                  try { execSync(`subst ${ch}: /d`, { stdio: "ignore" }); } catch (_) {}
+                  execSync(`subst ${ch}: "${cleanPath}"`, { stdio: "ignore" });
+                  redirectedDriveLetter = `${ch}:`;
+                  break;
+                } catch (_) {}
+              }
+            }
+          } else {
+            redirectedDriveLetter = cleanPath.slice(0, 2);
+          }
+        }
+
+        const targetHost = String(config.host || "").replace(/.*@/, "");
+        if (config.user && config.password) {
+          try {
+            const userArg = config.domain ? `${config.domain}\\${config.user}` : config.user;
+            execSync(`cmdkey /generic:TERMSRV/${targetHost} /user:"${userArg}" /pass:"${config.password}"`, { stdio: "ignore" });
+          } catch (_) {}
+        }
+
+        const driveRedirectStr = redirectedDriveLetter ? `${redirectedDriveLetter};*` : "*";
         const tmpDir = os.tmpdir();
         const tmpRdp = path.join(tmpDir, `dmterm-${Date.now()}.rdp`);
         const rdpContent = [
-          `full address:s:${config.host}:${config.port || 3389}`,
+          `full address:s:${targetHost}:${config.port || 3389}`,
           config.user ? `username:s:${config.user}` : "",
           config.domain ? `domain:s:${config.domain}` : "",
           `screen mode id:i:${config.fullscreen ? 2 : 1}`,
-          "prompt for credentials:i:1",
+          "prompt for credentials:i:0",
           "administrative session:i:0",
-          cleanPath ? `drivestoredirect:s:*` : "",
-          cleanPath ? `redirectdrives:i:1` : "",
+          "enablecredsspsupport:i:1",
+          "authentication level:i:2",
+          "autoreconnection enabled:i:1",
+          "redirectclipboard:i:1",
+          cleanPath ? `drivestoredirect:s:${driveRedirectStr}` : "",
+          cleanPath ? "redirectdrives:i:1" : "",
+          cleanPath ? "devicestoredirect:s:*" : "",
           ""
         ].filter(Boolean).join("\r\n");
 
