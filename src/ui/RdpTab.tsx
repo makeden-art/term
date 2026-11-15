@@ -215,6 +215,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
   const isReconnectingRef = useRef(false);
   const lastAutoReconnectAtRef = useRef(0);
+  const pendingResizeRef = useRef<{ width: number; height: number } | null>(null);
+  const pendingResizeTimerRef = useRef<any>(null);
 
   // Shared folder (Drive redirection)
   const [sharedFolder, setSharedFolder] = useState<string>(config.sharedFolder || "");
@@ -303,41 +305,67 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (_) {}
   }, []);
 
-  // Send guest physical resize command via RDP Display Update channel
-  // Returns true if dynamic resize succeeded, false if server does not support MS-RDPEDISP
-  const sendGuestResize = useCallback((w?: number, h?: number): boolean => {
-    if (!sessionRef.current || !viewportRef.current) return false;
-    let targetW = Math.floor(w || viewportRef.current.clientWidth);
-    let targetH = Math.floor(h || viewportRef.current.clientHeight);
+  // Send guest physical resize command via RDP Display Update channel.
+  // NEVER clears canvas.width/height optimistically (doing so causes a permanent black screen
+  // if the server ignores MS-RDPEDISP!). Only canvasResizedCallback resizes the canvas.
+  const sendGuestResize = useCallback(
+    (w?: number, h?: number, onUnsupported?: (tw: number, th: number) => void) => {
+      if (!sessionRef.current || !viewportRef.current) return;
+      let targetW = Math.floor(w || viewportRef.current.clientWidth);
+      let targetH = Math.floor(h || viewportRef.current.clientHeight);
 
-    if (targetW < 480 || targetH < 320) return false;
+      if (targetW < 480 || targetH < 320) return;
 
-    if (targetW % 4 > 0) targetW -= targetW % 4;
-    if (targetH % 4 > 0) targetH -= targetH % 4;
+      if (targetW % 4 > 0) targetW -= targetW % 4;
+      if (targetH % 4 > 0) targetH -= targetH % 4;
 
-    try {
-      console.log(`[RDP] Requesting remote desktop resize to ${targetW}x${targetH}...`);
-      sessionRef.current.resize(targetW, targetH);
-      if (canvasRef.current) {
-        canvasRef.current.width = targetW;
-        canvasRef.current.height = targetH;
+      if (pendingResizeTimerRef.current) {
+        clearTimeout(pendingResizeTimerRef.current);
+        pendingResizeTimerRef.current = null;
       }
-      currentDimensionsRef.current = { width: targetW, height: targetH };
-      setDimensions({ width: targetW, height: targetH });
-      setTimeout(pingRemoteRepaint, 100);
-      setTimeout(pingRemoteRepaint, 300);
-      return true;
-    } catch (err) {
-      console.warn("[RDP] Remote dynamic resize unsupported/failed:", err);
-      return false;
-    }
-  }, [pingRemoteRepaint]);
+
+      try {
+        console.log(`[RDP] Requesting remote desktop resize to ${targetW}x${targetH}...`);
+        pendingResizeRef.current = { width: targetW, height: targetH };
+        sessionRef.current.resize(targetW, targetH);
+
+        // If server does not confirm via canvasResizedCallback within 700ms,
+        // assume MS-RDPEDISP is unsupported (e.g. Astra Linux xrdp) and invoke fallback.
+        pendingResizeTimerRef.current = setTimeout(() => {
+          pendingResizeTimerRef.current = null;
+          if (pendingResizeRef.current) {
+            pendingResizeRef.current = null;
+            console.log(`[RDP] Server did not confirm dynamic resize to ${targetW}x${targetH}`);
+            onUnsupported?.(targetW, targetH);
+          }
+        }, 700);
+      } catch (err) {
+        pendingResizeRef.current = null;
+        console.warn("[RDP] Remote dynamic resize unsupported/failed:", err);
+        onUnsupported?.(targetW, targetH);
+      }
+    },
+    []
+  );
+
+  const triggerSeamlessReconnectResize = useCallback(
+    (targetW: number, targetH: number) => {
+      if (isReconnectingRef.current) return;
+      const hasPw = Boolean(activePasswordRef.current || config.password);
+      const now = Date.now();
+      if (hasPw && now - lastAutoReconnectAtRef.current > 3500) {
+        lastAutoReconnectAtRef.current = now;
+        console.log(`[RDP] Auto-reconnecting at ${targetW}x${targetH} to adapt remote resolution`);
+        void connectRdp(true, targetW, targetH);
+      }
+    },
+    [config.password]
+  );
 
   // Dynamically adapt resolution when the pane/window resizes:
   // 1) Try MS-RDPEDISP dynamic resize first (zero-flicker on Windows RDP / newer xrdp).
-  // 2) If server does not support dynamic resize (e.g. Astra Linux xrdp 0.9.x),
-  //    seamlessly reconnect with the new resolution when a password is saved
-  //    (auto-login will re-enter the existing session automatically).
+  // 2) If server ignores MS-RDPEDISP, seamlessly reconnect with the new resolution
+  //    when a password is saved (auto-login will re-enter the existing session automatically).
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -365,16 +393,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
           if (diffW >= 24 || diffH >= 24) {
             console.log(`[RDP] Viewport resized: ${curW}x${curH} -> ${targetW}x${targetH}`);
-            const ok = sendGuestResize(targetW, targetH);
-            if (!ok) {
-              const hasPw = Boolean(activePasswordRef.current || config.password);
-              const now = Date.now();
-              if (hasPw && now - lastAutoReconnectAtRef.current > 3000) {
-                lastAutoReconnectAtRef.current = now;
-                console.log(`[RDP] Dynamic resize not supported by server; auto-reconnecting at ${targetW}x${targetH}`);
-                void connectRdp(true, targetW, targetH);
-              }
-            }
+            sendGuestResize(targetW, targetH, triggerSeamlessReconnectResize);
           }
         }, 600);
       }
@@ -385,9 +404,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       ro.disconnect();
       if (resizeTimer) clearTimeout(resizeTimer);
     };
-  }, [status, sendGuestResize, config.password]);
+  }, [status, sendGuestResize, triggerSeamlessReconnectResize]);
 
   const cleanupSession = () => {
+    pendingResizeRef.current = null;
+    if (pendingResizeTimerRef.current) {
+      clearTimeout(pendingResizeTimerRef.current);
+      pendingResizeTimerRef.current = null;
+    }
     if (sessionRef.current) {
       try {
         sessionRef.current.shutdown();
@@ -503,6 +527,12 @@ export const RdpTab: React.FC<RdpTabProps> = ({
           const rh = Number(h);
           if (rw > 0 && rh > 0) {
             console.log(`[RDP] Remote server confirmed resize to ${rw}x${rh}`);
+            pendingResizeRef.current = null;
+            if (pendingResizeTimerRef.current) {
+              clearTimeout(pendingResizeTimerRef.current);
+              pendingResizeTimerRef.current = null;
+            }
+            currentDimensionsRef.current = { width: rw, height: rh };
             setDimensions({ width: rw, height: rh });
             if (canvasRef.current && (canvasRef.current.width !== rw || canvasRef.current.height !== rh)) {
               canvasRef.current.width = rw;
@@ -568,6 +598,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       canvasRef.current.focus();
 
       setStatus("connected");
+
+      // If this was a seamless reconnect (status was already "connected"), explicitly trigger auto-login
+      if (isSeamless && effectivePassword) {
+        setTimeout(() => {
+          autoTypePassword(effectivePassword);
+          setTimeout(pingRemoteRepaint, 400);
+        }, 1200);
+      }
 
       // Auto-ping remote compositor to render dirty rects immediately without needing mouse wiggles
       setTimeout(pingRemoteRepaint, 100);
@@ -874,10 +912,9 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
     console.log(`[RDP] User requested dynamic resolution adaptation to ${targetW}x${targetH}`);
     if (sessionRef.current && status === "connected") {
-      const ok = sendGuestResize(targetW, targetH);
-      if (!ok) {
-        void connectRdp(true, targetW, targetH);
-      }
+      sendGuestResize(targetW, targetH, (tw, th) => {
+        void connectRdp(true, tw, th);
+      });
     } else {
       void connectRdp(true, targetW, targetH);
     }
