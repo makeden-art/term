@@ -31,8 +31,7 @@
     "react-dom": "^18.3.1",
     "spice-client": "^1.2.0",
     "ssh2-sftp-client": "^11.0.0",
-    "ws": "^8.22.0",
-    "xvfb-maybe": "^0.2.1"
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.5",
@@ -43,7 +42,6 @@
     "concurrently": "^9.1.2",
     "electron": "^34.2.0",
     "electron-builder": "^26.0.12",
-    "playwright": "^1.59.1",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^3.0.5",
