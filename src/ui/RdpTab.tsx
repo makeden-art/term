@@ -192,6 +192,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   sessionId,
   filePath,
   config,
+  active,
   visible,
   appTheme = "dark",
   onClosePane,
@@ -1369,7 +1370,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
             <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
               <button
                 className="btn"
-                onClick={connectRdp}
+                onClick={() => void connectRdp()}
                 style={{
                   padding: "6px 16px",
                   color: isDark ? "#f0f6fc" : "#0f172a",
@@ -1420,7 +1421,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
             </div>
             <button
               className="btn"
-              onClick={connectRdp}
+              onClick={() => void connectRdp()}
               style={{
                 padding: "6px 16px",
                 color: isDark ? "#f0f6fc" : "#0f172a",
