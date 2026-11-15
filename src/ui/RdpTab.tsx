@@ -456,6 +456,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       const enableCredssp = new Extension("enable_credssp", true);
       const enableTls = new Extension("enable_tls", true);
       const enableAutoLogon = new Extension("autologon", true);
+      const enableStandardSecurity = new Extension("enable_standard_rdp_security", true);
       const enableDvc = new Extension("support_dyn_vc_gfx_protocol", true);
       const enableSurface = new Extension("enable_surface_commands", true);
 
@@ -473,6 +474,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.extension(enableCredssp);
       builder.extension(enableTls);
       builder.extension(enableAutoLogon);
+      builder.extension(enableStandardSecurity);
       builder.extension(enableDvc);
       builder.extension(enableSurface);
 
@@ -753,6 +755,38 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (_) {}
   };
 
+  const autoTypePassword = useCallback((customPw?: string) => {
+    const pw = customPw || activePasswordRef.current || config.password;
+    if (!pw || !sessionRef.current) return;
+    try {
+      console.log("[RDP] Auto-typing password to remote desktop/xrdp...");
+      const tx = new InputTransaction();
+      for (const char of pw) {
+        tx.addEvent(DeviceEvent.unicodePressed(char));
+        tx.addEvent(DeviceEvent.unicodeReleased(char));
+      }
+      // Enter key (scancode 0x1c)
+      tx.addEvent(DeviceEvent.keyPressed(0x1c));
+      tx.addEvent(DeviceEvent.keyReleased(0x1c));
+      sessionRef.current.applyInputs(tx);
+    } catch (err) {
+      console.warn("[RDP] Auto-type password error:", err);
+    }
+  }, [config.password]);
+
+  // Automatically submit password into xrdp login window upon connection
+  useEffect(() => {
+    if (status !== "connected") return;
+    const pw = activePasswordRef.current || config.password;
+    if (pw) {
+      const timer = setTimeout(() => {
+        autoTypePassword(pw);
+        setTimeout(pingRemoteRepaint, 400);
+      }, 1200);
+      return () => clearTimeout(timer);
+    }
+  }, [status, autoTypePassword, pingRemoteRepaint, config.password]);
+
   const syncClipboardToRemote = useCallback(async () => {
     if (!sessionRef.current || !clipboardSyncRef.current) return;
     try {
@@ -917,8 +951,13 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 3000);
 
-    // Reconnect seamlessly with new password
-    void connectRdp(false);
+    // If session is already connected (e.g. showing xrdp login dialog), auto-type password directly!
+    if (status === "connected" && sessionRef.current) {
+      autoTypePassword(pw);
+      setTimeout(pingRemoteRepaint, 500);
+    } else {
+      void connectRdp(false);
+    }
   };
 
   const isDark = appTheme !== "light";
@@ -1000,6 +1039,34 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                 style={{ padding: "3px 8px", fontSize: 11 }}
               >
                 ⌨️ Ctrl+Alt+Del
+              </button>
+
+              <button
+                className="btn btn-sm"
+                onClick={() => {
+                  const pw = activePasswordRef.current || config.password;
+                  if (pw) {
+                    autoTypePassword(pw);
+                    setTimeout(pingRemoteRepaint, 300);
+                  } else {
+                    setInputPassword("");
+                    setShowPasswordModal(true);
+                  }
+                }}
+                title="Автоматически отправить сохранённый пароль и нажать Enter для входа в xrdp (Astra Linux)"
+                style={{
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  backgroundColor: isDark ? "rgba(35, 134, 54, 0.25)" : "rgba(35, 134, 54, 0.15)",
+                  color: isDark ? "#3fb950" : "#1a7f37",
+                  border: "1px solid rgba(46, 160, 67, 0.4)",
+                  fontWeight: 600,
+                }}
+              >
+                ⚡ Авто-вход (xrdp)
               </button>
 
               <button

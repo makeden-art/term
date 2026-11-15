@@ -1968,10 +1968,10 @@ ipcMain.handle("vault:getSessionSecrets", async (_evt, { sessionId, targetUserHo
   return {
     ok: true,
     secrets: {
-      password: (targetUH ? getCredPassword(targetUH) : "") || "",
+      password: sec?.password || (targetUH ? getCredPassword(targetUH) : "") || "",
       jumpPassword: (jumpUH ? getCredPassword(jumpUH) : "") || "",
       jumpPasswords: jpRecords,
-      privateKey: sec.privateKey || "",
+      privateKey: sec?.privateKey || "",
       keyPassphrase: keyPass
     }
   };
@@ -1994,6 +1994,8 @@ ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, ju
     const next = { ...(vaultState.sessions?.[sessionId] || {}) };
     if (password !== undefined) {
       const p = String(password || "");
+      if (p) next.password = p;
+      else delete next.password;
       if (targetUH) setCredPassword(targetUH, p);
     }
     if (jumpPassword !== undefined) {
