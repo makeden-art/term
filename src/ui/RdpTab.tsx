@@ -456,7 +456,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       const enableCredssp = new Extension("enable_credssp", true);
       const enableTls = new Extension("enable_tls", true);
       const enableAutoLogon = new Extension("autologon", true);
-      const enableStandardSecurity = new Extension("enable_standard_rdp_security", true);
       const enableDvc = new Extension("support_dyn_vc_gfx_protocol", true);
       const enableSurface = new Extension("enable_surface_commands", true);
 
@@ -474,7 +473,6 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       builder.extension(enableCredssp);
       builder.extension(enableTls);
       builder.extension(enableAutoLogon);
-      builder.extension(enableStandardSecurity);
       builder.extension(enableDvc);
       builder.extension(enableSurface);
 
@@ -1306,21 +1304,23 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               padding: 24,
               maxWidth: 480,
               textAlign: "center",
-              backgroundColor: "rgba(22, 27, 34, 0.95)",
-              border: "1px solid rgba(248, 81, 73, 0.4)",
+              backgroundColor: isDark ? "rgba(22, 27, 34, 0.95)" : "rgba(255, 255, 255, 0.97)",
+              color: isDark ? "#f0f6fc" : "#0f172a",
+              border: isDark ? "1px solid rgba(248, 81, 73, 0.4)" : "1px solid rgba(220, 38, 38, 0.35)",
               borderRadius: 8,
-              boxShadow: "0 8px 32px rgba(0,0,0,0.8)",
+              boxShadow: isDark ? "0 8px 32px rgba(0,0,0,0.8)" : "0 8px 32px rgba(0,0,0,0.22)",
             }}
           >
             <div style={{ fontSize: 32 }}>⚠️</div>
-            <div style={{ fontSize: 15, fontWeight: 600, color: "#f85149" }}>
+            <div style={{ fontSize: 15, fontWeight: 600, color: isDark ? "#f85149" : "#dc2626" }}>
               Не удалось подключиться к RDP
             </div>
             <div
               style={{
                 fontSize: 12,
-                color: "#c9d1d9",
-                backgroundColor: "rgba(0,0,0,0.3)",
+                color: isDark ? "#c9d1d9" : "#1e293b",
+                backgroundColor: isDark ? "rgba(0,0,0,0.3)" : "#f1f5f9",
+                border: isDark ? "none" : "1px solid #cbd5e1",
                 padding: "8px 12px",
                 borderRadius: 4,
                 fontFamily: "monospace",
@@ -1334,10 +1334,30 @@ export const RdpTab: React.FC<RdpTabProps> = ({
                 : "Ошибка согласования протокола безопасности или авторизации NLA/CredSSP"}
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
-              <button className="btn" onClick={connectRdp} style={{ padding: "6px 16px" }}>
+              <button
+                className="btn"
+                onClick={connectRdp}
+                style={{
+                  padding: "6px 16px",
+                  color: isDark ? "#f0f6fc" : "#0f172a",
+                  backgroundColor: isDark ? "rgba(78, 161, 255, 0.22)" : "#e2e8f0",
+                  border: isDark ? "1px solid rgba(78, 161, 255, 0.45)" : "1px solid #94a3b8",
+                  fontWeight: 600,
+                }}
+              >
                 🔄 Повторить попытку
               </button>
-              <button className="btn" onClick={handleLaunchExternal} style={{ padding: "6px 16px" }}>
+              <button
+                className="btn"
+                onClick={handleLaunchExternal}
+                style={{
+                  padding: "6px 16px",
+                  color: isDark ? "#f0f6fc" : "#0f172a",
+                  backgroundColor: isDark ? "rgba(78, 161, 255, 0.22)" : "#e2e8f0",
+                  border: isDark ? "1px solid rgba(78, 161, 255, 0.45)" : "1px solid #94a3b8",
+                  fontWeight: 600,
+                }}
+              >
                 ↗️ Открыть во внешнем клиенте
               </button>
             </div>
@@ -1354,16 +1374,28 @@ export const RdpTab: React.FC<RdpTabProps> = ({
               justifyContent: "center",
               gap: 12,
               padding: 24,
-              backgroundColor: "rgba(22, 27, 34, 0.95)",
-              border: "1px solid rgba(255,255,255,0.1)",
+              backgroundColor: isDark ? "rgba(22, 27, 34, 0.95)" : "rgba(255, 255, 255, 0.97)",
+              color: isDark ? "#f0f6fc" : "#0f172a",
+              border: isDark ? "1px solid rgba(255,255,255,0.1)" : "1px solid #cbd5e1",
               borderRadius: 8,
+              boxShadow: isDark ? "0 8px 32px rgba(0,0,0,0.8)" : "0 8px 32px rgba(0,0,0,0.22)",
             }}
           >
             <div style={{ fontSize: 24 }}>🔌</div>
-            <div style={{ fontSize: 14, color: "#c9d1d9" }}>
+            <div style={{ fontSize: 14, color: isDark ? "#c9d1d9" : "#1e293b", fontWeight: 500 }}>
               Сессия RDP завершена
             </div>
-            <button className="btn" onClick={connectRdp} style={{ padding: "6px 16px" }}>
+            <button
+              className="btn"
+              onClick={connectRdp}
+              style={{
+                padding: "6px 16px",
+                color: isDark ? "#f0f6fc" : "#0f172a",
+                backgroundColor: isDark ? "rgba(78, 161, 255, 0.22)" : "#e2e8f0",
+                border: isDark ? "1px solid rgba(78, 161, 255, 0.45)" : "1px solid #94a3b8",
+                fontWeight: 600,
+              }}
+            >
               🔄 Подключиться снова
             </button>
           </div>
