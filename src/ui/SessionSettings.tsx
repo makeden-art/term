@@ -206,44 +206,16 @@ export function SessionSettings({
             />
           </div>
           <div className="field" style={{ marginTop: 8 }}>
-            <label>{t("Общая папка (Shared Folder / Диск)", "Shared Folder (Drive Redirection)")}</label>
-            <div style={{ display: "flex", gap: 6 }}>
-              <input
-                value={activeSession.sharedFolder ?? ""}
-                onChange={(e) => updateActive({ sharedFolder: e.target.value })}
-                placeholder="/home/user/share или C:\share"
-                style={{ flex: 1 }}
-              />
-              <button
-                className="btn secondary"
-                type="button"
-                onClick={async () => {
-                  const res = await (window as any).api?.rdpSelectDirectory?.();
-                  if (res?.ok && res.path) {
-                    updateActive({ sharedFolder: res.path });
-                  }
-                }}
-                title="Выбрать папку на диске"
-                style={{ padding: "4px 10px", fontSize: 12 }}
-              >
-                📁 Обзор…
-              </button>
-            </div>
-          </div>
-          <div className="field" style={{ marginTop: 8 }}>
             <label>{t("Режим RDP-клиента", "RDP Client Mode")}</label>
             <select
               value={activeSession.rdpClientMode || "auto"}
               onChange={(e) => updateActive({ rdpClientMode: e.target.value as any })}
               style={{ width: "100%", padding: "6px 8px", background: "var(--bg-input, #1e1e1e)", color: "var(--fg, #ccc)", border: "1px solid var(--border, #444)", borderRadius: 4 }}
             >
-              <option value="auto">{t("Авто (Нативный при наличии общей папки, иначе во вкладке)", "Auto (Native if shared folder is set, otherwise embedded tab)")}</option>
-              <option value="native">{t("Нативный внешний клиент (FreeRDP / mstsc — всегда с пробросом дисков)", "Native client (FreeRDP / mstsc — always with drive redirection)")}</option>
+              <option value="auto">{t("Авто (встроенная вкладка)", "Auto (embedded tab)")}</option>
+              <option value="native">{t("Нативный внешний клиент (FreeRDP / mstsc)", "Native external client (FreeRDP / mstsc)")}</option>
               <option value="embedded">{t("Всегда встроенный во вкладку (WASM-клиент)", "Always embedded in tab (WASM client)")}</option>
             </select>
-            <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-              {t("💡 При наличии общей папки автоматически запускается FreeRDP / mstsc для отображения сетевого диска в Проводнике Windows.", "💡 When a shared folder is configured, FreeRDP / mstsc is automatically launched to mount the drive in Windows Explorer.")}
-            </div>
           </div>
         </div>
       ) : activeSession.kind === "vnc" || activeSession.kind === "spice" ? (

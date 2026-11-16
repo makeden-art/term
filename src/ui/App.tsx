@@ -1605,9 +1605,8 @@ export function App() {
             }
           } catch (_) {}
         }
-        const hasSharedFolder = Boolean(session.sharedFolder && session.sharedFolder.trim());
         const clientMode = (session as any).rdpClientMode || "auto";
-        const wantsNative = clientMode === "native" || (clientMode === "auto" && hasSharedFolder);
+        const wantsNative = clientMode === "native";
 
         if (wantsNative) {
           try {
@@ -1618,14 +1617,13 @@ export function App() {
                 user: session.user || "",
                 domain: (session as any).domain || "",
                 password,
-                sharedFolder: session.sharedFolder || "",
                 title: session.name || session.host
               }
             });
             if (res?.launched) {
               setToast(t(
-                `RDP запущен с сетевым диском (${session.name || session.host})`,
-                `RDP launched with network drive (${session.name || session.host})`
+                `Внешний RDP запущен (${session.name || session.host})`,
+                `External RDP launched (${session.name || session.host})`
               ));
               return;
             } else if (res?.error) {
@@ -5959,39 +5957,14 @@ server3-dev;192.168.0.3;SSHShell`}
                         />
                       </div>
                       <div className="field" style={{ marginTop: 6 }}>
-                        <label>{t("Общая папка (Shared Folder / Диск)", "Shared Folder (Drive Redirection)")}</label>
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <input
-                            value={(draft as any).sharedFolder ?? ""}
-                            onChange={(e) => setDraft((d) => ({ ...d, sharedFolder: e.target.value } as any))}
-                            placeholder="/home/user/share или C:\share"
-                            style={{ flex: 1 }}
-                          />
-                          <button
-                            className="btn secondary"
-                            type="button"
-                            onClick={async () => {
-                              const res = await (window as any).api?.rdpSelectDirectory?.();
-                              if (res?.ok && res.path) {
-                                setDraft((d) => ({ ...d, sharedFolder: res.path } as any));
-                              }
-                            }}
-                            title="Выбрать папку на диске"
-                            style={{ padding: "4px 10px", fontSize: 12 }}
-                          >
-                            📁 Обзор…
-                          </button>
-                        </div>
-                      </div>
-                      <div className="field" style={{ marginTop: 6 }}>
                         <label>{t("Режим RDP-клиента", "RDP Client Mode")}</label>
                         <select
                           value={(draft as any).rdpClientMode || "auto"}
                           onChange={(e) => setDraft((d) => ({ ...d, rdpClientMode: e.target.value } as any))}
                           style={{ width: "100%", padding: "5px 8px", background: "var(--bg-input, #1e1e1e)", color: "var(--fg, #ccc)", border: "1px solid var(--border, #444)", borderRadius: 4 }}
                         >
-                          <option value="auto">{t("Авто (Нативный при наличии папки, иначе во вкладке)", "Auto (Native if shared folder set, otherwise tab)")}</option>
-                          <option value="native">{t("Нативный внешний клиент (FreeRDP / mstsc — монтирование дисков)", "Native client (FreeRDP / mstsc — drive redirection)")}</option>
+                          <option value="auto">{t("Авто (встроенная вкладка)", "Auto (embedded tab)")}</option>
+                          <option value="native">{t("Нативный внешний клиент (FreeRDP / mstsc)", "Native external client (FreeRDP / mstsc)")}</option>
                           <option value="embedded">{t("Всегда встроенный во вкладку (WASM)", "Always embedded in tab (WASM)")}</option>
                         </select>
                       </div>
