@@ -10,13 +10,17 @@ const { promisify } = require("util");
 const scryptAsync = promisify(crypto.scrypt);
 let pty;
 try {
-  pty = require("node-pty");
+  const unpackedPty = path.join(process.resourcesPath || "", "app.asar.unpacked", "node_modules", "node-pty");
+  if (process.resourcesPath && fsSync.existsSync(unpackedPty)) {
+    pty = require(unpackedPty);
+  } else {
+    pty = require("node-pty");
+  }
 } catch (err1) {
   try {
-    const unpackedPty = path.join(process.resourcesPath || "", "app.asar.unpacked", "node_modules", "node-pty");
-    pty = require(unpackedPty);
+    pty = require("node-pty");
   } catch (err2) {
-    console.error("Failed to load node-pty from unpacked path:", err1?.message || err1, err2?.message || err2);
+    console.error("Failed to load node-pty:", err1?.message || err1, err2?.message || err2);
   }
 }
 const SftpClient = require("ssh2-sftp-client");
