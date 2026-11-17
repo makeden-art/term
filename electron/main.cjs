@@ -1024,6 +1024,13 @@ function allowedUserHosts() {
     }
     if (Array.isArray(s?.jumpProxies)) {
       for (const j of s.jumpProxies) {
+        if (j?.linkedSessionId) {
+          const linked = (currentSessions || []).find((x) => x.id === j.linkedSessionId);
+          if (linked) {
+            const lh = normalizeUserHost(linked.user, linked.host);
+            if (lh) out.add(lh);
+          }
+        }
         const jh = normalizeUserHost(j?.user, j?.host);
         if (jh) out.add(jh);
       }
@@ -1047,9 +1054,9 @@ function parseUserHostFromPasswordPrompt(buf) {
   const lines = text.split(/\r?\n/);
   const ln = String(lines[lines.length - 1] || "").trim();
   if (!ln.endsWith(":")) return "";
-  // Strict OpenSSH password prompt matching:
-  // e.g. "root@192.168.1.1's password:", "(root@server) Password:", "root@server's пароль:"
-  const m = ln.match(/(?:^|\(|\s)([a-zA-Z0-9_\-\.]+)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
+  // Strict OpenSSH password prompt matching (supports domain usernames containing '@', e.g. admin@domain@host):
+  // e.g. "root@192.168.1.1's password:", "(admin@domain@host) Password:", "root@server's пароль:"
+  const m = ln.match(/(?:^|\(|\s)([^\s@()':]+(?:@[^\s@()':]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
   if (m) {
     return normalizeUserHost(m[1], m[2]);
   }
@@ -2153,8 +2160,10 @@ ipcMain.handle("pty:start", async (_evt, req) => {
       args.push("-o", `ServerAliveCountMax=${aliveCountMax}`);
       if (session.forwardX11) args.push("-X");
       if (session.forwardX11Trusted) args.push("-Y");
-      const target = session.user ? `${session.user}@${session.host}` : session.host;
-      args.push(target);
+      if (session.user) {
+        args.push("-l", String(session.user));
+      }
+      args.push(session.host);
       if (session.useTmux) {
         args.push("-tt");
         const tn = sanitizeTmuxName(session?.tmuxSession, session?.id ? `dmterm_${String(session.id).slice(0, 8)}` : "dmterm");
@@ -2359,11 +2368,10 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.awaitingPw = true;
                 st.pwBuf = "";
 
+                const targetUserHost = normalizeUserHost(session?.user, session?.host);
+                const isTargetPrompt = !targetUserHost || userHost.toLowerCase() === targetUserHost.toLowerCase();
+
                 let pw = getCredPassword(userHost);
-                if (!pw && session?.password) pw = session.password;
-                if (!pw && session?.id && vaultState.sessions?.[session.id]?.password) {
-                  pw = vaultState.sessions[session.id].password;
-                }
                 if (!pw) {
                   const lowerUh = userHost.toLowerCase();
                   for (const val of Object.values(vaultState.creds || {})) {
@@ -2371,6 +2379,26 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                       pw = val.password;
                       break;
                     }
+                  }
+                }
+                if (!pw && !isTargetPrompt) {
+                  // Jump host prompt: look up password from matching saved session or jumpPassword, NEVER target session.password!
+                  const lowerUh = userHost.toLowerCase();
+                  for (const s of (currentSessions || [])) {
+                    const sUh = normalizeUserHost(s?.user, s?.host).toLowerCase();
+                    if (sUh === lowerUh) {
+                      pw = s?.password || (s?.id ? vaultState.sessions?.[s.id]?.password : "") || "";
+                      if (pw) break;
+                    }
+                  }
+                  if (!pw && session?.id && vaultState.sessions?.[session.id]?.jumpPassword) {
+                    pw = vaultState.sessions[session.id].jumpPassword;
+                  }
+                }
+                if (!pw && isTargetPrompt) {
+                  if (session?.password) pw = session.password;
+                  if (!pw && session?.id && vaultState.sessions?.[session.id]?.password) {
+                    pw = vaultState.sessions[session.id].password;
                   }
                 }
 
