@@ -1852,11 +1852,13 @@ export function App() {
     try {
       const persistedTabs: PersistedTab[] = tabs
         .map((t) => {
-          const sids = (t.panes || []).map((p) => p.sessionId).filter(Boolean) as string[];
+          const validPanes = (t.panes || []).filter((p) => p.kind !== "sftp");
+          if (validPanes.length === 0) return null;
+          const sids = validPanes.map((p) => p.sessionId).filter(Boolean) as string[];
           if (sids.length > 0) return { kind: "ssh", sessionIds: sids } as const;
-          return { kind: "local", count: Math.max(1, (t.panes || []).length) } as const;
+          return { kind: "local", count: Math.max(1, validPanes.length) } as const;
         })
-        .filter(Boolean);
+        .filter(Boolean) as PersistedTab[];
       if (persistedTabs.length === 0) {
         localStorage.removeItem("dmterm:ui:restoreTabs");
         return;
@@ -1902,6 +1904,61 @@ export function App() {
         for (const sid of pt.sessionIds || []) {
           const s = sessions.find((x) => x.id === sid) || null;
           if (!s) continue;
+          if (s.kind === "rdp") {
+            let password = s.password || "";
+            if (!password && s.id && (window as any).api?.vaultGetSessionSecrets) {
+              try {
+                const targetUH = s.user && s.host ? `${s.user}@${s.host}`.trim() : "";
+                // eslint-disable-next-line no-await-in-loop
+                const secRes = await (window as any).api.vaultGetSessionSecrets({
+                  sessionId: s.id,
+                  targetUserHost: targetUH || undefined
+                });
+                if (secRes?.ok && secRes.secrets?.password) {
+                  password = secRes.secrets.password;
+                }
+              } catch (_) {}
+            }
+            panes.push({
+              ptyId: newId(),
+              title: s.name || s.host,
+              sessionId: s.id,
+              kind: "rdp",
+              session: { ...s, password },
+              rdpConfig: {
+                host: s.host,
+                port: s.port || 3389,
+                fullAddress: `${s.host}:${s.port || 3389}`,
+                username: s.user || "",
+                user: s.user || "",
+                domain: (s as any).domain || "",
+                password,
+                title: s.name || s.host
+              }
+            });
+            continue;
+          }
+          if (s.kind === "vnc") {
+            panes.push({ ptyId: newId(), title: s.name || s.host, sessionId: s.id, kind: "vnc", session: s });
+            continue;
+          }
+          if (s.kind === "spice") {
+            panes.push({
+              ptyId: newId(),
+              title: s.name || s.host,
+              sessionId: s.id,
+              kind: "spice",
+              session: s,
+              spiceConfig: {
+                type: "spice",
+                host: s.host,
+                port: s.port || 5900,
+                title: s.name || s.host,
+                password: s.password
+              }
+            });
+            continue;
+          }
           // eslint-disable-next-line no-await-in-loop
           const res = await window.api.ptyStart({
             cols: 120,
@@ -1934,7 +1991,16 @@ export function App() {
           panes.push({ ptyId: res.id, title: s.name || s.host, sessionId: s.id });
         }
         if (panes.length === 0) continue;
-        newTabs.push({ id: newId(), title: panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP), layout: "mux", panes });
+        const single = panes.length === 1 ? panes[0] : null;
+        const tabTitle =
+          single?.kind === "rdp"
+            ? `[RDP] ${single.title}`
+            : single?.kind === "vnc"
+            ? `[VNC] ${single.title}`
+            : single?.kind === "spice"
+            ? `[SPICE] ${single.title}`
+            : panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
+        newTabs.push({ id: newId(), title: tabTitle, layout: "mux", panes });
       }
       if (newTabs.length === 0) return;
       setTabs(newTabs);
