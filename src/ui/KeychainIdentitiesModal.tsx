@@ -30,11 +30,32 @@ export function KeychainIdentitiesModal({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [identityFile, setIdentityFile] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
 
-  const handleAdd = (e: React.FormEvent) => {
+  const resetForm = () => {
+    setEditingId(null);
+    setName("");
+    setUsername("");
+    setPassword("");
+    setIdentityFile("");
+    setShowPassword(false);
+    setError(null);
+  };
+
+  const startEdit = (item: UserIdentity) => {
+    setEditingId(item.id);
+    setName(item.name || "");
+    setUsername(item.username || "");
+    setPassword(item.password || "");
+    setIdentityFile(item.identityFile || "");
+    setShowPassword(false);
+    setError(null);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const uName = name.trim();
     const uUser = username.trim();
@@ -46,8 +67,26 @@ export function KeychainIdentitiesModal({
     const finalName = uName || uUser;
     const finalUser = uUser || uName;
 
-    if (identities.some((i) => i.name.toLowerCase() === finalName.toLowerCase())) {
+    if (identities.some((i) => i.id !== editingId && i.name.toLowerCase() === finalName.toLowerCase())) {
       setError(t(`Профиль «${finalName}» уже существует.`, `Profile "${finalName}" already exists.`));
+      return;
+    }
+
+    if (editingId) {
+      const next = identities.map((i) =>
+        i.id === editingId
+          ? {
+              ...i,
+              name: finalName,
+              username: finalUser,
+              password: password.trim() ? password : undefined,
+              identityFile: identityFile.trim() ? identityFile : undefined
+            }
+          : i
+      );
+      onSaveIdentities(next);
+      resetForm();
+      setToast?.(t(`Профиль «${finalName}» обновлён`, `Profile "${finalName}" updated`));
       return;
     }
 
@@ -61,17 +100,14 @@ export function KeychainIdentitiesModal({
 
     const next = [...identities, newIdentity];
     onSaveIdentities(next);
-    setName("");
-    setUsername("");
-    setPassword("");
-    setIdentityFile("");
-    setError(null);
+    resetForm();
     setToast?.(t(`Профиль «${finalName}» добавлен в Identities`, `Profile "${finalName}" added to Identities`));
   };
 
   const handleRemove = (id: string, profileName: string) => {
     const next = identities.filter((u) => u.id !== id);
     onSaveIdentities(next);
+    if (editingId === id) resetForm();
     setToast?.(t(`Профиль «${profileName}» удален`, `Profile "${profileName}" removed`));
   };
 
@@ -91,7 +127,7 @@ export function KeychainIdentitiesModal({
           </div>
         )}
 
-        <form onSubmit={handleAdd} style={{ display: "flex", flexDirection: "column", gap: 8, margin: "14px 0" }}>
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 8, margin: "14px 0" }}>
           {/* 1. Profile Name */}
           <div style={{ display: "flex", alignItems: "center", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, padding: "0 10px" }}>
             <span style={{ fontSize: 16, marginRight: 8, opacity: 0.8 }} title={t("Имя профиля", "Profile name")}>
@@ -170,14 +206,25 @@ export function KeychainIdentitiesModal({
             </select>
           </div>
 
-          <button
-            type="submit"
-            className="btn"
-            style={{ marginTop: 6 }}
-            disabled={!name.trim() && !username.trim()}
-          >
-            {t("+ Добавить профиль", "+ Add profile")}
-          </button>
+          <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+            <button
+              type="submit"
+              className="btn"
+              style={{ flex: 1 }}
+              disabled={!name.trim() && !username.trim()}
+            >
+              {editingId ? t("💾 Сохранить изменения", "💾 Save changes") : t("+ Добавить профиль", "+ Add profile")}
+            </button>
+            {editingId && (
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={resetForm}
+              >
+                {t("Отмена", "Cancel")}
+              </button>
+            )}
+          </div>
         </form>
 
         <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
@@ -198,8 +245,8 @@ export function KeychainIdentitiesModal({
                   alignItems: "center",
                   justifyContent: "space-between",
                   padding: "8px 12px",
-                  background: "rgba(255,255,255,0.04)",
-                  border: "1px solid rgba(255,255,255,0.08)",
+                  background: editingId === item.id ? "rgba(78, 161, 255, 0.12)" : "rgba(255,255,255,0.04)",
+                  border: editingId === item.id ? "1px solid rgba(78, 161, 255, 0.5)" : "1px solid rgba(255,255,255,0.08)",
                   borderRadius: 8
                 }}
               >
@@ -213,15 +260,26 @@ export function KeychainIdentitiesModal({
                     <span>{item.identityFile ? `🗝️ ${t("Ключ", "Key")}: ${item.identityFile.split(/[/\\]/).pop()}` : t("Ключ: нет", "Key: none")}</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn icon"
-                  style={{ color: "rgba(255,100,100,0.8)", fontSize: 14, padding: "0 6px" }}
-                  onClick={() => handleRemove(item.id, item.name)}
-                  title={t("Удалить", "Delete")}
-                >
-                  ×
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn icon"
+                    style={{ fontSize: 13, padding: "2px 6px", opacity: 0.85 }}
+                    onClick={() => startEdit(item)}
+                    title={t("Редактировать", "Edit")}
+                  >
+                    ✏️
+                  </button>
+                  <button
+                    type="button"
+                    className="btn icon"
+                    style={{ color: "rgba(255,100,100,0.8)", fontSize: 14, padding: "0 6px" }}
+                    onClick={() => handleRemove(item.id, item.name)}
+                    title={t("Удалить", "Delete")}
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             ))
           )}
