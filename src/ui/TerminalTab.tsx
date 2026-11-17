@@ -88,15 +88,35 @@ export const TerminalTab = memo(function TerminalTab({
   useEffect(() => {
     if (!hostRef.current) return;
 
+    const readClipboardText = async (): Promise<string> => {
+      try {
+        const res = await (window.api as any)?.clipboardReadText?.();
+        if (res?.ok && typeof res.text === "string") return res.text;
+      } catch {}
+      try {
+        return await navigator.clipboard.readText();
+      } catch {
+        return "";
+      }
+    };
+
+    const writeClipboardText = async (text: string): Promise<void> => {
+      try {
+        const res = await (window.api as any)?.clipboardWriteText?.(text);
+        if (res?.ok) return;
+      } catch {}
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {}
+    };
+
     const sendPaste = (text: string) => {
       if (!text) return;
-      // Normalize line endings and use bracketed paste.
-      // This prevents editors like nano/vim from treating paste as a stream of keystrokes.
-      const normalized = String(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r");
-      const wrapped = `\x1b[200~${normalized}\x1b[201~`;
-      const wt = writeTargetsRef.current;
-      const targets = (wt && wt.length > 0 ? wt : [ptyId]).filter(Boolean);
-      for (const id of targets) window.api.ptyWrite({ id, data: wrapped });
+      // Use xterm.js built-in paste() so bracketed paste (\x1b[200~...\x1b[201~)
+      // is ONLY used when the remote app enabled it (e.g. bash/nano/vim),
+      // and NEVER injects extra escape characters into sudo/passwd/raw prompts!
+      term.focus();
+      term.paste(text);
     };
 
     const term = new Terminal({
@@ -136,16 +156,18 @@ export const TerminalTab = memo(function TerminalTab({
     const el = hostRef.current;
     const onContextMenu = async (e: MouseEvent) => {
       e.preventDefault();
-      const sel = term.getSelection();
-      if (sel && sel.length > 0) {
-        await navigator.clipboard.writeText(sel);
-        term.clearSelection();
-      } else {
-        const text = await navigator.clipboard.readText();
-        if (text) {
-          sendPaste(text);
+      try {
+        const sel = term.getSelection();
+        if (sel && sel.length > 0) {
+          await writeClipboardText(sel);
+          term.clearSelection();
+        } else {
+          const text = await readClipboardText();
+          if (text) {
+            sendPaste(text);
+          }
         }
-      }
+      } catch {}
     };
     el.addEventListener("contextmenu", onContextMenu);
     
@@ -155,7 +177,7 @@ export const TerminalTab = memo(function TerminalTab({
         e.preventDefault();
         e.stopPropagation();
         try {
-          const text = await navigator.clipboard.readText();
+          const text = await readClipboardText();
           if (text) sendPaste(text);
         } catch {}
       }
