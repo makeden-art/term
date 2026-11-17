@@ -46,6 +46,7 @@ export const TerminalTab = memo(function TerminalTab({
   onActivatedRef.current = onActivated;
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const lastPtySizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const inputBlockUntilRef = useRef<number>(0);
   // writeTargets changes when switching tabs / mux merge without remounting xterm — keep fresh for broadcast.
   const writeTargetsRef = useRef<string[] | undefined>(writeTargets);
@@ -189,10 +190,18 @@ export const TerminalTab = memo(function TerminalTab({
     let resizeTimer: number | null = null;
     const applyFit = () => {
       try {
+        const container = hostRef.current;
+        if (!container || container.offsetParent === null || container.clientWidth < 40 || container.clientHeight < 30) {
+          return;
+        }
         fit.fit();
         const dims = fit.proposeDimensions();
-        if (dims?.cols && dims?.rows) {
-          ptyResizeSafe(ptyId, dims.cols, dims.rows);
+        if (dims?.cols && dims?.rows && dims.cols >= 15 && dims.rows >= 4) {
+          const prev = lastPtySizeRef.current;
+          if (!prev || prev.cols !== dims.cols || prev.rows !== dims.rows) {
+            lastPtySizeRef.current = { cols: dims.cols, rows: dims.rows };
+            ptyResizeSafe(ptyId, dims.cols, dims.rows);
+          }
         }
       } catch {}
     };
@@ -236,17 +245,28 @@ export const TerminalTab = memo(function TerminalTab({
   }, [ptyId]);
 
   useEffect(() => {
-    if (!active && !visible) return;
+    if (!visible) return;
     const term = termRef.current;
     const fit = fitRef.current;
-    if (!term || !fit) return;
+    const el = hostRef.current;
+    if (!term || !fit || !el) return;
     requestAnimationFrame(() => {
       try {
-        fit.fit();
+        if (el.offsetParent !== null && el.clientWidth >= 40 && el.clientHeight >= 30) {
+          fit.fit();
+          const dims = fit.proposeDimensions();
+          if (dims?.cols && dims?.rows && dims.cols >= 15 && dims.rows >= 4) {
+            const prev = lastPtySizeRef.current;
+            if (!prev || prev.cols !== dims.cols || prev.rows !== dims.rows) {
+              lastPtySizeRef.current = { cols: dims.cols, rows: dims.rows };
+              ptyResizeSafe(ptyId, dims.cols, dims.rows);
+            }
+          }
+        }
         if (active) term.focus();
       } catch {}
     });
-  }, [active, visible]);
+  }, [active, visible, ptyId]);
 
   useEffect(() => {
     if (!focusRequestNonce) return;
@@ -271,14 +291,26 @@ export const TerminalTab = memo(function TerminalTab({
     let t: number | null = null;
     const apply = () => {
       try {
+        if (el.offsetParent === null || el.clientWidth < 40 || el.clientHeight < 30) return;
         fit.fit();
         const dims = fit.proposeDimensions();
-        if (dims?.cols && dims?.rows) {
-          ptyResizeSafe(ptyId, dims.cols, dims.rows);
+        if (dims?.cols && dims?.rows && dims.cols >= 15 && dims.rows >= 4) {
+          const prev = lastPtySizeRef.current;
+          if (!prev || prev.cols !== dims.cols || prev.rows !== dims.rows) {
+            lastPtySizeRef.current = { cols: dims.cols, rows: dims.rows };
+            ptyResizeSafe(ptyId, dims.cols, dims.rows);
+          }
         }
       } catch {}
     };
     const ro = new ResizeObserver(() => {
+      if (el.offsetParent === null || el.clientWidth < 40 || el.clientHeight < 30) {
+        if (t != null) {
+          window.clearTimeout(t);
+          t = null;
+        }
+        return;
+      }
       if (t != null) window.clearTimeout(t);
       t = window.setTimeout(() => {
         t = null;
