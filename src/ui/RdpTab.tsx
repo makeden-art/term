@@ -842,15 +842,62 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     } catch (_) {}
   };
 
+const CHAR_SCANCODE_MAP: Record<string, { code: number; shift?: boolean }> = {
+  a: { code: 0x1e }, b: { code: 0x30 }, c: { code: 0x2e }, d: { code: 0x20 }, e: { code: 0x12 },
+  f: { code: 0x21 }, g: { code: 0x22 }, h: { code: 0x23 }, i: { code: 0x17 }, j: { code: 0x24 },
+  k: { code: 0x25 }, l: { code: 0x26 }, m: { code: 0x32 }, n: { code: 0x31 }, o: { code: 0x18 },
+  p: { code: 0x19 }, q: { code: 0x10 }, r: { code: 0x13 }, s: { code: 0x1f }, t: { code: 0x14 },
+  u: { code: 0x16 }, v: { code: 0x2f }, w: { code: 0x11 }, x: { code: 0x2d }, y: { code: 0x15 },
+  z: { code: 0x2c },
+  "1": { code: 0x02 }, "2": { code: 0x03 }, "3": { code: 0x04 }, "4": { code: 0x05 }, "5": { code: 0x06 },
+  "6": { code: 0x07 }, "7": { code: 0x08 }, "8": { code: 0x09 }, "9": { code: 0x0a }, "0": { code: 0x0b },
+  "!": { code: 0x02, shift: true }, "@": { code: 0x03, shift: true }, "#": { code: 0x04, shift: true },
+  "$": { code: 0x05, shift: true }, "%": { code: 0x06, shift: true }, "^": { code: 0x07, shift: true },
+  "&": { code: 0x08, shift: true }, "*": { code: 0x09, shift: true }, "(": { code: 0x0a, shift: true },
+  ")": { code: 0x0b, shift: true },
+  "-": { code: 0x0c }, "_": { code: 0x0c, shift: true },
+  "=": { code: 0x0d }, "+": { code: 0x0d, shift: true },
+  "[": { code: 0x1a }, "{": { code: 0x1a, shift: true },
+  "]": { code: 0x1b }, "}": { code: 0x1b, shift: true },
+  ";": { code: 0x27 }, ":": { code: 0x27, shift: true },
+  "'": { code: 0x28 }, '"': { code: 0x28, shift: true },
+  "`": { code: 0x29 }, "~": { code: 0x29, shift: true },
+  "\\": { code: 0x2b }, "|": { code: 0x2b, shift: true },
+  ",": { code: 0x33 }, "<": { code: 0x33, shift: true },
+  ".": { code: 0x34 }, ">": { code: 0x34, shift: true },
+  "/": { code: 0x35 }, "?": { code: 0x35, shift: true },
+  " ": { code: 0x39 },
+};
+
+function getRdpScancodeForChar(ch: string): { code: number; shift: boolean } | null {
+  if (CHAR_SCANCODE_MAP[ch]) {
+    const entry = CHAR_SCANCODE_MAP[ch];
+    return { code: entry.code, shift: Boolean(entry.shift) };
+  }
+  const lower = ch.toLowerCase();
+  if (lower !== ch && CHAR_SCANCODE_MAP[lower]) {
+    return { code: CHAR_SCANCODE_MAP[lower].code, shift: true };
+  }
+  return null;
+}
+
   const autoTypePassword = useCallback((customPw?: string) => {
     const pw = customPw || activePasswordRef.current || config.password;
     if (!pw || !sessionRef.current) return;
     try {
-      console.log("[RDP] Auto-typing password to remote desktop/xrdp...");
+      console.log("[RDP] Auto-typing password to remote desktop/xrdp via scancodes...");
       const tx = new InputTransaction();
       for (const char of pw) {
-        tx.addEvent(DeviceEvent.unicodePressed(char));
-        tx.addEvent(DeviceEvent.unicodeReleased(char));
+        const sc = getRdpScancodeForChar(char);
+        if (sc) {
+          if (sc.shift) tx.addEvent(DeviceEvent.keyPressed(0x2a));
+          tx.addEvent(DeviceEvent.keyPressed(sc.code));
+          tx.addEvent(DeviceEvent.keyReleased(sc.code));
+          if (sc.shift) tx.addEvent(DeviceEvent.keyReleased(0x2a));
+        } else {
+          tx.addEvent(DeviceEvent.unicodePressed(char));
+          tx.addEvent(DeviceEvent.unicodeReleased(char));
+        }
       }
       // Enter key (scancode 0x1c)
       tx.addEvent(DeviceEvent.keyPressed(0x1c));
