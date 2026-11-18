@@ -91,6 +91,7 @@ export type TabPane = {
 export type Tab = {
   id: string;
   title: string;
+  workspaceId?: string;
   layout?: "mux" | "split";
   layoutTree?: SplitNode | { type: "pane"; ptyId: string };
   panes: TabPane[];
