@@ -73,6 +73,7 @@ export type TabPane = {
   ptyId: string;
   title: string;
   sessionId?: string;
+  exited?: boolean;
   ignoreBroadcast?: boolean;
   kind?: "terminal" | "vnc" | "spice" | "rdp" | "sftp";
   session?: Session;

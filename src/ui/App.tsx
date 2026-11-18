@@ -2295,11 +2295,95 @@ export function App() {
     if (activeTabId === tabId) setActiveTabId(next[0]?.id || "");
   };
 
+  function replacePaneInTree(node: Tab["layoutTree"], oldPtyId: string, newPtyId: string): Tab["layoutTree"] {
+    if (!node) return node;
+    if (node.type === "pane") return node.ptyId === oldPtyId ? { ...node, ptyId: newPtyId } : node;
+    return {
+      ...node,
+      children: node.children.map((c) => replacePaneInTree(c, oldPtyId, newPtyId)!)
+    };
+  }
+
+  const reconnectingPtyRef = useRef<Set<string>>(new Set());
+  async function reconnectSshPane(tabId: string, oldPtyId: string) {
+    if (reconnectingPtyRef.current.has(oldPtyId)) return;
+    const targetTab = tabs.find((t) => t.id === tabId);
+    const targetPane = targetTab?.panes?.find((p) => p.ptyId === oldPtyId);
+    const s = (targetPane?.sessionId ? sessions.find((x) => x.id === targetPane.sessionId) : undefined) || targetPane?.session;
+    if (!s || (s.kind && s.kind !== "ssh")) {
+      setToast("Не найдены параметры SSH-сессии для переподключения");
+      return;
+    }
+    reconnectingPtyRef.current.add(oldPtyId);
+    try {
+      const tmuxSession = s.useTmux
+        ? (String(s.tmuxSession || "").trim() || defaultTmuxNameFor(s))
+        : "";
+      const res = await window.api.ptyStart({
+        cols: 120,
+        rows: 30,
+        session: {
+          kind: "ssh",
+          id: s.id,
+          authType: s.authType ?? "password",
+          host: s.host,
+          port: s.port,
+          user: s.user,
+          identityFile: s.identityFile,
+          keyPassphrase: s.keyPassphrase || s.password,
+          forwardX11: s.forwardX11,
+          forwardX11Trusted: s.forwardX11Trusted,
+          jumpProxy: s.jumpProxy,
+          jumpIdentityFile: s.jumpIdentityFile,
+          jumpProxies: s.jumpProxies?.map((j) => {
+            if (j.linkedSessionId) {
+              const ls = sessions.find((x) => x.id === j.linkedSessionId);
+              if (ls) return { host: ls.host, port: ls.port, user: ls.user, identityFile: ls.identityFile };
+            }
+            return j;
+          }),
+          localForwards: s.localForwards,
+          localForwardsList: s.localForwardsList,
+          useTmux: !!s.useTmux,
+          tmuxSession
+        }
+      });
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== tabId) return t;
+          return {
+            ...t,
+            panes: (t.panes || []).map((p) =>
+              p.ptyId === oldPtyId ? { ...p, ptyId: res.id, exited: false } : p
+            ),
+            layoutTree: replacePaneInTree(t.layoutTree, oldPtyId, res.id)
+          };
+        })
+      );
+      setFocusedPaneId((cur) => (cur === oldPtyId ? res.id : cur));
+    } catch (e: any) {
+      setToast(`Не удалось переподключиться: ${e?.message || String(e)}`);
+    } finally {
+      reconnectingPtyRef.current.delete(oldPtyId);
+    }
+  }
+
   useEffect(() => {
     const unsub = window.api.onPtyExit?.(({ id }) => {
       setTabs((prev) => {
         const tab = prev.find((t) => (t.panes || []).some((p) => p.ptyId === id));
         if (!tab) return prev;
+        const exitedPane = (tab.panes || []).find((p) => p.ptyId === id);
+        if (exitedPane?.sessionId && (!exitedPane.kind || exitedPane.kind === "terminal")) {
+          return prev.map((t) =>
+            t.id !== tab.id
+              ? t
+              : {
+                  ...t,
+                  panes: (t.panes || []).map((p) => (p.ptyId === id ? { ...p, exited: true } : p))
+                }
+          );
+        }
         const remainingPanes = (tab.panes || []).filter((p) => p.ptyId !== id);
         if (remainingPanes.length === 0) {
           const next = prev.filter((t) => t.id !== tab.id);
@@ -6704,6 +6788,8 @@ server3-dev;192.168.0.3;SSHShell`}
                           <TerminalTab
                             ptyId={p.ptyId}
                             appTheme={appTheme}
+                            exited={p.exited}
+                            onReconnect={p.sessionId ? () => void reconnectSshPane(activeTabId!, p.ptyId) : undefined}
                             ignoreBroadcast={p.ignoreBroadcast}
                             onToggleIgnoreBroadcast={() => {
                                setTabs(tabs => tabs.map(t => t.id !== activeTabId ? t : {
