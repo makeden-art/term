@@ -6671,6 +6671,7 @@ server3-dev;192.168.0.3;SSHShell`}
                           <RdpTab
                             paneId={p.ptyId}
                             sessionId={p.sessionId || p.session?.id}
+                            session={p.session || sessions.find((s) => s.id === p.sessionId)}
                             filePath={p.rdpFilePath}
                             config={p.rdpConfig || {
                               fullAddress: `${p.session?.host || "127.0.0.1"}:${p.session?.port || 3389}`,

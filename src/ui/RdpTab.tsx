@@ -14,6 +14,7 @@ import init, {
 export type RdpTabProps = {
   paneId?: string;
   sessionId?: string;
+  session?: Session;
   filePath?: string;
   config: RdpConfig;
   launchedNative?: boolean;
@@ -190,6 +191,7 @@ let wasmInitialized = false;
 export const RdpTab: React.FC<RdpTabProps> = ({
   paneId,
   sessionId,
+  session,
   filePath,
   config,
   active,
@@ -295,7 +297,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     const api = (window as any).api;
     if (api?.vaultGetSessionSecrets) {
       try {
-        const targetUH = username && host ? `${username}@${host}`.trim() : "";
+        const targetUH = username && host ? `rdp:${username}@${host}`.trim() : "";
         const secRes = await api.vaultGetSessionSecrets({
           sessionId: sessionId || undefined,
           targetUserHost: targetUH || undefined,
@@ -471,8 +473,22 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         throw new Error("RDP Proxy API недоступен в Electron");
       }
 
-      // 1. Start local proxy
-      const proxyRes = await api.rdpStartProxy();
+      // 1. Start local proxy (tunneling through SSH jump hosts if configured)
+      const proxyRes = await api.rdpStartProxy(
+        session
+          ? {
+              session: {
+                id: session.id,
+                host,
+                port,
+                user: username,
+                jumpProxy: session.jumpProxy,
+                jumpIdentityFile: session.jumpIdentityFile,
+                jumpProxies: session.jumpProxies,
+              },
+            }
+          : undefined
+      );
       if (!proxyRes?.ok || !proxyRes?.proxyUrl) {
         throw new Error(proxyRes?.error || "Не удалось запустить локальный RDP-прокси");
       }
@@ -988,7 +1004,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     const api = (window as any).api;
     if (api?.vaultSetSessionSecrets) {
       try {
-        const targetUH = username && host ? `${username}@${host}`.trim() : "";
+        const targetUH = username && host ? `rdp:${username}@${host}`.trim() : "";
         await api.vaultSetSessionSecrets({
           sessionId: sessionId || undefined,
           targetUserHost: targetUH || undefined,

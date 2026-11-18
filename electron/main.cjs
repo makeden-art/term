@@ -2371,7 +2371,16 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 const targetUserHost = normalizeUserHost(session?.user, session?.host);
                 const isTargetPrompt = !targetUserHost || userHost.toLowerCase() === targetUserHost.toLowerCase();
 
-                let pw = getCredPassword(userHost);
+                let pw = "";
+                if (isTargetPrompt) {
+                  if (session?.password) pw = session.password;
+                  if (!pw && session?.id && vaultState.sessions?.[session.id]?.password) {
+                    pw = vaultState.sessions[session.id].password;
+                  }
+                }
+                if (!pw) {
+                  pw = getCredPassword(userHost);
+                }
                 if (!pw) {
                   const lowerUh = userHost.toLowerCase();
                   for (const val of Object.values(vaultState.creds || {})) {
@@ -2393,12 +2402,6 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                   }
                   if (!pw && session?.id && vaultState.sessions?.[session.id]?.jumpPassword) {
                     pw = vaultState.sessions[session.id].jumpPassword;
-                  }
-                }
-                if (!pw && isTargetPrompt) {
-                  if (session?.password) pw = session.password;
-                  if (!pw && session?.id && vaultState.sessions?.[session.id]?.password) {
-                    pw = vaultState.sessions[session.id].password;
                   }
                 }
 
@@ -2543,17 +2546,11 @@ async function buildSftpTargetAuth(session) {
  * Прямое подключение или TCP через цепочку jump (аналог ssh -J h1,h2 / ProxyJump).
  * @returns {Promise<{ connectCfg: Record<string, unknown>, jumpClient: { end: () => void } | null }>}
  */
-async function buildSftpConnectBundle(session) {
-  const targetAuth = await buildSftpTargetAuth(session);
-  const targetHost = String(session.host || "").trim();
-  const targetPort = Math.max(1, Number(session.port) || 22);
-  if (!targetHost) throw new Error("SFTP: нет целевого host.");
-
-  // Collect and normalize all jump hops
+async function collectJumpHops(session) {
   /** @type {Array<{ host: string, port: number, user: string, password?: string, identityFile?: string }>} */
   const rawHops = [];
 
-  if (Array.isArray(session.jumpProxies) && session.jumpProxies.length > 0) {
+  if (Array.isArray(session?.jumpProxies) && session.jumpProxies.length > 0) {
     let cfgSessions = null;
     for (const j of session.jumpProxies) {
       if (j.linkedSessionId) {
@@ -2595,7 +2592,7 @@ async function buildSftpConnectBundle(session) {
   }
 
   // Fallback to legacy string jumpProxy (e.g. "user@host:port" or "h1,h2")
-  if (rawHops.length === 0 && session.jumpProxy) {
+  if (rawHops.length === 0 && session?.jumpProxy) {
     const parts = String(session.jumpProxy).split(",").map((p) => p.trim()).filter(Boolean);
     for (const p of parts) {
       const jp = parseUserHostPort(p);
@@ -2621,17 +2618,10 @@ async function buildSftpConnectBundle(session) {
     }
   }
 
-  // If no jump hops, connect directly to target
-  if (rawHops.length === 0) {
-    const connectCfg = {
-      host: targetHost,
-      port: targetPort,
-      ...targetAuth
-    };
-    return { connectCfg, jumpClient: null };
-  }
+  return rawHops;
+}
 
-  // Connect through jump hops chain
+async function connectJumpHops(rawHops, targetHost, targetPort, defaultUser = "", label = "Jump") {
   const openedClients = [];
   const compositeCloser = {
     end: () => {
@@ -2649,7 +2639,7 @@ async function buildSftpConnectBundle(session) {
       const jumpCfg = {
         host: hop.host,
         port: hop.port,
-        username: hop.user || String(session.user || "").trim(),
+        username: hop.user || String(defaultUser || "").trim(),
         readyTimeout: 45000
       };
 
@@ -2680,7 +2670,7 @@ async function buildSftpConnectBundle(session) {
       await new Promise((resolve, reject) => {
         const onError = (err) => {
           compositeCloser.end();
-          reject(new Error(`SFTP jump [${hop.host}:${hop.port}]: ${err.message}`));
+          reject(new Error(`${label} jump [${hop.host}:${hop.port}]: ${err.message}`));
         };
         client.once("error", onError);
         client.connect(jumpCfg);
@@ -2690,40 +2680,47 @@ async function buildSftpConnectBundle(session) {
         });
       });
 
-      // If there is a next hop, forward to it
-      if (i < rawHops.length - 1) {
-        const nextHop = rawHops[i + 1];
-        currentStream = await new Promise((resolve, reject) => {
-          client.forwardOut("127.0.0.1", 0, nextHop.host, nextHop.port, (err, stream) => {
-            if (err) {
-              compositeCloser.end();
-              reject(new Error(`SFTP jump forward to next hop [${nextHop.host}]: ${err.message}`));
-            } else {
-              resolve(stream);
-            }
-          });
+      const nextHost = i < rawHops.length - 1 ? rawHops[i + 1].host : targetHost;
+      const nextPort = i < rawHops.length - 1 ? rawHops[i + 1].port : targetPort;
+      currentStream = await new Promise((resolve, reject) => {
+        client.forwardOut("127.0.0.1", 0, nextHost, nextPort, (err, stream) => {
+          if (err) {
+            compositeCloser.end();
+            reject(new Error(`${label} forward to [${nextHost}:${nextPort}]: ${err.message}`));
+          } else {
+            resolve(stream);
+          }
         });
-      } else {
-        // Last hop: forward to target host
-        currentStream = await new Promise((resolve, reject) => {
-          client.forwardOut("127.0.0.1", 0, targetHost, targetPort, (err, stream) => {
-            if (err) {
-              compositeCloser.end();
-              reject(new Error(`SFTP forward to target [${targetHost}:${targetPort}]: ${err.message}`));
-            } else {
-              resolve(stream);
-            }
-          });
-        });
-      }
+      });
     }
 
-    const connectCfg = { sock: currentStream, ...targetAuth };
-    return { connectCfg, jumpClient: compositeCloser };
+    return { stream: currentStream, jumpClient: compositeCloser };
   } catch (err) {
     compositeCloser.end();
     throw err;
   }
+}
+
+async function buildSftpConnectBundle(session) {
+  const targetAuth = await buildSftpTargetAuth(session);
+  const targetHost = String(session.host || "").trim();
+  const targetPort = Math.max(1, Number(session.port) || 22);
+  if (!targetHost) throw new Error("SFTP: нет целевого host.");
+
+  const rawHops = await collectJumpHops(session);
+  if (rawHops.length === 0) {
+    return {
+      connectCfg: {
+        host: targetHost,
+        port: targetPort,
+        ...targetAuth
+      },
+      jumpClient: null
+    };
+  }
+
+  const { stream, jumpClient } = await connectJumpHops(rawHops, targetHost, targetPort, session.user, "SFTP");
+  return { connectCfg: { sock: stream, ...targetAuth }, jumpClient };
 }
 
 ipcMain.handle("sftp:list", async (_evt, { session, remotePath }) => {
@@ -3329,9 +3326,39 @@ const { startRdpProxy, stopRdpProxy } = require("./rdpProxy.cjs");
 ipcMain.handle("rdp:openFile", handleOpenRdpFile);
 ipcMain.handle("rdp:openContent", handleOpenRdpContent);
 ipcMain.handle("rdp:launchViewer", handleLaunchRdpViewer);
-ipcMain.handle("rdp:startProxy", async () => {
+ipcMain.handle("rdp:startProxy", async (_evt, req) => {
   try {
-    return await startRdpProxy();
+    const rdpSession = req?.session;
+    const rawHops = rdpSession ? await collectJumpHops(rdpSession) : [];
+    if (rawHops.length === 0) {
+      return await startRdpProxy();
+    }
+    const jumpClosers = new Set();
+    return await startRdpProxy({
+      connectTcp: async (host, port) => {
+        const { stream, jumpClient } = await connectJumpHops(
+          rawHops,
+          host,
+          port,
+          rdpSession?.user || "",
+          "RDP"
+        );
+        if (jumpClient) jumpClosers.add(jumpClient);
+        return stream;
+      },
+      onConnectionClose: () => {
+        for (const jc of jumpClosers) {
+          try { jc.end(); } catch (_) {}
+        }
+        jumpClosers.clear();
+      },
+      onClose: () => {
+        for (const jc of jumpClosers) {
+          try { jc.end(); } catch (_) {}
+        }
+        jumpClosers.clear();
+      }
+    });
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
