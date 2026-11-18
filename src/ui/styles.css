@@ -2442,6 +2442,12 @@ select option:checked {
   visibility: hidden !important;
 }
 
+[data-theme="light"] .terminalPaneWrapper {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  box-shadow: none;
+}
+
 [data-theme="light"] .terminalSlot.activeSlot .terminalPaneWrapper {
   border-color: rgba(30, 100, 220, 0.9);
   box-shadow: 0 0 0 1px rgba(30, 100, 220, 0.5), 0 0 10px rgba(30, 100, 220, 0.2);
