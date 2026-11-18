@@ -6,7 +6,9 @@ export interface WorkspacesBlockProps {
   workspaces: Workspace[];
   sessions: Session[];
   activeTab: Tab | null;
+  openWorkspaceIds?: string[];
   onOpenWorkspace: (ws: Workspace) => void | Promise<void>;
+  onCloseWorkspace?: (ws: Workspace) => void | Promise<void>;
   onSaveWorkspace: (ws: Workspace) => void;
   onDeleteWorkspace: (id: string) => void;
   onReorderWorkspaces?: (workspaces: Workspace[]) => void;
@@ -16,7 +18,9 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
   workspaces,
   sessions,
   activeTab,
+  openWorkspaceIds = [],
   onOpenWorkspace,
+  onCloseWorkspace,
   onSaveWorkspace,
   onDeleteWorkspace,
   onReorderWorkspaces
@@ -296,16 +300,56 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
-                      <button
-                        type="button"
-                        className="iconBtn"
-                        style={{ padding: "3px 6px", fontSize: 11 }}
-                        onClick={() => void onOpenWorkspace(ws)}
-                        title={t("Подключиться ко всем серверам", "Connect to all servers")}
-                      >
-                        ▶
-                      </button>
+                    <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                      {(() => {
+                        const isOpen = openWorkspaceIds.includes(ws.id);
+                        return (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isOpen}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isOpen) {
+                                void onCloseWorkspace?.(ws);
+                              } else {
+                                void onOpenWorkspace(ws);
+                              }
+                            }}
+                            title={
+                              isOpen
+                                ? t("Выключить (закрыть рабочее пространство)", "Turn off (close workspace)")
+                                : t("Включить (подключиться ко всем серверам)", "Turn on (connect to all servers)")
+                            }
+                            style={{
+                              position: "relative",
+                              width: 30,
+                              height: 16,
+                              borderRadius: 999,
+                              border: isOpen ? "1px solid #2ea44f" : "1px solid var(--border)",
+                              background: isOpen ? "#2ea44f" : "rgba(128, 128, 128, 0.28)",
+                              padding: 0,
+                              cursor: "pointer",
+                              transition: "background 0.15s ease, border-color 0.15s ease",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <span
+                              style={{
+                                position: "absolute",
+                                top: 1,
+                                left: isOpen ? 15 : 1,
+                                width: 12,
+                                height: 12,
+                                borderRadius: "50%",
+                                background: "#ffffff",
+                                boxShadow: "0 1px 2px rgba(0,0,0,0.35)",
+                                transition: "left 0.15s ease",
+                              }}
+                            />
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
                         className="iconBtn"

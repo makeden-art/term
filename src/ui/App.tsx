@@ -1837,6 +1837,7 @@ export function App() {
     const newTab: Tab = {
       id: newId(),
       title: ws.name,
+      workspaceId: ws.id,
       layout: ws.layout || "split",
       panes
     };
@@ -1845,6 +1846,25 @@ export function App() {
     setToast(`Рабочее пространство «${ws.name}» открыто!`);
     window.setTimeout(() => setToast(""), 1200);
   }, [sessions, ensureVaultUnlocked]);
+
+  const handleCloseWorkspace = useCallback(async (ws: Workspace) => {
+    const matching = tabs.filter((t) => t.workspaceId === ws.id);
+    if (matching.length === 0) return;
+    for (const t of matching) {
+      for (const p of t.panes || []) {
+        // eslint-disable-next-line no-await-in-loop
+        await window.api.ptyKill({ id: p.ptyId }).catch(() => {});
+      }
+    }
+    const closingIds = new Set(matching.map((t) => t.id));
+    const next = tabs.filter((t) => !closingIds.has(t.id));
+    setTabs(next);
+    if (closingIds.has(activeTabId)) {
+      setActiveTabId(next[0]?.id || "");
+    }
+    setToast(`Рабочее пространство «${ws.name}» закрыто`);
+    window.setTimeout(() => setToast(""), 1200);
+  }, [tabs, activeTabId]);
 
 
   // Persist open tabs so we can restore them on next launch.
@@ -5859,7 +5879,9 @@ server3-dev;192.168.0.3;SSHShell`}
               workspaces={filteredWorkspaces}
               sessions={filteredSessions}
               activeTab={activeTab}
+              openWorkspaceIds={tabs.map((t) => t.workspaceId).filter(Boolean) as string[]}
               onOpenWorkspace={handleOpenWorkspace}
+              onCloseWorkspace={handleCloseWorkspace}
               onSaveWorkspace={handleSaveWorkspace}
               onDeleteWorkspace={handleDeleteWorkspace}
               onReorderWorkspaces={handleReorderWorkspaces}
