@@ -630,10 +630,10 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       });
 
       // 5. Connect to RDP session
-      const session = await builder.connect();
-      sessionRef.current = session;
+      const rdpSession = await builder.connect();
+      sessionRef.current = rdpSession;
 
-      const ds = session.desktopSize();
+      const ds = rdpSession.desktopSize();
       currentDimensionsRef.current = { width: ds.width, height: ds.height };
       setDimensions({ width: ds.width, height: ds.height });
       canvasRef.current.width = ds.width;
@@ -657,7 +657,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       setTimeout(pingRemoteRepaint, 1000);
 
       // 6. Run the session loop in background
-      session
+      rdpSession
         .run()
         .then((info: any) => {
           console.log("RDP session ended:", info?.reason?.());
