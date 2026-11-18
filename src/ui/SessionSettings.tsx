@@ -440,163 +440,6 @@ export function SessionSettings({
 
       <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-          <button type="button" style={{ background: "transparent", border: "none", outline: "none", color: "inherit", padding: "0 4px", fontSize: 20, cursor: "pointer" }} onClick={() => { setShowJumpAdd(!showJumpAdd); setJumpSearch(""); }}>+</button>
-          <div className="muted" style={{ fontSize: 12 }}>{t("Прокси / Jump-хосты", "Jump / Proxy hosts")}</div>
-        </div>
-        {showJumpAdd && (
-          <div className="card" style={{ padding: 10, background: "rgba(0,0,0,0.2)", marginBottom: 8, border: "1px dashed rgba(255,255,255,0.1)" }}>
-            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-              <button className="btn secondary" onClick={() => {
-                const arr = [...(activeSession.jumpProxies || [])];
-                arr.push({ host: "", user: "", port: 22 });
-                updateActive({ jumpProxies: arr });
-                setShowJumpAdd(false);
-              }}>{t("+ Новый хост", "+ New host")}</button>
-              <div className="muted" style={{ fontSize: 12 }}>{t("или", "or")}</div>
-              <input 
-                placeholder={t("Поиск существующего...", "Search existing...")}
-                value={jumpSearch} 
-                onChange={(e) => setJumpSearch(e.target.value)}
-                style={{ flex: 1 }}
-                autoFocus
-              />
-            </div>
-            <div style={{ maxHeight: 150, overflowY: "auto", marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
-              {sessions.filter(s => s.id !== activeSession.id && (!jumpSearch || (s.name||"").toLowerCase().includes(jumpSearch.toLowerCase()) || (s.host||"").toLowerCase().includes(jumpSearch.toLowerCase()))).map(s => (
-                <div 
-                  key={s.id} 
-                  style={{ padding: "6px 8px", cursor: "pointer", background: "rgba(255,255,255,0.05)", borderRadius: 4, fontSize: 13 }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.1)"}
-                  onMouseLeave={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.05)"}
-                  onClick={() => {
-                    const arr = [...(activeSession.jumpProxies || [])];
-                    arr.push({ host: "", user: "", port: 22, linkedSessionId: s.id });
-                    updateActive({ jumpProxies: arr });
-                    setShowJumpAdd(false);
-                    setJumpSearch("");
-                  }}
-                >
-                  {s.name || s.host} <span className="muted" style={{ marginLeft: 6 }}>({s.user ? s.user+"@" : ""}{s.host})</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-        {(activeSession.jumpProxies || []).map((jump, i) => {
-          const authMode = jump.authType === "key" ? "key" : "password";
-          const jUh = jump.user ? `${jump.user}@${jump.host}` : jump.host;
-          
-          if (jump.linkedSessionId) {
-             const linkedS = sessions.find(x => x.id === jump.linkedSessionId);
-             const linkedName = linkedS ? (linkedS.name || linkedS.host) : t("Удаленный хост", "Remote host");
-             return (
-               <div key={i} className="row" style={{ marginTop: 8, background: "rgba(255,255,255,0.02)", padding: 8, borderRadius: 4 }}>
-                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                   <div style={{ fontSize: 13, color: "var(--accent-primary)" }}>{t("Связанный хост", "Linked host")}: {linkedName}</div>
-                   <button className="btn icon" style={{ padding: "0 4px", fontSize: 12, opacity: 0.6 }} onClick={() => { const arr = [...activeSession.jumpProxies!]; arr.splice(i, 1); updateActive({ jumpProxies: arr }); }}>✕</button>
-                 </div>
-               </div>
-             );
-          }
-
-          return (
-          <div key={i} className="row" style={{ marginTop: 8, background: "rgba(255,255,255,0.02)", padding: 8, borderRadius: 4 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-              <div style={{ fontSize: 11, color: "var(--accent-primary)" }}>Jump {i+1}</div>
-              <button className="btn icon" style={{ padding: "0 4px", fontSize: 12, opacity: 0.6 }} onClick={() => { const arr = [...activeSession.jumpProxies!]; arr.splice(i, 1); updateActive({ jumpProxies: arr }); }}>✕</button>
-            </div>
-            <div className="row cols3">
-              <div className="field">
-                <label>Host</label>
-                <input value={jump.host} onChange={(e) => {
-                  const arr = [...activeSession.jumpProxies!];
-                  arr[i].host = e.target.value;
-                  updateActive({ jumpProxies: arr });
-                }} />
-              </div>
-              <div className="field">
-                <label>Port</label>
-                <input value={jump.port ?? 22} onChange={(e) => {
-                  const arr = [...activeSession.jumpProxies!];
-                  arr[i].port = Number(e.target.value);
-                  updateActive({ jumpProxies: arr });
-                }} />
-              </div>
-              <div className="field">
-                <label>User</label>
-                <input value={jump.user ?? ""} onChange={(e) => {
-                  const arr = [...activeSession.jumpProxies!];
-                  arr[i].user = e.target.value;
-                  updateActive({ jumpProxies: arr });
-                }} />
-              </div>
-            </div>
-            <div className="sshAuthKeyGrid" style={{ marginTop: 8 }}>
-              <div className="field">
-                <div className="fieldLabelRow tight"><span>{t("Авторизация", "Authentication")}</span></div>
-                <select value={authMode} onChange={(e) => {
-                  const v = e.target.value as "password" | "key" | "agent";
-                  const arr = [...activeSession.jumpProxies!];
-                  arr[i].authType = v;
-                  if (v !== "key") delete arr[i].identityFile;
-                  else arr[i].identityFile = arr[i].identityFile || identityOptions[0]?.path || "";
-                  updateActive({ jumpProxies: arr });
-                }}>
-                  <option value="password">{t("Пароль (Vault)", "Password (Vault)")}</option>
-                  <option value="agent">{t("SSH Agent", "SSH Agent")}</option>
-                  <option value="key">{t("Ключ (-i)", "Key (-i)")}</option>
-                </select>
-              </div>
-              
-              {authMode === "password" ? (
-                <div className="field">
-                  <div className="fieldLabelRow tight"><span>{t("Пароль", "Password")}</span></div>
-                  <input 
-                    type="password" 
-                    value={vaultUnlocked ? (jump.password ?? "") : ""}
-                    disabled={!vaultUnlocked || !jUh}
-                    placeholder={!vaultUnlocked ? t("Разблокируйте хранилище", "Unlock vault") : t("пароль", "password")}
-                    onChange={(e) => {
-                      const arr = [...activeSession.jumpProxies!];
-                      arr[i].password = e.target.value;
-                      updateActive({ jumpProxies: arr });
-                    }}
-                  />
-                  <button className="btn secondary" style={{ marginTop: 4, padding: "2px 4px", fontSize: 11 }} disabled={!vaultUnlocked || !jUh} onClick={() => void window.api.vaultClearCredPassword({ userHost: jUh })}>{t("Сброс", "Reset")} ({jUh || "..."})</button>
-                </div>
-              ) : (
-                <div className="field">
-                  <div className="fieldLabelRow tight">
-                    <span>{t("Ключ", "Key")}</span>
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button type="button" className="btn secondary" style={{ padding: "4px 8px" }} onClick={() => chooseIdentity(`jump_${i}`)}>{t("Обзор…", "Browse…")}</button>
-                    <select 
-                    value={jump.identityFile ?? ""}
-                    onChange={(e) => {
-                        const arr = [...activeSession.jumpProxies!];
-                        arr[i].identityFile = e.target.value;
-                        updateActive({ jumpProxies: arr });
-                    }}
-                  >
-                    <option value="">{t("(не выбран)", "(none)")}</option>
-                    {identityOptions.map(f => (<option key={f.path} value={f.path}>{f.name}</option>))}
-                  </select>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )})}
-        {(activeSession.jumpProxies?.length || 0) > 0 && (
-          <div style={{ display: "flex", justifyContent: "flex-start", marginTop: 8 }}>
-            <button type="button" style={{ background: "transparent", border: "none", outline: "none", color: "inherit", padding: "0 4px", fontSize: 20, cursor: "pointer" }} onClick={() => { setShowJumpAdd(true); setJumpSearch(""); }}>+</button>
-          </div>
-        )}
-      </div>
-
-      <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
           <button type="button" style={{ background: "transparent", border: "none", outline: "none", color: "inherit", padding: "0 4px", fontSize: 20, cursor: "pointer" }} onClick={() => {
             const arr = [...(activeSession.localForwardsList || [])];
             arr.push({ localPort: "", remoteHost: "", remotePort: "" });
@@ -648,6 +491,165 @@ export function SessionSettings({
         )}
       </div>
       </>
+      )}
+
+      {activeSession.kind !== "vnc" && activeSession.kind !== "spice" && (
+        <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+            <button type="button" style={{ background: "transparent", border: "none", outline: "none", color: "inherit", padding: "0 4px", fontSize: 20, cursor: "pointer" }} onClick={() => { setShowJumpAdd(!showJumpAdd); setJumpSearch(""); }}>+</button>
+            <div className="muted" style={{ fontSize: 12 }}>{t("Прокси / Jump-хосты", "Jump / Proxy hosts")}</div>
+          </div>
+          {showJumpAdd && (
+            <div className="card" style={{ padding: 10, background: "rgba(0,0,0,0.2)", marginBottom: 8, border: "1px dashed rgba(255,255,255,0.1)" }}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <button className="btn secondary" onClick={() => {
+                  const arr = [...(activeSession.jumpProxies || [])];
+                  arr.push({ host: "", user: "", port: 22 });
+                  updateActive({ jumpProxies: arr });
+                  setShowJumpAdd(false);
+                }}>{t("+ Новый хост", "+ New host")}</button>
+                <div className="muted" style={{ fontSize: 12 }}>{t("или", "or")}</div>
+                <input 
+                  placeholder={t("Поиск существующего...", "Search existing...")}
+                  value={jumpSearch} 
+                  onChange={(e) => setJumpSearch(e.target.value)}
+                  style={{ flex: 1 }}
+                  autoFocus
+                />
+              </div>
+              <div style={{ maxHeight: 150, overflowY: "auto", marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                {sessions.filter(s => s.id !== activeSession.id && (!jumpSearch || (s.name||"").toLowerCase().includes(jumpSearch.toLowerCase()) || (s.host||"").toLowerCase().includes(jumpSearch.toLowerCase()))).map(s => (
+                  <div 
+                    key={s.id} 
+                    style={{ padding: "6px 8px", cursor: "pointer", background: "rgba(255,255,255,0.05)", borderRadius: 4, fontSize: 13 }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.1)"}
+                    onMouseLeave={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.05)"}
+                    onClick={() => {
+                      const arr = [...(activeSession.jumpProxies || [])];
+                      arr.push({ host: "", user: "", port: 22, linkedSessionId: s.id });
+                      updateActive({ jumpProxies: arr });
+                      setShowJumpAdd(false);
+                      setJumpSearch("");
+                    }}
+                  >
+                    {s.name || s.host} <span className="muted" style={{ marginLeft: 6 }}>({s.user ? s.user+"@" : ""}{s.host})</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {(activeSession.jumpProxies || []).map((jump, i) => {
+            const authMode = jump.authType === "key" ? "key" : "password";
+            const jUh = jump.user ? `${jump.user}@${jump.host}` : jump.host;
+            
+            if (jump.linkedSessionId) {
+               const linkedS = sessions.find(x => x.id === jump.linkedSessionId);
+               const linkedName = linkedS ? (linkedS.name || linkedS.host) : t("Удаленный хост", "Remote host");
+               return (
+                 <div key={i} className="row" style={{ marginTop: 8, background: "rgba(255,255,255,0.02)", padding: 8, borderRadius: 4 }}>
+                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                     <div style={{ fontSize: 13, color: "var(--accent-primary)" }}>{t("Связанный хост", "Linked host")}: {linkedName}</div>
+                     <button className="btn icon" style={{ padding: "0 4px", fontSize: 12, opacity: 0.6 }} onClick={() => { const arr = [...activeSession.jumpProxies!]; arr.splice(i, 1); updateActive({ jumpProxies: arr }); }}>✕</button>
+                   </div>
+                 </div>
+               );
+            }
+
+            return (
+            <div key={i} className="row" style={{ marginTop: 8, background: "rgba(255,255,255,0.02)", padding: 8, borderRadius: 4 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <div style={{ fontSize: 11, color: "var(--accent-primary)" }}>Jump {i+1}</div>
+                <button className="btn icon" style={{ padding: "0 4px", fontSize: 12, opacity: 0.6 }} onClick={() => { const arr = [...activeSession.jumpProxies!]; arr.splice(i, 1); updateActive({ jumpProxies: arr }); }}>✕</button>
+              </div>
+              <div className="row cols3">
+                <div className="field">
+                  <label>Host</label>
+                  <input value={jump.host} onChange={(e) => {
+                    const arr = [...activeSession.jumpProxies!];
+                    arr[i].host = e.target.value;
+                    updateActive({ jumpProxies: arr });
+                  }} />
+                </div>
+                <div className="field">
+                  <label>Port</label>
+                  <input value={jump.port ?? 22} onChange={(e) => {
+                    const arr = [...activeSession.jumpProxies!];
+                    arr[i].port = Number(e.target.value);
+                    updateActive({ jumpProxies: arr });
+                  }} />
+                </div>
+                <div className="field">
+                  <label>User</label>
+                  <input value={jump.user ?? ""} onChange={(e) => {
+                    const arr = [...activeSession.jumpProxies!];
+                    arr[i].user = e.target.value;
+                    updateActive({ jumpProxies: arr });
+                  }} />
+                </div>
+              </div>
+              <div className="sshAuthKeyGrid" style={{ marginTop: 8 }}>
+                <div className="field">
+                  <div className="fieldLabelRow tight"><span>{t("Авторизация", "Authentication")}</span></div>
+                  <select value={authMode} onChange={(e) => {
+                    const v = e.target.value as "password" | "key" | "agent";
+                    const arr = [...activeSession.jumpProxies!];
+                    arr[i].authType = v;
+                    if (v !== "key") delete arr[i].identityFile;
+                    else arr[i].identityFile = arr[i].identityFile || identityOptions[0]?.path || "";
+                    updateActive({ jumpProxies: arr });
+                  }}>
+                    <option value="password">{t("Пароль (Vault)", "Password (Vault)")}</option>
+                    <option value="agent">{t("SSH Agent", "SSH Agent")}</option>
+                    <option value="key">{t("Ключ (-i)", "Key (-i)")}</option>
+                  </select>
+                </div>
+                
+                {authMode === "password" ? (
+                  <div className="field">
+                    <div className="fieldLabelRow tight"><span>{t("Пароль", "Password")}</span></div>
+                    <input 
+                      type="password" 
+                      value={vaultUnlocked ? (jump.password ?? "") : ""}
+                      disabled={!vaultUnlocked || !jUh}
+                      placeholder={!vaultUnlocked ? t("Разблокируйте хранилище", "Unlock vault") : t("пароль", "password")}
+                      onChange={(e) => {
+                        const arr = [...activeSession.jumpProxies!];
+                        arr[i].password = e.target.value;
+                        updateActive({ jumpProxies: arr });
+                      }}
+                    />
+                    <button className="btn secondary" style={{ marginTop: 4, padding: "2px 4px", fontSize: 11 }} disabled={!vaultUnlocked || !jUh} onClick={() => void window.api.vaultClearCredPassword({ userHost: jUh })}>{t("Сброс", "Reset")} ({jUh || "..."})</button>
+                  </div>
+                ) : (
+                  <div className="field">
+                    <div className="fieldLabelRow tight">
+                      <span>{t("Ключ", "Key")}</span>
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="button" className="btn secondary" style={{ padding: "4px 8px" }} onClick={() => chooseIdentity(`jump_${i}`)}>{t("Обзор…", "Browse…")}</button>
+                      <select 
+                      value={jump.identityFile ?? ""}
+                      onChange={(e) => {
+                          const arr = [...activeSession.jumpProxies!];
+                          arr[i].identityFile = e.target.value;
+                          updateActive({ jumpProxies: arr });
+                      }}
+                    >
+                      <option value="">{t("(не выбран)", "(none)")}</option>
+                      {identityOptions.map(f => (<option key={f.path} value={f.path}>{f.name}</option>))}
+                    </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )})}
+          {(activeSession.jumpProxies?.length || 0) > 0 && (
+            <div style={{ display: "flex", justifyContent: "flex-start", marginTop: 8 }}>
+              <button type="button" style={{ background: "transparent", border: "none", outline: "none", color: "inherit", padding: "0 4px", fontSize: 20, cursor: "pointer" }} onClick={() => { setShowJumpAdd(true); setJumpSearch(""); }}>+</button>
+            </div>
+          )}
+        </div>
       )}
 
         </>
