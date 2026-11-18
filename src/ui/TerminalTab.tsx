@@ -19,6 +19,8 @@ type Props = {
   onCloseGroup?: () => void;
   onDropSession?: (sessionId: string, side: "horizontal" | "vertical", insertBefore?: boolean) => void;
   appTheme?: "dark" | "light";
+  exited?: boolean;
+  onReconnect?: () => void;
 };
 
 function ptyResizeSafe(id: string, cols: number, rows: number) {
@@ -37,13 +39,19 @@ export const TerminalTab = memo(function TerminalTab({
   onClosePane,
   onCloseGroup,
   onDropSession,
-  appTheme
+  appTheme,
+  exited,
+  onReconnect
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [dropSide, setDropSide] = useState<"top" | "bottom" | "left" | "right" | null>(null);
   const onActivatedRef = useRef(onActivated);
   onActivatedRef.current = onActivated;
+  const exitedRef = useRef(Boolean(exited));
+  exitedRef.current = Boolean(exited);
+  const onReconnectRef = useRef(onReconnect);
+  onReconnectRef.current = onReconnect;
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const lastPtySizeRef = useRef<{ cols: number; rows: number } | null>(null);
@@ -144,6 +152,7 @@ export const TerminalTab = memo(function TerminalTab({
     term.focus();
 
     term.onData((data) => {
+      if (exitedRef.current) return;
       if (Date.now() < inputBlockUntilRef.current) return;
       const wt = writeTargetsRef.current;
       const targets = (wt && wt.length > 0 ? wt : [ptyId]).filter(Boolean);
@@ -153,7 +162,19 @@ export const TerminalTab = memo(function TerminalTab({
     // Windows Terminal-like RMB:
     // - if selection exists => copy selection
     // - else => paste from clipboard
-    term.attachCustomKeyEventHandler(() => true);
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === "keydown" && exitedRef.current && onReconnectRef.current) {
+        const isCtrlR = (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyR" || e.key.toLowerCase() === "r");
+        const isPlainReconnectKey = !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === "KeyR" || e.key.toLowerCase() === "r" || e.key === "Enter");
+        if (isCtrlR || isPlainReconnectKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          onReconnectRef.current();
+          return false;
+        }
+      }
+      return true;
+    });
     const el = hostRef.current;
     const onContextMenu = async (e: MouseEvent) => {
       e.preventDefault();
@@ -345,6 +366,18 @@ export const TerminalTab = memo(function TerminalTab({
     return () => unsub();
   }, [ptyId]);
 
+  const prevExitedRef = useRef(false);
+  useEffect(() => {
+    if (exited && !prevExitedRef.current) {
+      termRef.current?.write(
+        "\r\n\x1b[33m──────────────────────────────────────────────────────────\x1b[0m\r\n" +
+        "\x1b[1;31m[Соединение SSH прервано]\x1b[0m\r\n" +
+        "\x1b[36mНажмите \x1b[1mCtrl+R\x1b[0;36m, \x1b[1mR\x1b[0;36m или \x1b[1mEnter\x1b[0;36m для переподключения...\x1b[0m\r\n"
+      );
+    }
+    prevExitedRef.current = Boolean(exited);
+  }, [exited, ptyId]);
+
   return (
     <div
       ref={wrapperRef}
@@ -454,6 +487,37 @@ export const TerminalTab = memo(function TerminalTab({
           title="Закрыть панель (Ctrl+Клик = закрыть группу)"
         >
           ×
+        </button>
+      ) : null}
+      {exited && onReconnect ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onReconnect();
+          }}
+          title="Переподключиться к SSH-сессии (Ctrl+R, R или Enter)"
+          style={{
+            position: "absolute",
+            right: 14,
+            bottom: 14,
+            zIndex: 12,
+            padding: "6px 12px",
+            borderRadius: 6,
+            border: "1px solid rgba(56, 189, 248, 0.45)",
+            background: appTheme === "light" ? "rgba(255, 255, 255, 0.94)" : "rgba(15, 23, 42, 0.9)",
+            color: appTheme === "light" ? "#0369a1" : "#38bdf8",
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: "pointer",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.28)",
+            display: "flex",
+            alignItems: "center",
+            gap: 6
+          }}
+        >
+          <span>↻</span>
+          <span>Переподключиться (Ctrl+R)</span>
         </button>
       ) : null}
       <div
