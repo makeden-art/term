@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Session, Tab, Workspace } from "./models";
 import { useI18n } from "./i18n";
 
@@ -47,6 +47,8 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
   const [selectedSessionIds, setSelectedSessionIds] = useState<Record<string, boolean>>({});
   const [layout, setLayout] = useState<"split" | "mux">("split");
   const [searchFilter, setSearchFilter] = useState<string>("");
+  const [collapsedPickerGroups, setCollapsedPickerGroups] = useState<Record<string, boolean>>({});
+  const backdropMouseDownRef = useRef(false);
 
   const sessionMap = useMemo(() => {
     return new Map<string, Session>(sessions.map((s) => [s.id, s]));
@@ -114,6 +116,24 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
       return n.includes(q) || h.includes(q) || u.includes(q) || g.includes(q);
     });
   }, [sessions, searchFilter]);
+
+  const groupedFilteredSessions = useMemo(() => {
+    const ungroupedLabel = t("Без проекта", "Ungrouped");
+    const map = new Map<string, Session[]>();
+    for (const s of filteredSessions) {
+      const g = (s.group || "").trim() || ungroupedLabel;
+      const arr = map.get(g);
+      if (arr) arr.push(s);
+      else map.set(g, [s]);
+    }
+    const entries = Array.from(map.entries());
+    entries.sort((a, b) => {
+      if (a[0] === ungroupedLabel) return 1;
+      if (b[0] === ungroupedLabel) return -1;
+      return a[0].localeCompare(b[0], "ru", { sensitivity: "base" });
+    });
+    return entries.map(([groupName, items]) => ({ groupName, items }));
+  }, [filteredSessions, t]);
 
   return (
     <>
@@ -320,6 +340,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
       {/* Modal: Create / Edit Workspace */}
       {modalOpen && (
         <div
+          className="modalOverlay"
           style={{
             position: "fixed",
             inset: 0,
@@ -331,19 +352,30 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
             justifyContent: "center",
             padding: 16
           }}
-          onClick={() => setModalOpen(false)}
+          onMouseDown={(e) => {
+            backdropMouseDownRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && backdropMouseDownRef.current) {
+              setModalOpen(false);
+            }
+            backdropMouseDownRef.current = false;
+          }}
         >
           <div
-            className="card"
+            className="modal"
             style={{
               width: "100%",
-              maxWidth: 520,
+              maxWidth: 540,
               maxHeight: "85vh",
               display: "flex",
               flexDirection: "column",
               gap: 12,
               padding: 18,
-              boxShadow: "0 12px 36px rgba(0,0,0,0.6)"
+              background: "var(--panel)",
+              color: "var(--text)",
+              border: "1px solid var(--border)",
+              boxShadow: "0 16px 48px rgba(0,0,0,0.45)"
             }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -421,70 +453,123 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                   overflowY: "auto",
                   border: "1px solid var(--border)",
                   borderRadius: 6,
-                  background: "rgba(0,0,0,0.15)",
-                  maxHeight: 220,
+                  background: "var(--bg)",
+                  maxHeight: 240,
                   padding: 6
                 }}
               >
-                {filteredSessions.length === 0 ? (
+                {groupedFilteredSessions.length === 0 ? (
                   <div className="muted" style={{ padding: 10, textAlign: "center", fontSize: 12 }}>
                     {t("Серверы не найдены", "No servers found")}
                   </div>
                 ) : (
-                  filteredSessions.map((s) => {
-                    const isChecked = !!selectedSessionIds[s.id];
+                  groupedFilteredSessions.map(({ groupName, items }) => {
+                    const isSearching = searchFilter.trim().length > 0;
+                    const isGroupCollapsed = !isSearching && !!collapsedPickerGroups[groupName];
+                    const selectedInGroup = items.filter((s) => !!selectedSessionIds[s.id]).length;
+                    const allGroupSelected = items.length > 0 && selectedInGroup === items.length;
                     return (
-                      <label
-                        key={s.id}
-                        style={{
-                          display: "flex",
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 10,
-                          padding: "6px 10px",
-                          borderRadius: 6,
-                          cursor: "pointer",
-                          userSelect: "none",
-                          background: isChecked ? "rgba(78, 161, 255, 0.15)" : "transparent",
-                          marginBottom: 4,
-                          width: "100%",
-                          boxSizing: "border-box"
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
+                      <div key={groupName} style={{ marginBottom: 6 }}>
+                        <div
                           style={{
-                            margin: 0,
-                            padding: 0,
-                            width: 14,
-                            height: 14,
-                            flexShrink: 0,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            padding: "5px 8px",
+                            borderRadius: 6,
+                            background: "var(--panel)",
+                            border: "1px solid var(--border)",
                             cursor: "pointer",
-                            accentColor: "var(--accent)"
+                            userSelect: "none",
+                            marginBottom: isGroupCollapsed ? 0 : 4
                           }}
-                          onChange={(e) => {
-                            const val = e.target.checked;
-                            setSelectedSessionIds((m) => ({ ...m, [s.id]: val }));
-                          }}
-                        />
-                        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                          <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {s.name ? (
-                              <span>
-                                {s.name} <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>({s.user ? `${s.user}@` : ""}{s.host}{s.port ? `:${s.port}` : ""})</span>
-                              </span>
-                            ) : (
-                              `${s.user ? s.user + "@" : ""}${s.host}${s.port ? `:${s.port}` : ""}`
-                            )}
+                          onClick={() =>
+                            setCollapsedPickerGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }))
+                          }
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                            <span style={{ fontSize: 11, opacity: 0.75 }}>{isGroupCollapsed ? "▸" : "▾"}</span>
+                            <span style={{ fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              📁 {groupName}
+                            </span>
+                            <span className="miniBadge" style={{ fontSize: 10, padding: "1px 6px" }}>
+                              {selectedInGroup > 0 ? `${selectedInGroup}/${items.length}` : items.length}
+                            </span>
                           </div>
-                          {s.group && (
-                            <div className="muted" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              📁 {s.group}
-                            </div>
-                          )}
+                          <button
+                            type="button"
+                            className="btn secondary"
+                            style={{ padding: "2px 6px", fontSize: 10, flexShrink: 0 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedSessionIds((prev) => {
+                                const next = { ...prev };
+                                for (const s of items) next[s.id] = !allGroupSelected;
+                                return next;
+                              });
+                            }}
+                          >
+                            {allGroupSelected ? t("Снять группу", "Clear group") : t("Выбрать группу", "Select group")}
+                          </button>
                         </div>
-                      </label>
+
+                        {!isGroupCollapsed && (
+                          <div style={{ paddingLeft: 10 }}>
+                            {items.map((s) => {
+                              const isChecked = !!selectedSessionIds[s.id];
+                              return (
+                                <label
+                                  key={s.id}
+                                  style={{
+                                    display: "flex",
+                                    flexDirection: "row",
+                                    alignItems: "center",
+                                    gap: 10,
+                                    padding: "5px 8px",
+                                    borderRadius: 6,
+                                    cursor: "pointer",
+                                    userSelect: "none",
+                                    background: isChecked ? "rgba(78, 161, 255, 0.15)" : "transparent",
+                                    marginBottom: 2,
+                                    width: "100%",
+                                    boxSizing: "border-box"
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    style={{
+                                      margin: 0,
+                                      padding: 0,
+                                      width: 14,
+                                      height: 14,
+                                      flexShrink: 0,
+                                      cursor: "pointer",
+                                      accentColor: "var(--accent)"
+                                    }}
+                                    onChange={(e) => {
+                                      const val = e.target.checked;
+                                      setSelectedSessionIds((m) => ({ ...m, [s.id]: val }));
+                                    }}
+                                  />
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div style={{ fontSize: 12.5, fontWeight: 500, color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                      {s.name ? (
+                                        <span>
+                                          {s.name} <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>({s.user ? `${s.user}@` : ""}{s.host}{s.port ? `:${s.port}` : ""})</span>
+                                        </span>
+                                      ) : (
+                                        `${s.user ? s.user + "@" : ""}${s.host}${s.port ? `:${s.port}` : ""}`
+                                      )}
+                                    </div>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })
                 )}
