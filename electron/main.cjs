@@ -1951,11 +1951,19 @@ ipcMain.handle("vault:changePassword", async (_evt, { oldPassword, newPassword }
   }
 });
 
+function resolveVaultCredKey(s, explicitTargetUserHost) {
+  const raw = String(explicitTargetUserHost || "") || (s ? normalizeUserHost(s.user, s.host) : "");
+  if (!raw) return "";
+  const kind = s?.kind && s.kind !== "ssh" ? String(s.kind) : "";
+  if (kind && !raw.startsWith(`${kind}:`)) return `${kind}:${raw}`;
+  return raw;
+}
+
 ipcMain.handle("vault:getSessionSecrets", async (_evt, { sessionId, targetUserHost, jumpUserHost, jumpUserHosts }) => {
   if (!vaultUnlocked()) return { ok: false, error: "locked" };
   const sec = getSessionSecrets(sessionId) || {};
   const s = (currentSessions || []).find((x) => String(x?.id || "") === String(sessionId || ""));
-  const targetUH = String(targetUserHost || "") || (s ? normalizeUserHost(s.user, s.host) : "");
+  const targetUH = resolveVaultCredKey(s, targetUserHost);
   
   const jpRecords = {};
   if (Array.isArray(jumpUserHosts)) {
@@ -1993,7 +2001,7 @@ ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, ju
     if (!vaultUnlocked()) return { ok: false, error: "locked" };
     if (!sessionId) return { ok: false, error: "missing sessionId" };
     const s = (currentSessions || []).find((x) => String(x?.id || "") === String(sessionId || ""));
-    const targetUH = String(targetUserHost || "") || (s ? normalizeUserHost(s.user, s.host) : "");
+    const targetUH = resolveVaultCredKey(s, targetUserHost);
     const jumpUH =
       String(jumpUserHost || "") ||
       (s?.jumpProxy
