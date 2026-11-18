@@ -10,6 +10,33 @@ type FileItem = {
   rightsStr?: string;
 };
 
+type SortKey = "name" | "size" | "date";
+type SortState = { key: SortKey; dir: "asc" | "desc" };
+
+function sortFileItems(items: FileItem[], sort: SortState): FileItem[] {
+  const mult = sort.dir === "asc" ? 1 : -1;
+  return [...items].sort((a, b) => {
+    const aDir = a.type === "d" ? 0 : 1;
+    const bDir = b.type === "d" ? 0 : 1;
+    if (aDir !== bDir) return aDir - bDir;
+    if (sort.key === "size") {
+      const diff = (a.size || 0) - (b.size || 0);
+      if (diff !== 0) return diff * mult;
+    } else if (sort.key === "date") {
+      const diff = (a.modifyTime || 0) - (b.modifyTime || 0);
+      if (diff !== 0) return diff * mult;
+    }
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) * mult;
+  });
+}
+
+function nextSortState(prev: SortState, key: SortKey): SortState {
+  if (prev.key === key) {
+    return { key, dir: prev.dir === "asc" ? "desc" : "asc" };
+  }
+  return { key, dir: key === "name" ? "asc" : "desc" };
+}
+
 type SftpTransferProgress = {
   id: string;
   type: "upload" | "download";
@@ -137,6 +164,11 @@ export function SftpPanel({
   const [remoteItems, setRemoteItems] = useState<FileItem[]>([]);
   const [selectedRemoteName, setSelectedRemoteName] = useState<string | null>(null);
   const [remoteStatus, setRemoteStatus] = useState<string>("—");
+  const [localSort, setLocalSort] = useState<SortState>({ key: "name", dir: "asc" });
+  const [remoteSort, setRemoteSort] = useState<SortState>({ key: "name", dir: "asc" });
+
+  const sortedLocalItems = useMemo(() => sortFileItems(localItems, localSort), [localItems, localSort]);
+  const sortedRemoteItems = useMemo(() => sortFileItems(remoteItems, remoteSort), [remoteItems, remoteSort]);
 
   const { lang, t } = useI18n();
   // Transfer action status / toast
@@ -654,20 +686,35 @@ export function SftpPanel({
             <table className="sftpTable">
               <thead>
                 <tr>
-                  <th style={{ width: "55%" }}>Имя</th>
-                  <th style={{ width: "15%" }}>Размер</th>
-                  <th style={{ width: "30%" }}>Дата изменения</th>
+                  <th
+                    style={{ width: "55%", cursor: "pointer", userSelect: "none" }}
+                    onClick={() => setLocalSort((s) => nextSortState(s, "name"))}
+                  >
+                    Имя {localSort.key === "name" ? (localSort.dir === "asc" ? "▲" : "▼") : ""}
+                  </th>
+                  <th
+                    style={{ width: "15%", cursor: "pointer", userSelect: "none" }}
+                    onClick={() => setLocalSort((s) => nextSortState(s, "size"))}
+                  >
+                    Размер {localSort.key === "size" ? (localSort.dir === "asc" ? "▲" : "▼") : ""}
+                  </th>
+                  <th
+                    style={{ width: "30%", cursor: "pointer", userSelect: "none" }}
+                    onClick={() => setLocalSort((s) => nextSortState(s, "date"))}
+                  >
+                    Дата изменения {localSort.key === "date" ? (localSort.dir === "asc" ? "▲" : "▼") : ""}
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {localItems.length === 0 ? (
+                {sortedLocalItems.length === 0 ? (
                   <tr>
                     <td colSpan={3} style={{ textAlign: "center", padding: 20, color: "var(--muted)" }}>
                       Папка пуста или недоступна
                     </td>
                   </tr>
                 ) : (
-                  localItems.map((it) => {
+                  sortedLocalItems.map((it) => {
                     const isSelected = selectedLocalName === it.name;
                     const isDir = it.type === "d";
                     return (
@@ -875,9 +922,24 @@ export function SftpPanel({
             <table className="sftpTable">
               <thead>
                 <tr>
-                  <th style={{ width: "55%" }}>Имя</th>
-                  <th style={{ width: "15%" }}>Размер</th>
-                  <th style={{ width: "30%" }}>Дата изменения</th>
+                  <th
+                    style={{ width: "55%", cursor: "pointer", userSelect: "none" }}
+                    onClick={() => setRemoteSort((s) => nextSortState(s, "name"))}
+                  >
+                    Имя {remoteSort.key === "name" ? (remoteSort.dir === "asc" ? "▲" : "▼") : ""}
+                  </th>
+                  <th
+                    style={{ width: "15%", cursor: "pointer", userSelect: "none" }}
+                    onClick={() => setRemoteSort((s) => nextSortState(s, "size"))}
+                  >
+                    Размер {remoteSort.key === "size" ? (remoteSort.dir === "asc" ? "▲" : "▼") : ""}
+                  </th>
+                  <th
+                    style={{ width: "30%", cursor: "pointer", userSelect: "none" }}
+                    onClick={() => setRemoteSort((s) => nextSortState(s, "date"))}
+                  >
+                    Дата изменения {remoteSort.key === "date" ? (remoteSort.dir === "asc" ? "▲" : "▼") : ""}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -887,14 +949,14 @@ export function SftpPanel({
                       Выберите сессию в выпадающем списке сверху для подключения
                     </td>
                   </tr>
-                ) : remoteItems.length === 0 ? (
+                ) : sortedRemoteItems.length === 0 ? (
                   <tr>
                     <td colSpan={3} style={{ textAlign: "center", padding: 20, color: "var(--muted)" }}>
                       Каталог пуст или нет доступа
                     </td>
                   </tr>
                 ) : (
-                  remoteItems.map((it) => {
+                  sortedRemoteItems.map((it) => {
                     const isSelected = selectedRemoteName === it.name;
                     const isDir = it.type === "d";
                     return (
