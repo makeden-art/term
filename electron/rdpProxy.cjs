@@ -320,77 +320,111 @@ function parseDestination(destination) {
  * @param {Buffer} x224Request - X.224 Connection Request bytes
  * @returns {Promise<{ x224Response: Buffer, certChain: Buffer[], tlsSocket: tls.TLSSocket }>}
  */
-function performRDPHandshake(host, port, x224Request) {
+function performRDPHandshake(host, port, x224Request, connectTcp) {
     return new Promise((resolve, reject) => {
         const logPrefix = `[${host}:${port}]`;
+        let settled = false;
+        let handshakeTimer = null;
+        const fail = (err) => {
+            if (settled) return;
+            settled = true;
+            if (handshakeTimer) clearTimeout(handshakeTimer);
+            reject(err);
+        };
 
-        // Step 1: TCP connect
-        const tcpSocket = net.createConnection({ host, port }, () => {
-            tcpSocket.setNoDelay(true);
+        const onTcpConnected = (tcpSocket) => {
+            try {
+                tcpSocket.setNoDelay?.(true);
+            } catch (_) {}
             console.log(`${logPrefix} ✓ TCP connection established`);
+
+            tcpSocket.once('error', (err) => {
+                fail(new Error(`TCP connection failed: ${err.message}`));
+            });
+
+            // Timeout for the whole handshake
+            if (typeof tcpSocket.setTimeout === 'function') {
+                tcpSocket.setTimeout(15000, () => {
+                    try { tcpSocket.destroy(); } catch (_) {}
+                    fail(new Error('Connection timed out'));
+                });
+            } else {
+                handshakeTimer = setTimeout(() => {
+                    try { tcpSocket.destroy(); } catch (_) {}
+                    fail(new Error('Connection timed out'));
+                }, 15000);
+            }
 
             // Step 2: Send X.224 Connection Request over raw TCP
             tcpSocket.write(x224Request, () => {
                 console.log(`${logPrefix} ✓ Sent X.224 Connection Request (${x224Request.length} bytes)`);
             });
-        });
 
-        tcpSocket.once('error', (err) => {
-            reject(new Error(`TCP connection failed: ${err.message}`));
-        });
+            // Step 3: Read X.224 Connection Confirm
+            tcpSocket.once('data', (x224Response) => {
+                console.log(`${logPrefix} ✓ Received X.224 Connection Confirm (${x224Response.length} bytes)`);
 
-        // Step 3: Read X.224 Connection Confirm
-        tcpSocket.once('data', (x224Response) => {
-            console.log(`${logPrefix} ✓ Received X.224 Connection Confirm (${x224Response.length} bytes)`);
-
-            if (x224Response.length === 0) {
-                tcpSocket.destroy();
-                reject(new Error('RDP server closed connection without X.224 response'));
-                return;
-            }
-
-            // Remove all listeners before upgrading to TLS
-            tcpSocket.removeAllListeners('error');
-            tcpSocket.removeAllListeners('data');
-
-            // Step 4: TLS handshake (accept self-signed certs, as RDP servers typically use them)
-            const tlsSocket = tls.connect(
-                {
-                    socket: tcpSocket,
-                    servername: host,
-                    rejectUnauthorized: false, // RDP servers use self-signed certs
-                },
-                () => {
-                    tlsSocket.setNoDelay(true);
-                    console.log(`${logPrefix} ✓ TLS handshake completed`);
-
-                    // Step 5: Extract server certificates
-                    const peerCert = tlsSocket.getPeerCertificate(true);
-                    const certChain = extractCertChain(peerCert);
-                    console.log(`${logPrefix} ✓ Extracted ${certChain.length} certificate(s)`);
-
-                    // Clear initial handshake timeout so idle connections don't drop after 15 seconds!
-                    tcpSocket.setTimeout(0);
-                    tcpSocket.removeAllListeners('timeout');
-                    tlsSocket.setTimeout(0);
-                    tlsSocket.removeAllListeners('timeout');
-                    tcpSocket.setKeepAlive(true, 5000);
-                    tlsSocket.setKeepAlive(true, 5000);
-
-                    resolve({ x224Response: Buffer.from(x224Response), certChain, tlsSocket });
+                if (x224Response.length === 0) {
+                    try { tcpSocket.destroy(); } catch (_) {}
+                    fail(new Error('RDP server closed connection without X.224 response'));
+                    return;
                 }
-            );
 
-            tlsSocket.once('error', (err) => {
-                reject(new Error(`TLS handshake failed: ${err.message}`));
+                // Remove all listeners before upgrading to TLS
+                tcpSocket.removeAllListeners('error');
+                tcpSocket.removeAllListeners('data');
+
+                // Step 4: TLS handshake (accept self-signed certs, as RDP servers typically use them)
+                const tlsSocket = tls.connect(
+                    {
+                        socket: tcpSocket,
+                        servername: host,
+                        rejectUnauthorized: false, // RDP servers use self-signed certs
+                    },
+                    () => {
+                        if (handshakeTimer) clearTimeout(handshakeTimer);
+                        try { tlsSocket.setNoDelay?.(true); } catch (_) {}
+                        console.log(`${logPrefix} ✓ TLS handshake completed`);
+
+                        // Step 5: Extract server certificates
+                        const peerCert = tlsSocket.getPeerCertificate(true);
+                        const certChain = extractCertChain(peerCert);
+                        console.log(`${logPrefix} ✓ Extracted ${certChain.length} certificate(s)`);
+
+                        // Clear initial handshake timeout so idle connections don't drop after 15 seconds!
+                        try {
+                            tcpSocket.setTimeout?.(0);
+                            tcpSocket.removeAllListeners('timeout');
+                            tlsSocket.setTimeout?.(0);
+                            tlsSocket.removeAllListeners('timeout');
+                            tcpSocket.setKeepAlive?.(true, 5000);
+                            tlsSocket.setKeepAlive?.(true, 5000);
+                        } catch (_) {}
+
+                        if (!settled) {
+                            settled = true;
+                            resolve({ x224Response: Buffer.from(x224Response), certChain, tlsSocket });
+                        }
+                    }
+                );
+
+                tlsSocket.once('error', (err) => {
+                    fail(new Error(`TLS handshake failed: ${err.message}`));
+                });
             });
-        });
+        };
 
-        // Timeout for the whole handshake
-        tcpSocket.setTimeout(15000, () => {
-            tcpSocket.destroy();
-            reject(new Error('Connection timed out'));
-        });
+        // Step 1: TCP connect (direct or via SSH jump tunnel)
+        if (typeof connectTcp === 'function') {
+            Promise.resolve(connectTcp(host, port))
+                .then(onTcpConnected)
+                .catch((err) => fail(new Error(`Tunnel connection failed: ${err?.message || err}`)));
+        } else {
+            const tcpSocket = net.createConnection({ host, port }, () => onTcpConnected(tcpSocket));
+            tcpSocket.once('error', (err) => {
+                fail(new Error(`TCP connection failed: ${err.message}`));
+            });
+        }
     });
 }
 
@@ -512,7 +546,7 @@ function setupRelay(ws, tlsSocket) {
  *
  * @param {WebSocket} ws - The WebSocket connection
  */
-function handleConnection(ws) {
+function handleConnection(ws, options) {
     console.log('New WebSocket connection');
 
     // Wait for the first binary message: RDCleanPath Request
@@ -533,7 +567,8 @@ function handleConnection(ws) {
             const { x224Response, certChain, tlsSocket } = await performRDPHandshake(
                 host,
                 port,
-                request.x224ConnectionRequest
+                request.x224ConnectionRequest,
+                options?.connectTcp
             );
 
             // Step 6: Build and send RDCleanPath response
@@ -560,6 +595,10 @@ function handleConnection(ws) {
         }
     });
 
+    ws.on('close', () => {
+        try { options?.onConnectionClose?.(); } catch (_) {}
+    });
+
     ws.on('error', (err) => {
         console.error('WebSocket error:', err.message);
     });
@@ -570,7 +609,7 @@ const crypto = require("crypto");
 
 const rdpProxies = new Map();
 
-function startRdpProxy() {
+function startRdpProxy(options) {
     return new Promise((resolve, reject) => {
         let resolved = false;
         const wss = new WebSocketServer({ port: 0, host: '127.0.0.1', perMessageDeflate: false });
@@ -582,10 +621,10 @@ function startRdpProxy() {
 
             wss.on('connection', (ws) => {
                 if (ws._socket) ws._socket.setNoDelay(true);
-                handleConnection(ws);
+                handleConnection(ws, options);
             });
 
-            rdpProxies.set(proxyId, wss);
+            rdpProxies.set(proxyId, { wss, onClose: options?.onClose });
             resolved = true;
             resolve({
                 ok: true,
@@ -606,10 +645,13 @@ function startRdpProxy() {
 
 function stopRdpProxy(proxyId) {
     if (!proxyId) return { ok: true };
-    const wss = rdpProxies.get(proxyId);
-    if (wss) {
+    const entry = rdpProxies.get(proxyId);
+    if (entry) {
         try {
-            wss.close();
+            entry.wss?.close();
+        } catch (_) {}
+        try {
+            entry.onClose?.();
         } catch (_) {}
         rdpProxies.delete(proxyId);
     }
