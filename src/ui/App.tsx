@@ -6705,7 +6705,7 @@ server3-dev;192.168.0.3;SSHShell`}
                                   )
                                 );
                                 if (s.password && (window as any).api?.vaultSetSessionSecrets) {
-                                  const uh = s.user && s.host ? `${s.user}@${s.host}`.trim() : "";
+                                  const uh = s.user && s.host ? `rdp:${s.user}@${s.host}`.trim() : "";
                                   void (window as any).api.vaultSetSessionSecrets({
                                     sessionId: p.sessionId,
                                     targetUserHost: uh || undefined,
@@ -6729,7 +6729,7 @@ server3-dev;192.168.0.3;SSHShell`}
                                 setSessions((prev) => [newS, ...prev]);
                                 void persist([newS, ...sessions]);
                                 if (s.password && (window as any).api?.vaultSetSessionSecrets) {
-                                  const uh = s.user && s.host ? `${s.user}@${s.host}`.trim() : "";
+                                  const uh = s.user && s.host ? `rdp:${s.user}@${s.host}`.trim() : "";
                                   void (window as any).api.vaultSetSessionSecrets({
                                     sessionId: newSessionId,
                                     targetUserHost: uh || undefined,

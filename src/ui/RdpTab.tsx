@@ -226,6 +226,26 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const clipboardSyncRef = useRef(true);
   clipboardSyncRef.current = isClipboardSyncEnabled;
   const lastSyncedClipboardRef = useRef<string>("");
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const pressedScancodesRef = useRef<Set<number>>(new Set());
+
+  const releaseAllPressedKeys = useCallback(() => {
+    if (!sessionRef.current || pressedScancodesRef.current.size === 0) {
+      pressedScancodesRef.current.clear();
+      return;
+    }
+    try {
+      const tx = new InputTransaction();
+      for (const sc of pressedScancodesRef.current) {
+        tx.addEvent(DeviceEvent.keyReleased(sc));
+      }
+      sessionRef.current.applyInputs(tx);
+    } catch (_) {}
+    pressedScancodesRef.current.clear();
+  }, []);
 
   const readLocalClipboardText = useCallback(async (): Promise<string> => {
     try {
@@ -698,12 +718,14 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     if (!canvas) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!activeRef.current || !visibleRef.current) return;
       markUserActivity();
       e.preventDefault();
       e.stopPropagation();
       if (!sessionRef.current) return;
       const scancode = SCANCODE_MAP[e.code] ?? null;
       if (scancode === null) return;
+      pressedScancodesRef.current.add(scancode);
       try {
         const event = DeviceEvent.keyPressed(scancode);
         const tx = new InputTransaction();
@@ -713,18 +735,24 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (!activeRef.current || !visibleRef.current) return;
       markUserActivity();
       e.preventDefault();
       e.stopPropagation();
       if (!sessionRef.current) return;
       const scancode = SCANCODE_MAP[e.code] ?? null;
       if (scancode === null) return;
+      pressedScancodesRef.current.delete(scancode);
       try {
         const event = DeviceEvent.keyReleased(scancode);
         const tx = new InputTransaction();
         tx.addEvent(event);
         sessionRef.current.applyInputs(tx);
       } catch (_) {}
+    };
+
+    const handleBlur = () => {
+      releaseAllPressedKeys();
     };
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -798,6 +826,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
     canvas.addEventListener("keydown", handleKeyDown);
     canvas.addEventListener("keyup", handleKeyUp);
+    canvas.addEventListener("blur", handleBlur);
     canvas.addEventListener("mousemove", handleMouseMove);
     canvas.addEventListener("mousedown", handleMouseDown);
     canvas.addEventListener("mouseup", handleMouseUp);
@@ -807,17 +836,28 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     return () => {
       canvas.removeEventListener("keydown", handleKeyDown);
       canvas.removeEventListener("keyup", handleKeyUp);
+      canvas.removeEventListener("blur", handleBlur);
       canvas.removeEventListener("mousemove", handleMouseMove);
       canvas.removeEventListener("mousedown", handleMouseDown);
       canvas.removeEventListener("mouseup", handleMouseUp);
       canvas.removeEventListener("wheel", handleWheel);
       canvas.removeEventListener("contextmenu", handleContextMenu);
     };
-  }, []);
+  }, [releaseAllPressedKeys]);
+
+  useEffect(() => {
+    if (active && visible && status === "connected") {
+      try {
+        canvasRef.current?.focus();
+      } catch (_) {}
+    } else {
+      releaseAllPressedKeys();
+    }
+  }, [active, visible, status, releaseAllPressedKeys]);
 
   // Periodic heartbeat / ping to keep remote compositor & TCP connection alive during idle periods
   useEffect(() => {
-    if (status !== "connected") return;
+    if (status !== "connected" || !active || !visible) return;
     const timer = setInterval(() => {
       const idleMs = Date.now() - lastActivityTimeRef.current;
       // If idle for >= 8 seconds, send synthetic micro-jitter ping to prevent freezing
@@ -826,7 +866,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       }
     }, 5000);
     return () => clearInterval(timer);
-  }, [status, pingRemoteRepaint]);
+  }, [status, active, visible, pingRemoteRepaint]);
 
   const sendCtrlAltDel = () => {
     if (!sessionRef.current) return;
@@ -947,18 +987,18 @@ function getRdpScancodeForChar(ch: string): { code: number; shift: boolean } | n
 
   // Synchronize local clipboard to remote on connect, window focus, and lightweight polling while active
   useEffect(() => {
-    if (status !== "connected") return;
+    if (status !== "connected" || !active || !visible) return;
     void syncClipboardToRemote(true);
 
     const onWindowFocus = () => {
-      if (clipboardSyncRef.current) {
+      if (active && visible && clipboardSyncRef.current) {
         void syncClipboardToRemote();
       }
     };
     window.addEventListener("focus", onWindowFocus);
 
     const interval = setInterval(() => {
-      if (active && clipboardSyncRef.current) {
+      if (active && visible && clipboardSyncRef.current) {
         void syncClipboardToRemote();
       }
     }, 800);
@@ -967,7 +1007,7 @@ function getRdpScancodeForChar(ch: string): { code: number; shift: boolean } | n
       window.removeEventListener("focus", onWindowFocus);
       clearInterval(interval);
     };
-  }, [status, active, syncClipboardToRemote]);
+  }, [status, active, visible, syncClipboardToRemote]);
 
   const toggleFullscreen = () => {
     if (!containerRef.current) return;
