@@ -89,6 +89,29 @@ function joinRemotePath(dir: string, name: string): string {
   return `${dir}/${name}`;
 }
 
+function computeNextSelection(
+  items: FileItem[],
+  currentSelected: string[],
+  anchor: string | null,
+  clickedName: string,
+  e: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }
+): { next: string[]; nextAnchor: string } {
+  if (e.shiftKey && anchor) {
+    const idxA = items.findIndex((x) => x.name === anchor);
+    const idxB = items.findIndex((x) => x.name === clickedName);
+    if (idxA !== -1 && idxB !== -1) {
+      const [start, end] = idxA <= idxB ? [idxA, idxB] : [idxB, idxA];
+      return { next: items.slice(start, end + 1).map((x) => x.name), nextAnchor: anchor };
+    }
+  }
+  if (e.ctrlKey || e.metaKey) {
+    const exists = currentSelected.includes(clickedName);
+    const next = exists ? currentSelected.filter((n) => n !== clickedName) : [...currentSelected, clickedName];
+    return { next, nextAnchor: clickedName };
+  }
+  return { next: [clickedName], nextAnchor: clickedName };
+}
+
 export function SftpPanel({
   session,
   sessions = [],
@@ -155,14 +178,18 @@ export function SftpPanel({
   const [localPath, setLocalPath] = useState<string>("");
   const [localPathInput, setLocalPathInput] = useState<string>("");
   const [localItems, setLocalItems] = useState<FileItem[]>([]);
-  const [selectedLocalName, setSelectedLocalName] = useState<string | null>(null);
+  const [selectedLocalNames, setSelectedLocalNames] = useState<string[]>([]);
+  const lastLocalAnchorRef = useRef<string | null>(null);
+  const selectedLocalName = selectedLocalNames[0] ?? null;
   const [localStatus, setLocalStatus] = useState<string>("Загрузка…");
 
   // Remote state
   const [remotePath, setRemotePath] = useState<string>(".");
   const [remotePathInput, setRemotePathInput] = useState<string>(".");
   const [remoteItems, setRemoteItems] = useState<FileItem[]>([]);
-  const [selectedRemoteName, setSelectedRemoteName] = useState<string | null>(null);
+  const [selectedRemoteNames, setSelectedRemoteNames] = useState<string[]>([]);
+  const lastRemoteAnchorRef = useRef<string | null>(null);
+  const selectedRemoteName = selectedRemoteNames[0] ?? null;
   const [remoteStatus, setRemoteStatus] = useState<string>("—");
   const [localSort, setLocalSort] = useState<SortState>({ key: "name", dir: "asc" });
   const [remoteSort, setRemoteSort] = useState<SortState>({ key: "name", dir: "asc" });
@@ -242,7 +269,8 @@ export function SftpPanel({
       setLocalPathInput(res.currentPath);
       setLocalItems(res.items || []);
       setLocalStatus(`${res.items?.length ?? 0} объектов`);
-      setSelectedLocalName(null);
+      setSelectedLocalNames([]);
+      lastLocalAnchorRef.current = null;
     } catch (e: any) {
       setLocalStatus(String(e?.message || e));
     }
@@ -272,7 +300,8 @@ export function SftpPanel({
       setRemotePathInput(actualPath);
       setRemoteItems(res.items || []);
       setRemoteStatus(`Подключено: ${res.items?.length ?? 0} объектов`);
-      setSelectedRemoteName(null);
+      setSelectedRemoteNames([]);
+      lastRemoteAnchorRef.current = null;
     } catch (e: any) {
       setRemoteStatus(String(e?.message || e));
     }
@@ -336,41 +365,55 @@ export function SftpPanel({
   };
 
   // Direct Transfers
-  const uploadDirect = async (filename?: string) => {
-    const name = filename || selectedLocalName;
-    if (!name || !effectiveSession?.host) return;
+  const uploadDirect = async (filenames?: string | string[]) => {
+    const names = Array.isArray(filenames) ? filenames : filenames ? [filenames] : selectedLocalNames;
+    if (names.length === 0 || !effectiveSession?.host) return;
     const sep = localPath.includes("\\") ? "\\" : "/";
-    const fullLocalPath = localPath.endsWith(sep) ? `${localPath}${name}` : `${localPath}${sep}${name}`;
-    const uploadId = "up_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    setTransferProgress({
-      id: uploadId,
-      type: "upload",
-      filename: name,
-      transferred: 0,
-      total: 0,
-      percent: 0,
-      speedBytesPerSec: 0,
-      etaSec: 0
-    });
     setTransferMessage("");
+    let uploadedCount = 0;
 
     try {
-      const res = await window.api.sftpUploadDirect({
-        session: { ...effectiveSession, password: undefined, privateKey: undefined },
-        localFilePath: fullLocalPath,
-        remoteDir: remotePath,
-        uploadId
-      });
-      setTransferProgress(null);
-      if (!res?.ok) {
-        if (res?.cancelled) {
-          setTransferMessage(t("Загрузка отменена", "Upload cancelled"));
-        } else {
-          setTransferMessage(t(`Ошибка загрузки: ${res?.error || "Неизвестная ошибка"}`, `Upload error: ${res?.error || "Unknown error"}`));
+      for (let idx = 0; idx < names.length; idx++) {
+        const name = names[idx];
+        const fullLocalPath = localPath.endsWith(sep) ? `${localPath}${name}` : `${localPath}${sep}${name}`;
+        const uploadId = "up_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+        const label = names.length > 1 ? `[${idx + 1}/${names.length}] ${name}` : name;
+        setTransferProgress({
+          id: uploadId,
+          type: "upload",
+          filename: label,
+          transferred: 0,
+          total: 0,
+          percent: 0,
+          speedBytesPerSec: 0,
+          etaSec: 0
+        });
+
+        // eslint-disable-next-line no-await-in-loop
+        const res = await window.api.sftpUploadDirect({
+          session: { ...effectiveSession, password: undefined, privateKey: undefined },
+          localFilePath: fullLocalPath,
+          remoteDir: remotePath,
+          uploadId
+        });
+        if (!res?.ok) {
+          setTransferProgress(null);
+          if (res?.cancelled) {
+            setTransferMessage(t("Загрузка отменена", "Upload cancelled"));
+          } else {
+            setTransferMessage(t(`Ошибка загрузки: ${res?.error || "Неизвестная ошибка"}`, `Upload error: ${res?.error || "Unknown error"}`));
+          }
+          if (uploadedCount > 0) await refreshRemote(remotePath);
+          return;
         }
-        return;
+        uploadedCount++;
       }
-      setTransferMessage(t(`Успешно загружен: ${name}`, `Successfully uploaded: ${name}`));
+      setTransferProgress(null);
+      setTransferMessage(
+        names.length > 1
+          ? t(`Успешно загружено объектов: ${uploadedCount}`, `Successfully uploaded items: ${uploadedCount}`)
+          : t(`Успешно загружен: ${names[0]}`, `Successfully uploaded: ${names[0]}`)
+      );
       await refreshRemote(remotePath);
     } catch (e: any) {
       setTransferProgress(null);
@@ -378,41 +421,55 @@ export function SftpPanel({
     }
   };
 
-  const downloadDirect = async (filename?: string) => {
-    const name = filename || selectedRemoteName;
-    if (!name || !effectiveSession?.host) return;
-    const fullRemotePath = joinRemotePath(remotePath, name);
-    const downloadId = "dl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    setTransferProgress({
-      id: downloadId,
-      type: "download",
-      filename: name,
-      transferred: 0,
-      total: 0,
-      percent: 0,
-      speedBytesPerSec: 0,
-      etaSec: 0
-    });
+  const downloadDirect = async (filenames?: string | string[]) => {
+    const names = Array.isArray(filenames) ? filenames : filenames ? [filenames] : selectedRemoteNames;
+    if (names.length === 0 || !effectiveSession?.host) return;
     setTransferMessage("");
+    let downloadedCount = 0;
 
     try {
-      const res = await window.api.sftpDownloadDirect({
-        session: { ...effectiveSession, password: undefined, privateKey: undefined },
-        remotePath: fullRemotePath,
-        localDestDir: localPath,
-        filename: name,
-        downloadId
-      });
-      setTransferProgress(null);
-      if (!res?.ok) {
-        if (res?.cancelled) {
-          setTransferMessage(t("Скачивание отменено", "Download cancelled"));
-        } else {
-          setTransferMessage(t(`Ошибка скачивания: ${res?.error || "Неизвестная ошибка"}`, `Download error: ${res?.error || "Unknown error"}`));
+      for (let idx = 0; idx < names.length; idx++) {
+        const name = names[idx];
+        const fullRemotePath = joinRemotePath(remotePath, name);
+        const downloadId = "dl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+        const label = names.length > 1 ? `[${idx + 1}/${names.length}] ${name}` : name;
+        setTransferProgress({
+          id: downloadId,
+          type: "download",
+          filename: label,
+          transferred: 0,
+          total: 0,
+          percent: 0,
+          speedBytesPerSec: 0,
+          etaSec: 0
+        });
+
+        // eslint-disable-next-line no-await-in-loop
+        const res = await window.api.sftpDownloadDirect({
+          session: { ...effectiveSession, password: undefined, privateKey: undefined },
+          remotePath: fullRemotePath,
+          localDestDir: localPath,
+          filename: name,
+          downloadId
+        });
+        if (!res?.ok) {
+          setTransferProgress(null);
+          if (res?.cancelled) {
+            setTransferMessage(t("Скачивание отменено", "Download cancelled"));
+          } else {
+            setTransferMessage(t(`Ошибка скачивания: ${res?.error || "Неизвестная ошибка"}`, `Download error: ${res?.error || "Unknown error"}`));
+          }
+          if (downloadedCount > 0) await refreshLocal(localPath);
+          return;
         }
-        return;
+        downloadedCount++;
       }
-      setTransferMessage(t(`Успешно скачан: ${name}`, `Successfully downloaded: ${name}`));
+      setTransferProgress(null);
+      setTransferMessage(
+        names.length > 1
+          ? t(`Успешно скачано объектов: ${downloadedCount}`, `Successfully downloaded items: ${downloadedCount}`)
+          : t(`Успешно скачан: ${names[0]}`, `Successfully downloaded: ${names[0]}`)
+      );
       await refreshLocal(localPath);
     } catch (e: any) {
       setTransferProgress(null);
@@ -610,8 +667,9 @@ export function SftpPanel({
               const raw = e.dataTransfer.getData("application/dmterm-sftp");
               if (!raw) return;
               const data = JSON.parse(raw);
-              if (data?.from === "remote" && data?.name) {
-                void downloadDirect(data.name);
+              if (data?.from === "remote") {
+                const names = Array.isArray(data.names) ? data.names : data.name ? [data.name] : [];
+                if (names.length > 0) void downloadDirect(names);
               }
             } catch {}
           }}
@@ -715,7 +773,7 @@ export function SftpPanel({
                   </tr>
                 ) : (
                   sortedLocalItems.map((it) => {
-                    const isSelected = selectedLocalName === it.name;
+                    const isSelected = selectedLocalNames.includes(it.name);
                     const isDir = it.type === "d";
                     return (
                       <tr
@@ -723,17 +781,31 @@ export function SftpPanel({
                         className={`sftpTableRow ${isSelected ? "selected" : ""}`}
                         draggable={true}
                         onDragStart={(e) => {
+                          const dragNames = selectedLocalNames.includes(it.name) ? selectedLocalNames : [it.name];
                           e.dataTransfer.setData(
                             "application/dmterm-sftp",
-                            JSON.stringify({ from: "local", name: it.name, isDir })
+                            JSON.stringify({ from: "local", name: it.name, names: dragNames, isDir })
                           );
                         }}
-                        onClick={() => setSelectedLocalName(it.name)}
+                        onClick={(e) => {
+                          const { next, nextAnchor } = computeNextSelection(
+                            sortedLocalItems,
+                            selectedLocalNames,
+                            lastLocalAnchorRef.current,
+                            it.name,
+                            e
+                          );
+                          setSelectedLocalNames(next);
+                          lastLocalAnchorRef.current = nextAnchor;
+                        }}
                         onDoubleClick={() => void openLocalItem(it)}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          setSelectedLocalName(it.name);
+                          if (!selectedLocalNames.includes(it.name)) {
+                            setSelectedLocalNames([it.name]);
+                            lastLocalAnchorRef.current = it.name;
+                          }
                         }}
                       >
                         <td style={{ minWidth: 0 }}>
@@ -777,9 +849,13 @@ export function SftpPanel({
                     style={{ fontSize: 11, padding: "3px 10px" }}
                     onClick={() => void uploadDirect()}
                     disabled={!effectiveSession?.host}
-                    title="Загрузить выбранный файл в текущий каталог сервера (или перетащите мышью)"
+                    title="Загрузить выбранные файлы или папки на сервер (или перетащите мышью)"
                   >
-                    <span>➔ Загрузить на сервер</span>
+                    <span>
+                      {selectedLocalNames.length > 1
+                        ? `➔ Загрузить (${selectedLocalNames.length})`
+                        : "➔ Загрузить на сервер"}
+                    </span>
                   </button>
                 </>
               )}
@@ -802,8 +878,9 @@ export function SftpPanel({
               const raw = e.dataTransfer.getData("application/dmterm-sftp");
               if (!raw) return;
               const data = JSON.parse(raw);
-              if (data?.from === "local" && data?.name) {
-                void uploadDirect(data.name);
+              if (data?.from === "local") {
+                const names = Array.isArray(data.names) ? data.names : data.name ? [data.name] : [];
+                if (names.length > 0) void uploadDirect(names);
               }
             } catch {}
           }}
@@ -957,7 +1034,7 @@ export function SftpPanel({
                   </tr>
                 ) : (
                   sortedRemoteItems.map((it) => {
-                    const isSelected = selectedRemoteName === it.name;
+                    const isSelected = selectedRemoteNames.includes(it.name);
                     const isDir = it.type === "d";
                     return (
                       <tr
@@ -965,17 +1042,31 @@ export function SftpPanel({
                         className={`sftpTableRow ${isSelected ? "selected" : ""}`}
                         draggable={true}
                         onDragStart={(e) => {
+                          const dragNames = selectedRemoteNames.includes(it.name) ? selectedRemoteNames : [it.name];
                           e.dataTransfer.setData(
                             "application/dmterm-sftp",
-                            JSON.stringify({ from: "remote", name: it.name, isDir })
+                            JSON.stringify({ from: "remote", name: it.name, names: dragNames, isDir })
                           );
                         }}
-                        onClick={() => setSelectedRemoteName(it.name)}
+                        onClick={(e) => {
+                          const { next, nextAnchor } = computeNextSelection(
+                            sortedRemoteItems,
+                            selectedRemoteNames,
+                            lastRemoteAnchorRef.current,
+                            it.name,
+                            e
+                          );
+                          setSelectedRemoteNames(next);
+                          lastRemoteAnchorRef.current = nextAnchor;
+                        }}
                         onDoubleClick={() => void openRemoteItem(it)}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          setSelectedRemoteName(it.name);
+                          if (!selectedRemoteNames.includes(it.name)) {
+                            setSelectedRemoteNames([it.name]);
+                            lastRemoteAnchorRef.current = it.name;
+                          }
                         }}
                       >
                         <td style={{ minWidth: 0 }}>
@@ -1020,9 +1111,13 @@ export function SftpPanel({
                     style={{ fontSize: 11, padding: "3px 10px" }}
                     onClick={() => void downloadDirect()}
                     disabled={!effectiveSession?.host}
-                    title="Скачать выбранный файл в текущий каталог компьютера (или перетащите мышью)"
+                    title="Скачать выбранные файлы или папки на компьютер (или перетащите мышью)"
                   >
-                    <span>⬅ Скачать на компьютер</span>
+                    <span>
+                      {selectedRemoteNames.length > 1
+                        ? `⬅ Скачать (${selectedRemoteNames.length})`
+                        : "⬅ Скачать на компьютер"}
+                    </span>
                   </button>
                 </>
               )}
