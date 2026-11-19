@@ -2369,12 +2369,12 @@ export function App() {
   }
 
   useEffect(() => {
-    const unsub = window.api.onPtyExit?.(({ id }) => {
+    const unsub = window.api.onPtyExit?.(({ id, connectionLost }) => {
       setTabs((prev) => {
         const tab = prev.find((t) => (t.panes || []).some((p) => p.ptyId === id));
         if (!tab) return prev;
         const exitedPane = (tab.panes || []).find((p) => p.ptyId === id);
-        if (exitedPane?.sessionId && (!exitedPane.kind || exitedPane.kind === "terminal")) {
+        if (connectionLost && exitedPane?.sessionId && (!exitedPane.kind || exitedPane.kind === "terminal")) {
           return prev.map((t) =>
             t.id !== tab.id
               ? t

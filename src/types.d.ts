@@ -73,7 +73,7 @@ declare global {
       ptyResize: (req: { id: string; cols: number; rows: number }) => Promise<void>;
       ptyKill: (req: { id: string }) => Promise<void>;
       onPtyData: (cb: (payload: { id: string; data: string }) => void) => () => void;
-      onPtyExit: (cb: (payload: { id: string }) => void) => () => void;
+      onPtyExit: (cb: (payload: { id: string; exitCode?: number; signal?: number; connectionLost?: boolean }) => void) => () => void;
       onSshAutoPassword: (cb: (payload: { ptyId: string; userHost?: string }) => void) => () => void;
       onAppWarn: (cb: (payload: { kind?: string; message?: string }) => void) => () => void;
       menuPopup: (req: { menuId: "file" | "edit" | "view" | "window" | "help"; x: number; y: number }) => Promise<{ ok: boolean }>;
