@@ -664,8 +664,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       setStatus("connected");
 
-      // If this was a seamless reconnect (status was already "connected") on non-CredSSP server (xrdp), auto-login
-      if (isSeamless && effectivePassword && usedCredSspRef.current === false) {
+      // If this was a seamless reconnect (status was already "connected") on non-CredSSP Linux xrdp with opt-in auto-type
+      if (isSeamless && effectivePassword && session?.rdpAutoTypePassword && usedCredSspRef.current === false) {
         setTimeout(() => {
           autoTypePassword(effectivePassword);
           setTimeout(pingRemoteRepaint, 400);
@@ -960,20 +960,20 @@ function getRdpScancodeForChar(ch: string): { code: number; shift: boolean } | n
     return () => unsub?.();
   }, []);
 
-  // Automatically submit password ONLY into non-CredSSP servers (e.g. Linux xrdp), NEVER into Windows desktops!
+  // Automatically submit password ONLY when explicitly enabled for Linux/xrdp AND server did not use CredSSP/NLA
   useEffect(() => {
     if (status !== "connected") return;
-    if (usedCredSspRef.current !== false) return;
+    if (!session?.rdpAutoTypePassword || usedCredSspRef.current !== false) return;
     const pw = activePasswordRef.current || config.password;
     if (pw) {
       const timer = setTimeout(() => {
-        if (usedCredSspRef.current !== false) return;
+        if (!session?.rdpAutoTypePassword || usedCredSspRef.current !== false) return;
         autoTypePassword(pw);
         setTimeout(pingRemoteRepaint, 400);
       }, 1200);
       return () => clearTimeout(timer);
     }
-  }, [status, autoTypePassword, pingRemoteRepaint, config.password]);
+  }, [status, session?.rdpAutoTypePassword, autoTypePassword, pingRemoteRepaint, config.password]);
 
   const syncClipboardToRemote = useCallback(async (force = false) => {
     if (!sessionRef.current || !clipboardSyncRef.current) return;

@@ -218,6 +218,15 @@ export function SessionSettings({
               <option value="embedded">{t("Всегда встроенный во вкладку (WASM-клиент)", "Always embedded in tab (WASM client)")}</option>
             </select>
           </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 12, cursor: "pointer", userSelect: "none" }}>
+            <input
+              type="checkbox"
+              checked={Boolean(activeSession.rdpAutoTypePassword)}
+              onChange={(e) => updateActive({ rdpAutoTypePassword: e.target.checked })}
+              style={{ width: "auto" }}
+            />
+            <span>{t("Авто-ввод пароля в окно входа (для xrdp / Linux)", "Auto-type password into login screen (for xrdp / Linux)")}</span>
+          </label>
         </div>
       ) : activeSession.kind === "vnc" || activeSession.kind === "spice" ? (
         <div className="card" style={{ marginTop: 10, padding: 10, borderColor: "rgba(255,255,255,0.05)" }}>

@@ -2062,7 +2062,7 @@ ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, ju
         }
       }
     }
-    if (!next.privateKey && !next.keyPassphrase) {
+    if (!next.password && !next.privateKey && !next.keyPassphrase) {
       if (vaultState.sessions?.[sessionId]) delete vaultState.sessions[sessionId];
     } else {
       vaultState.sessions[sessionId] = next;

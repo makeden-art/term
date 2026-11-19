@@ -6140,6 +6140,15 @@ server3-dev;192.168.0.3;SSHShell`}
                           <option value="embedded">{t("Всегда встроенный во вкладку (WASM)", "Always embedded in tab (WASM)")}</option>
                         </select>
                       </div>
+                      <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12, cursor: "pointer", userSelect: "none" }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draft.rdpAutoTypePassword)}
+                          onChange={(e) => setDraft((d) => ({ ...d, rdpAutoTypePassword: e.target.checked }))}
+                          style={{ width: "auto" }}
+                        />
+                        <span>{t("Авто-ввод пароля (для xrdp / Linux)", "Auto-type password (for xrdp / Linux)")}</span>
+                      </label>
                       <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
                         <button className="btn" onClick={addSession}>
                           {t("Добавить", "Add")}
@@ -6700,6 +6709,7 @@ server3-dev;192.168.0.3;SSHShell`}
                                           port: s.port || item.port,
                                           user: s.user || item.user,
                                           domain: (s as any).domain || (item as any).domain,
+                                          password: s.password || item.password,
                                         }
                                       : item
                                   )
