@@ -200,9 +200,10 @@ export function SessionSettings({
             <label>{t("Пароль RDP", "RDP Password")}</label>
             <input
               type="password"
-              value={activeSession.password ?? ""}
+              value={vaultUnlocked ? (activeSession.password ?? "") : ""}
+              disabled={!vaultUnlocked}
               onChange={(e) => updateActive({ password: e.target.value })}
-              placeholder={t("Пароль пользователя Windows", "Windows user password")}
+              placeholder={vaultUnlocked ? t("Пароль пользователя Windows", "Windows user password") : t("Разблокируйте хранилище (Keychain)", "Unlock vault (Keychain)")}
             />
           </div>
           <div className="field" style={{ marginTop: 8 }}>

@@ -403,7 +403,11 @@ function performRDPHandshake(host, port, x224Request, connectTcp) {
 
                         if (!settled) {
                             settled = true;
-                            resolve({ x224Response: Buffer.from(x224Response), certChain, tlsSocket });
+                            const usedCredSsp =
+                                x224Response.length >= 19 &&
+                                x224Response[11] === 0x02 &&
+                                (x224Response.readUInt32LE(15) & 0x02) !== 0;
+                            resolve({ x224Response: Buffer.from(x224Response), certChain, tlsSocket, usedCredSsp });
                         }
                     }
                 );
@@ -564,12 +568,15 @@ function handleConnection(ws, options) {
             console.log(`Connecting to RDP server at ${host}:${port}`);
 
             // Step 3-5: TCP + X.224 + TLS + Certs
-            const { x224Response, certChain, tlsSocket } = await performRDPHandshake(
+            const { x224Response, certChain, tlsSocket, usedCredSsp } = await performRDPHandshake(
                 host,
                 port,
                 request.x224ConnectionRequest,
                 options?.connectTcp
             );
+            try {
+                options?.onNegotiated?.({ proxyId: options?.proxyId, usedCredSsp: Boolean(usedCredSsp) });
+            } catch (_) {}
 
             // Step 6: Build and send RDCleanPath response
             const serverAddr = `${host}:${port}`;
@@ -621,7 +628,7 @@ function startRdpProxy(options) {
 
             wss.on('connection', (ws) => {
                 if (ws._socket) ws._socket.setNoDelay(true);
-                handleConnection(ws, options);
+                handleConnection(ws, { ...(options || {}), proxyId });
             });
 
             rdpProxies.set(proxyId, { wss, onClose: options?.onClose });

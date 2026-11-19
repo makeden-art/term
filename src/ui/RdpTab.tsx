@@ -231,6 +231,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const pressedScancodesRef = useRef<Set<number>>(new Set());
+  const usedCredSspRef = useRef<boolean | null>(null);
 
   const releaseAllPressedKeys = useCallback(() => {
     if (!sessionRef.current || pressedScancodesRef.current.size === 0) {
@@ -493,6 +494,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         throw new Error("RDP Proxy API недоступен в Electron");
       }
 
+      usedCredSspRef.current = null;
       // 1. Start local proxy (tunneling through SSH jump hosts if configured)
       const proxyRes = await api.rdpStartProxy(
         session
@@ -662,8 +664,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
       setStatus("connected");
 
-      // If this was a seamless reconnect (status was already "connected"), explicitly trigger auto-login
-      if (isSeamless && effectivePassword) {
+      // If this was a seamless reconnect (status was already "connected") on non-CredSSP server (xrdp), auto-login
+      if (isSeamless && effectivePassword && usedCredSspRef.current === false) {
         setTimeout(() => {
           autoTypePassword(effectivePassword);
           setTimeout(pingRemoteRepaint, 400);
@@ -948,12 +950,24 @@ function getRdpScancodeForChar(ch: string): { code: number; shift: boolean } | n
     }
   }, [config.password]);
 
-  // Automatically submit password into xrdp login window upon connection
+  useEffect(() => {
+    const api = (window as any).api;
+    if (!api?.onRdpNegotiated) return;
+    const unsub = api.onRdpNegotiated((data: { proxyId?: string; usedCredSsp: boolean }) => {
+      if (data?.proxyId && proxyIdRef.current && data.proxyId !== proxyIdRef.current) return;
+      usedCredSspRef.current = Boolean(data?.usedCredSsp);
+    });
+    return () => unsub?.();
+  }, []);
+
+  // Automatically submit password ONLY into non-CredSSP servers (e.g. Linux xrdp), NEVER into Windows desktops!
   useEffect(() => {
     if (status !== "connected") return;
+    if (usedCredSspRef.current !== false) return;
     const pw = activePasswordRef.current || config.password;
     if (pw) {
       const timer = setTimeout(() => {
+        if (usedCredSspRef.current !== false) return;
         autoTypePassword(pw);
         setTimeout(pingRemoteRepaint, 400);
       }, 1200);

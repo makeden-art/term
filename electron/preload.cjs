@@ -109,6 +109,11 @@ contextBridge.exposeInMainWorld("api", {
   rdpSelectDirectory: () => ipcRenderer.invoke("rdp:selectDirectory"),
   rdpStartProxy: (req) => ipcRenderer.invoke("rdp:startProxy", req),
   rdpStopProxy: (req) => ipcRenderer.invoke("rdp:stopProxy", req),
+  onRdpNegotiated: (cb) => {
+    const listener = (_evt, payload) => cb(payload);
+    ipcRenderer.on("rdp:negotiated", listener);
+    return () => ipcRenderer.removeListener("rdp:negotiated", listener);
+  },
   clipboardReadText: () => ipcRenderer.invoke("clipboard:readText"),
   clipboardWriteText: (text) => ipcRenderer.invoke("clipboard:writeText", text)
 });
