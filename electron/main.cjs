@@ -752,8 +752,11 @@ async function vaultUnlock(masterPassword) {
           vaultState.creds[k] = { userHost: credUh, password: String(sec.password) };
           changed = true;
         }
-        delete sec.password;
-        changed = true;
+        // Keep session-scoped password for non-SSH protocols (RDP/VNC/SPICE) so it never disappears if user/host is edited or empty.
+        if (!s.kind || s.kind === "ssh") {
+          delete sec.password;
+          changed = true;
+        }
       }
 
       if (sec.jumpPassword) {
@@ -3432,15 +3435,21 @@ const { startRdpProxy, stopRdpProxy } = require("./rdpProxy.cjs");
 ipcMain.handle("rdp:openFile", handleOpenRdpFile);
 ipcMain.handle("rdp:openContent", handleOpenRdpContent);
 ipcMain.handle("rdp:launchViewer", handleLaunchRdpViewer);
-ipcMain.handle("rdp:startProxy", async (_evt, req) => {
+ipcMain.handle("rdp:startProxy", async (evt, req) => {
   try {
+    const onNegotiated = ({ proxyId, usedCredSsp }) => {
+      try {
+        evt?.sender?.send("rdp:negotiated", { proxyId, usedCredSsp });
+      } catch (_) {}
+    };
     const rdpSession = req?.session;
     const rawHops = rdpSession ? await collectJumpHops(rdpSession) : [];
     if (rawHops.length === 0) {
-      return await startRdpProxy();
+      return await startRdpProxy({ onNegotiated });
     }
     const jumpClosers = new Set();
     return await startRdpProxy({
+      onNegotiated,
       connectTcp: async (host, port) => {
         const { stream, jumpClient } = await connectJumpHops(
           rawHops,
