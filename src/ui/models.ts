@@ -26,6 +26,7 @@ export type UserIdentity = {
 export type Session = {
   id: string;
   kind?: string;
+  rdpAutoTypePassword?: boolean;
   name: string;
   group?: string;
   subgroup?: string;
