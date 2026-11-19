@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "./models";
 import { useI18n } from "./i18n";
 
@@ -552,7 +552,7 @@ export function SftpPanel({
         const res = await window.api.localDelete({ localPath: fullPath });
         if (res?.ok) {
           setTransferMessage(`Удалено: ${name}`);
-          setSelectedLocalName(null);
+          setSelectedLocalNames([]);
           void refreshLocal(localPath);
         } else {
           setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
@@ -571,7 +571,7 @@ export function SftpPanel({
         });
         if (res?.ok) {
           setTransferMessage(`Удалено на сервере: ${name}`);
-          setSelectedRemoteName(null);
+          setSelectedRemoteNames([]);
           void refreshRemote(remotePath);
         } else {
           setTransferMessage(`Ошибка: ${res?.error || "Не удалось удалить"}`);
