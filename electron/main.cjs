@@ -745,10 +745,11 @@ async function vaultUnlock(masterPassword) {
       if (!s || !sec || typeof sec !== "object") continue;
 
       if (sec.password) {
-        const uh = normalizeUserHost(s.user, s.host);
-        if (uh && allowed.has(uh) && !getCredPassword(uh)) {
-          const k = sha256Hex(uh);
-          vaultState.creds[k] = { userHost: uh, password: String(sec.password) };
+        const rawUh = normalizeUserHost(s.user, s.host);
+        const credUh = resolveVaultCredKey(s, rawUh);
+        if (credUh && (!rawUh || allowed.has(rawUh)) && !getCredPassword(credUh)) {
+          const k = sha256Hex(credUh);
+          vaultState.creds[k] = { userHost: credUh, password: String(sec.password) };
           changed = true;
         }
         delete sec.password;
@@ -2430,9 +2431,10 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.attemptCounts = st.attemptCounts || {};
                 const attempts = st.attemptCounts[sigKey] || 0;
 
-                if (pw && attempts < 2 && lastSig !== sig) {
+                if (pw && attempts < 1 && lastSig !== sig) {
                   st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
                   st.attemptCounts[sigKey] = attempts + 1;
+                  st.lastAutoCredUserHost = userHost;
                   st.awaitingPw = false;
                   st.pwBuf = "";
                   st.currentUserHost = "";
@@ -2448,8 +2450,14 @@ ipcMain.handle("pty:start", async (_evt, req) => {
               }
             }
 
-            // If auth failed, allow retry on next fresh prompt.
+            // If auth failed, clear stale auto-typed cred so user can enter the right password and save it.
             if (/permission denied/i.test(text)) {
+              if (st.lastAutoCredUserHost) {
+                try {
+                  setCredPassword(st.lastAutoCredUserHost, "");
+                } catch {}
+                st.lastAutoCredUserHost = "";
+              }
               st.lastPromptSigByKind = {};
               st.currentUserHost = "";
               st.awaitingPw = false;
