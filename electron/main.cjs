@@ -2950,6 +2950,45 @@ ipcMain.handle("sftp:cancelUpload", async (_evt, { uploadId }) => {
   return { ok: true };
 });
 
+async function collectLocalFilesRecursive(rootDir, relPrefix = "") {
+  const entries = await fs.readdir(rootDir, { withFileTypes: true });
+  const files = [];
+  const dirs = [];
+  for (const ent of entries) {
+    const abs = path.join(rootDir, ent.name);
+    const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+    if (ent.isDirectory()) {
+      dirs.push(rel);
+      const sub = await collectLocalFilesRecursive(abs, rel);
+      dirs.push(...sub.dirs);
+      files.push(...sub.files);
+    } else if (ent.isFile()) {
+      files.push({ abs, rel });
+    }
+  }
+  return { files, dirs };
+}
+
+async function collectRemoteFilesRecursive(sftp, rootRemoteDir, relPrefix = "") {
+  const entries = await sftp.list(rootRemoteDir);
+  const files = [];
+  const dirs = [];
+  for (const ent of entries) {
+    if (!ent.name || ent.name === "." || ent.name === "..") continue;
+    const remoteChild = rootRemoteDir.endsWith("/") ? `${rootRemoteDir}${ent.name}` : `${rootRemoteDir}/${ent.name}`;
+    const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+    if (ent.type === "d") {
+      dirs.push(rel);
+      const sub = await collectRemoteFilesRecursive(sftp, remoteChild, rel);
+      dirs.push(...sub.dirs);
+      files.push(...sub.files);
+    } else {
+      files.push({ remote: remoteChild, rel });
+    }
+  }
+  return { files, dirs };
+}
+
 ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localDestDir, filename, downloadId }) => {
   const sftp = new SftpClient();
   /** @type {import("ssh2").Client | null} */
@@ -2965,12 +3004,11 @@ ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localD
     rec.jumpClient = jumpClient;
     await sftp.connect(bundle.connectCfg);
 
-    let lastTime = Date.now();
-    let lastBytes = 0;
-    let speedBytesPerSec = 0;
-
-    await sftp.fastGet(remotePath, dest, {
-      step: (transferred, chunk, total) => {
+    const makeStep = (label) => {
+      let lastTime = Date.now();
+      let lastBytes = 0;
+      let speedBytesPerSec = 0;
+      return (transferred, _chunk, total) => {
         if (rec.aborted) {
           throw new Error("download_cancelled");
         }
@@ -2988,7 +3026,7 @@ ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localD
           for (const w of BrowserWindow.getAllWindows()) {
             w.webContents.send("sftp:downloadProgress", {
               downloadId: id,
-              filename,
+              filename: label,
               transferred,
               total,
               percent,
@@ -2997,8 +3035,26 @@ ipcMain.handle("sftp:downloadDirect", async (_evt, { session, remotePath, localD
             });
           }
         }
+      };
+    };
+
+    const remoteStat = await sftp.stat(remotePath);
+    if (remoteStat?.isDirectory) {
+      await fs.mkdir(dest, { recursive: true });
+      const { files, dirs } = await collectRemoteFilesRecursive(sftp, remotePath);
+      for (const d of dirs) {
+        if (rec.aborted) throw new Error("download_cancelled");
+        await fs.mkdir(path.join(dest, ...d.split("/")), { recursive: true });
       }
-    });
+      for (const f of files) {
+        if (rec.aborted) throw new Error("download_cancelled");
+        const localFile = path.join(dest, ...f.rel.split("/"));
+        await fs.mkdir(path.dirname(localFile), { recursive: true });
+        await sftp.fastGet(f.remote, localFile, { step: makeStep(`${filename}/${f.rel}`) });
+      }
+    } else {
+      await sftp.fastGet(remotePath, dest, { step: makeStep(filename) });
+    }
 
     return { ok: true, path: dest, downloadId: id };
   } catch (e) {
@@ -3038,12 +3094,11 @@ ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remot
     rec.jumpClient = jumpClient;
     await sftp.connect(bundle.connectCfg);
 
-    let lastTime = Date.now();
-    let lastBytes = 0;
-    let speedBytesPerSec = 0;
-
-    await sftp.fastPut(localFilePath, target, {
-      step: (transferred, chunk, total) => {
+    const makeStep = (label) => {
+      let lastTime = Date.now();
+      let lastBytes = 0;
+      let speedBytesPerSec = 0;
+      return (transferred, _chunk, total) => {
         if (rec.aborted) {
           throw new Error("upload_cancelled");
         }
@@ -3061,7 +3116,7 @@ ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remot
           for (const w of BrowserWindow.getAllWindows()) {
             w.webContents.send("sftp:uploadProgress", {
               uploadId: id,
-              filename: base,
+              filename: label,
               transferred,
               total,
               percent,
@@ -3070,8 +3125,29 @@ ipcMain.handle("sftp:uploadDirect", async (_evt, { session, localFilePath, remot
             });
           }
         }
+      };
+    };
+
+    const localStat = await fs.stat(localFilePath);
+    if (localStat.isDirectory()) {
+      await sftp.mkdir(target, true);
+      const { files, dirs } = await collectLocalFilesRecursive(localFilePath);
+      for (const d of dirs) {
+        if (rec.aborted) throw new Error("upload_cancelled");
+        await sftp.mkdir(`${target}/${d}`, true);
       }
-    });
+      for (const f of files) {
+        if (rec.aborted) throw new Error("upload_cancelled");
+        const remoteFile = `${target}/${f.rel}`;
+        const remoteParent = remoteFile.slice(0, remoteFile.lastIndexOf("/"));
+        if (remoteParent) {
+          await sftp.mkdir(remoteParent, true).catch(() => {});
+        }
+        await sftp.fastPut(f.abs, remoteFile, { step: makeStep(`${base}/${f.rel}`) });
+      }
+    } else {
+      await sftp.fastPut(localFilePath, target, { step: makeStep(base) });
+    }
 
     return { ok: true, remotePath: target, uploadId: id };
   } catch (e) {
