@@ -322,11 +322,22 @@ async function saveEncryptedSessionLog(logData) {
   }
 }
 
-function teardownPty(id) {
+const ptyLastTail = new Map();
+
+function teardownPty(id, exitCode, signal) {
   const existed = ptys.has(id);
+  const sess = ptySession.get(id);
+  const tail = ptyLastTail.get(id) || "";
+  ptyLastTail.delete(id);
   ptys.delete(id);
   ptyAuto.delete(id);
   ptySession.delete(id);
+
+  const isSshDrop =
+    Boolean(sess?.kind === "ssh" || sess?.id) &&
+    (exitCode === 255 ||
+      Boolean(signal) ||
+      /closed by remote host|broken pipe|connection reset|timed out|client_loop:\s*send disconnect|network error|software caused connection abort/i.test(tail));
 
   const al = ptyLogs.get(id);
   if (al) {
@@ -354,7 +365,7 @@ function teardownPty(id) {
 
   if (!existed) return;
   for (const w of BrowserWindow.getAllWindows()) {
-    w.webContents.send("pty:exit", { id });
+    w.webContents.send("pty:exit", { id, exitCode, signal, connectionLost: isSshDrop });
   }
 }
 
@@ -2453,9 +2464,12 @@ ipcMain.handle("pty:start", async (_evt, req) => {
       }
     } catch {}
 
-    // Surface tmux fallback hint as a toast.
+    // Surface tmux fallback hint as a toast and track tail for disconnect detection.
     try {
       const txt = String(data || "");
+      const prevTail = ptyLastTail.get(id) || "";
+      const nextTail = (prevTail + txt).slice(-512);
+      ptyLastTail.set(id, nextTail);
       if (txt.includes("DMTerm: tmux not installed on this host")) {
         for (const w of BrowserWindow.getAllWindows()) {
           w.webContents.send("app:warn", { kind: "tmux", message: "tmux не установлен на целевом хосте (apt install tmux)" });
@@ -2467,8 +2481,8 @@ ipcMain.handle("pty:start", async (_evt, req) => {
       w.webContents.send("pty:data", { id, data });
     }
   });
-  p.onExit(() => {
-    teardownPty(id);
+  p.onExit((ev) => {
+    teardownPty(id, ev?.exitCode, ev?.signal);
   });
 
   dmtermPerfLog(
