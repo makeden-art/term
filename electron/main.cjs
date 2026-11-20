@@ -1070,9 +1070,9 @@ function parseUserHostFromPasswordPrompt(buf) {
   const lines = text.split(/\r?\n/);
   const ln = String(lines[lines.length - 1] || "").trim();
   if (!ln.endsWith(":")) return "";
-  // Strict OpenSSH password prompt matching (supports domain usernames containing '@', e.g. admin@domain@host):
-  // e.g. "root@192.168.1.1's password:", "(admin@domain@host) Password:", "root@server's пароль:"
-  const m = ln.match(/(?:^|\(|\s)([^\s@()':]+(?:@[^\s@()':]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
+  // Strict OpenSSH password prompt matching (supports domain usernames containing '@' and banners glued with '.' before username):
+  // e.g. "root@192.168.1.1's password:", "(admin@domain@host) Password:", "логируются.t1-alesnikov@crocs-t-ias's password:"
+  const m = ln.match(/(?:^|[\s(\[\],;!?:]|[^\x00-\x7F]+\.?)([a-zA-Z0-9_\-]+(?:[.\-][a-zA-Z0-9_\-]+)*(?:@[a-zA-Z0-9_\-\.]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
   if (m) {
     return normalizeUserHost(m[1], m[2]);
   }
@@ -2369,12 +2369,7 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.currentUserHost = "";
                 st.buf = "";
                 ptyAuto.set(id, st);
-                setTimeout(() => {
-                  const cur = ptyAuto.get(id);
-                  if (ptys.get(id) !== p || cur?.authComplete) return;
-                  if (!/(?:passphrase|пароль для ключа)[^:\r\n]*:\s*$/i.test(promptLineForSig(cur?.buf || ""))) return;
-                  try { p.write(`${passphrase}\r`); } catch {}
-                }, 120);
+                p.write(`${passphrase}\r`);
                 for (const w of BrowserWindow.getAllWindows()) {
                   w.webContents.send("ssh:autoPassword", { ptyId: id, userHost: rawKeyPath || "key" });
                 }
@@ -2449,12 +2444,7 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                   st.currentUserHost = "";
                   st.buf = "";
                   ptyAuto.set(id, st);
-                  setTimeout(() => {
-                    const cur = ptyAuto.get(id);
-                    if (ptys.get(id) !== p || cur?.authComplete) return;
-                    if (!/(password|пароль)\s*:\s*$/i.test(promptLineForSig(cur?.buf || ""))) return;
-                    try { p.write(`${pw}\r`); } catch {}
-                  }, 120);
+                  p.write(`${pw}\r`);
                   for (const w of BrowserWindow.getAllWindows()) {
                     w.webContents.send("ssh:autoPassword", { ptyId: id, userHost });
                   }

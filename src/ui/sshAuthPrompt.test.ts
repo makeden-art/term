@@ -15,7 +15,7 @@ function parseUserHostFromPasswordPrompt(buf: string) {
   const lines = text.split(/\r?\n/);
   const ln = String(lines[lines.length - 1] || "").trim();
   if (!ln.endsWith(":")) return "";
-  const m = ln.match(/(?:^|\(|\s)([a-zA-Z0-9_\-\.]+)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
+  const m = ln.match(/(?:^|[\s(\[\],;!?:]|[^\x00-\x7F]+\.?)([a-zA-Z0-9_\-]+(?:[.\-][a-zA-Z0-9_\-]+)*(?:@[a-zA-Z0-9_\-\.]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
   if (m) {
     return normalizeUserHost(m[1], m[2]);
   }
@@ -40,6 +40,19 @@ describe("SSH Auto Password Security and Prompt Parsing", () => {
 
   it("matches Russian OpenSSH password prompt", () => {
     expect(parseUserHostFromPasswordPrompt("root@monitoring's пароль:")).toBe("root@monitoring");
+  });
+
+  it("matches SSH prompt glued to Russian banner ending with dot", () => {
+    expect(
+      parseUserHostFromPasswordPrompt(
+        "Внимание: доступ разрешён только авторизованным пользователям. Все действия логируются.t1-alesnikov@crocs-t-ias's password:"
+      )
+    ).toBe("t1-alesnikov@crocs-t-ias");
+    expect(
+      parseUserHostFromPasswordPrompt(
+        "admin@aldpilot.ovbport.net@dc01.aldpilot.ovbport.net's password:"
+      )
+    ).toBe("admin@aldpilot.ovbport.net@dc01.aldpilot.ovbport.net");
   });
 
   it("NEVER matches when terminal is at bash prompt even if previous lines had password", () => {
