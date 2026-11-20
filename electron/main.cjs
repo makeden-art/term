@@ -263,7 +263,8 @@ function stripAnsi(str) {
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     // Strip standard 2-char escape sequences
     .replace(/\x1b[@-Z\\-_]/g, "")
-    // Normalize carriage returns
+    // Normalize carriage returns and strip null bytes
+    .replace(/\x00/g, "")
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     // Remove unwanted control characters (except newline \n and tab \t)
@@ -2368,7 +2369,10 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.currentUserHost = "";
                 st.buf = "";
                 ptyAuto.set(id, st);
-                p.write(`${passphrase}\n`);
+                setTimeout(() => {
+                  if (ptys.get(id) !== p) return;
+                  try { p.write(`${passphrase}\r`); } catch {}
+                }, 60);
                 for (const w of BrowserWindow.getAllWindows()) {
                   w.webContents.send("ssh:autoPassword", { ptyId: id, userHost: rawKeyPath || "key" });
                 }
@@ -2443,7 +2447,10 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                   st.currentUserHost = "";
                   st.buf = "";
                   ptyAuto.set(id, st);
-                  p.write(`${pw}\n`);
+                  setTimeout(() => {
+                    if (ptys.get(id) !== p) return;
+                    try { p.write(`${pw}\r`); } catch {}
+                  }, 60);
                   for (const w of BrowserWindow.getAllWindows()) {
                     w.webContents.send("ssh:autoPassword", { ptyId: id, userHost });
                   }
