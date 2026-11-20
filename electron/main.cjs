@@ -2370,9 +2370,11 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.buf = "";
                 ptyAuto.set(id, st);
                 setTimeout(() => {
-                  if (ptys.get(id) !== p) return;
+                  const cur = ptyAuto.get(id);
+                  if (ptys.get(id) !== p || cur?.authComplete) return;
+                  if (!/(?:passphrase|пароль для ключа)[^:\r\n]*:\s*$/i.test(promptLineForSig(cur?.buf || ""))) return;
                   try { p.write(`${passphrase}\r`); } catch {}
-                }, 60);
+                }, 120);
                 for (const w of BrowserWindow.getAllWindows()) {
                   w.webContents.send("ssh:autoPassword", { ptyId: id, userHost: rawKeyPath || "key" });
                 }
@@ -2448,9 +2450,11 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                   st.buf = "";
                   ptyAuto.set(id, st);
                   setTimeout(() => {
-                    if (ptys.get(id) !== p) return;
+                    const cur = ptyAuto.get(id);
+                    if (ptys.get(id) !== p || cur?.authComplete) return;
+                    if (!/(password|пароль)\s*:\s*$/i.test(promptLineForSig(cur?.buf || ""))) return;
                     try { p.write(`${pw}\r`); } catch {}
-                  }, 60);
+                  }, 120);
                   for (const w of BrowserWindow.getAllWindows()) {
                     w.webContents.send("ssh:autoPassword", { ptyId: id, userHost });
                   }
