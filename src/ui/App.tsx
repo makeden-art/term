@@ -2300,7 +2300,8 @@ export function App() {
     if (node.type === "pane") return node.ptyId === oldPtyId ? { ...node, ptyId: newPtyId } : node;
     return {
       ...node,
-      children: node.children.map((c) => replacePaneInTree(c, oldPtyId, newPtyId)!)
+      a: replacePaneInTree(node.a, oldPtyId, newPtyId)!,
+      b: replacePaneInTree(node.b, oldPtyId, newPtyId)!
     };
   }
 
