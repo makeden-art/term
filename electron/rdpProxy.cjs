@@ -2,6 +2,7 @@
 
 const tls = require('tls');
 const net = require('net');
+const { verifyTofuCert } = require('./tlsTrust.cjs');
 
 // ── RDCleanPath ASN.1 DER Constants ──
 const VERSION_1 = 3390; // 3389 + 1
@@ -386,8 +387,14 @@ function performRDPHandshake(host, port, x224Request, connectTcp) {
                         try { tlsSocket.setNoDelay?.(true); } catch (_) {}
                         console.log(`${logPrefix} ✓ TLS handshake completed`);
 
-                        // Step 5: Extract server certificates
+                        // Step 5: Extract server certificates and enforce TOFU pinning
                         const peerCert = tlsSocket.getPeerCertificate(true);
+                        const trust = verifyTofuCert(`rdp:${host}:${port}`, peerCert);
+                        if (!trust.ok && trust.status === 'mismatch') {
+                            try { tlsSocket.destroy(); } catch (_) {}
+                            fail(new Error(`RDP TLS certificate mismatch for ${host}:${port} (possible MITM). Expected ${trust.expected}, got ${trust.actual}`));
+                            return;
+                        }
                         const certChain = extractCertChain(peerCert);
                         console.log(`${logPrefix} ✓ Extracted ${certChain.length} certificate(s)`);
 
@@ -619,6 +626,7 @@ const rdpProxies = new Map();
 function startRdpProxy(options) {
     return new Promise((resolve, reject) => {
         let resolved = false;
+        const token = crypto.randomBytes(16).toString('hex');
         const wss = new WebSocketServer({ port: 0, host: '127.0.0.1', perMessageDeflate: false });
 
         wss.on('listening', () => {
@@ -626,7 +634,17 @@ function startRdpProxy(options) {
             const wsPort = typeof address === 'object' && address ? address.port : 0;
             const proxyId = crypto.randomUUID();
 
-            wss.on('connection', (ws) => {
+            wss.on('connection', (ws, req) => {
+                try {
+                    const reqUrl = new URL(req?.url || '/', `http://127.0.0.1:${wsPort}`);
+                    if (reqUrl.searchParams.get('token') !== token) {
+                        ws.close(1008, 'Unauthorized');
+                        return;
+                    }
+                } catch {
+                    ws.close(1008, 'Invalid Request');
+                    return;
+                }
                 if (ws._socket) ws._socket.setNoDelay(true);
                 handleConnection(ws, { ...(options || {}), proxyId });
             });
@@ -637,7 +655,8 @@ function startRdpProxy(options) {
                 ok: true,
                 proxyId,
                 wsPort,
-                proxyUrl: `ws://127.0.0.1:${wsPort}`
+                token,
+                proxyUrl: `ws://127.0.0.1:${wsPort}?token=${token}`
             });
         });
 

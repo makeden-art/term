@@ -3,7 +3,7 @@ const fs = require("fs").promises;
 const fsSync = require("fs");
 const path = require("path");
 const os = require("os");
-const { spawn, execSync } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 
 function parseRdpConfig(raw) {
   if (!raw || typeof raw !== "string") {
@@ -130,8 +130,10 @@ function findRdpExecutable() {
       if (path.isAbsolute(cmd)) {
         if (fsSync.existsSync(cmd)) return cmd;
       } else {
-        const checkCmd = isWin ? `where "${cmd}"` : `which "${cmd}"`;
-        const out = execSync(checkCmd, { stdio: ["ignore", "pipe", "ignore"] })
+        const out = execFileSync(isWin ? "where" : "which", [cmd], {
+          stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true
+        })
           .toString()
           .trim()
           .split(/\r?\n/)[0];
@@ -176,7 +178,10 @@ function launchRdpViewer(filePath, config = {}) {
           try {
             const userArg = config.domain ? `${config.domain}\\${config.user}` : config.user;
             const targetHost = String(config.host || "").replace(/.*@/, "");
-            execSync(`cmdkey /generic:TERMSRV/${targetHost} /user:"${userArg}" /pass:"${config.password}"`, { stdio: "ignore" });
+            execFileSync("cmdkey", [`/generic:TERMSRV/${targetHost}`, `/user:${userArg}`, `/pass:${config.password}`], {
+              stdio: "ignore",
+              windowsHide: true
+            });
           } catch (_) {}
         }
       } else {
@@ -189,8 +194,10 @@ function launchRdpViewer(filePath, config = {}) {
             for (const ch of letters) {
               if (!fsSync.existsSync(`${ch}:\\`)) {
                 try {
-                  try { execSync(`subst ${ch}: /d`, { stdio: "ignore" }); } catch (_) {}
-                  execSync(`subst ${ch}: "${cleanPath}"`, { stdio: "ignore" });
+                  try {
+                    execFileSync("subst", [`${ch}:`, "/d"], { stdio: "ignore", windowsHide: true });
+                  } catch (_) {}
+                  execFileSync("subst", [`${ch}:`, cleanPath], { stdio: "ignore", windowsHide: true });
                   redirectedDriveLetter = `${ch}:`;
                   break;
                 } catch (_) {}
@@ -205,7 +212,10 @@ function launchRdpViewer(filePath, config = {}) {
         if (config.user && config.password) {
           try {
             const userArg = config.domain ? `${config.domain}\\${config.user}` : config.user;
-            execSync(`cmdkey /generic:TERMSRV/${targetHost} /user:"${userArg}" /pass:"${config.password}"`, { stdio: "ignore" });
+            execFileSync("cmdkey", [`/generic:TERMSRV/${targetHost}`, `/user:${userArg}`, `/pass:${config.password}`], {
+              stdio: "ignore",
+              windowsHide: true
+            });
           } catch (_) {}
         }
 
@@ -233,14 +243,14 @@ function launchRdpViewer(filePath, config = {}) {
         args = [tmpRdp];
       }
     } else {
-      // FreeRDP on Linux
+      // FreeRDP on Linux: pass password via stdin (/from-stdin) so it is never visible in ps/cmdline
       args = [`/v:${config.host}:${config.port || 3389}`];
       if (config.user) args.push(`/u:${config.user}`);
       if (config.domain) args.push(`/d:${config.domain}`);
-      if (config.password) args.push(`/p:${config.password}`);
+      if (config.password) args.push("/from-stdin");
       args.push("/dynamic-resolution");
       args.push("+clipboard");
-      args.push("/cert:ignore");
+      args.push("/cert:tofu");
       if (config.title) args.push(`/t:${config.title}`);
       if (config.fullscreen) args.push("/f");
       if (config.sharedFolder) {
@@ -252,13 +262,20 @@ function launchRdpViewer(filePath, config = {}) {
       }
     }
 
+    const hasStdinPassword = !isWin && Boolean(config.password);
     const child = spawn(execPath, args, {
       detached: true,
-      stdio: "ignore"
+      stdio: [hasStdinPassword ? "pipe" : "ignore", "ignore", "ignore"]
     });
+    if (hasStdinPassword && child.stdin) {
+      try {
+        child.stdin.write(`${String(config.password)}\n`);
+        child.stdin.end();
+      } catch (_) {}
+    }
     child.unref();
 
-    return { launched: true, command: `${execPath} ${args.join(" ")}` };
+    return { launched: true, command: execPath };
   } catch (err) {
     return { launched: false, error: String(err?.message || err) };
   }

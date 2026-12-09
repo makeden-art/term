@@ -2,6 +2,7 @@ const net = require("net");
 const tls = require("tls");
 const { WebSocketServer } = require("ws");
 const crypto = require("crypto");
+const { verifyTofuCert } = require("./tlsTrust.cjs");
 
 const proxies = new Map();
 
@@ -133,12 +134,19 @@ async function createSpiceTargetSocket(options) {
 
       return new Promise((resolve, reject) => {
         const formattedCa = ca ? ca.replace(/\\n/g, "\n") : undefined;
-        const tlsSocket = tls.connect({
-          socket: rawSocket,
-          rejectUnauthorized: false,
-          checkServerIdentity: () => undefined,
-          ca: formattedCa ? [formattedCa] : undefined
-        });
+        const tlsOpts = formattedCa
+          ? {
+              socket: rawSocket,
+              rejectUnauthorized: true,
+              ca: [formattedCa],
+              ...(hostSubject ? { checkServerIdentity: () => undefined } : {})
+            }
+          : {
+              socket: rawSocket,
+              rejectUnauthorized: false,
+              checkServerIdentity: () => undefined
+            };
+        const tlsSocket = tls.connect(tlsOpts);
 
         const tlsTimer = setTimeout(() => {
           tlsSocket.destroy();
@@ -147,6 +155,17 @@ async function createSpiceTargetSocket(options) {
 
         tlsSocket.once("secureConnect", () => {
           clearTimeout(tlsTimer);
+          if (!formattedCa) {
+            const trust = verifyTofuCert(
+              `spice:${host || "127.0.0.1"}:${effectiveTargetPort || 5900}`,
+              tlsSocket.getPeerCertificate(true)
+            );
+            if (!trust.ok && trust.status === "mismatch") {
+              try { tlsSocket.destroy(); } catch {}
+              reject(new Error(`SPICE TLS certificate mismatch for ${host}:${effectiveTargetPort} (possible MITM)`));
+              return;
+            }
+          }
           try {
             tlsSocket.setNoDelay(true);
             tlsSocket.setKeepAlive(true, 10000);
@@ -170,19 +189,38 @@ async function createSpiceTargetSocket(options) {
   if (tlsPort) {
     return new Promise((resolve, reject) => {
       const formattedCa = ca ? ca.replace(/\\n/g, "\n") : undefined;
-      const tlsSocket = tls.connect({
-        host: host || "127.0.0.1",
-        port: Number(tlsPort),
-        rejectUnauthorized: false,
-        checkServerIdentity: () => undefined,
-        ca: formattedCa ? [formattedCa] : undefined
-      });
+      const tlsOpts = formattedCa
+        ? {
+            host: host || "127.0.0.1",
+            port: Number(tlsPort),
+            rejectUnauthorized: true,
+            ca: [formattedCa],
+            ...(hostSubject ? { checkServerIdentity: () => undefined } : {})
+          }
+        : {
+            host: host || "127.0.0.1",
+            port: Number(tlsPort),
+            rejectUnauthorized: false,
+            checkServerIdentity: () => undefined
+          };
+      const tlsSocket = tls.connect(tlsOpts);
       const timer = setTimeout(() => {
         tlsSocket.destroy();
         reject(new Error(`Timeout connecting to ${host}:${tlsPort} (10s)`));
       }, 10000);
       tlsSocket.once("secureConnect", () => {
         clearTimeout(timer);
+        if (!formattedCa) {
+          const trust = verifyTofuCert(
+            `spice:${host || "127.0.0.1"}:${Number(tlsPort)}`,
+            tlsSocket.getPeerCertificate(true)
+          );
+          if (!trust.ok && trust.status === "mismatch") {
+            try { tlsSocket.destroy(); } catch {}
+            reject(new Error(`SPICE TLS certificate mismatch for ${host}:${tlsPort} (possible MITM)`));
+            return;
+          }
+        }
         try {
           tlsSocket.setNoDelay(true);
           tlsSocket.setKeepAlive(true, 10000);

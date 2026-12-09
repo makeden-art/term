@@ -26,6 +26,7 @@ try {
 const SftpClient = require("ssh2-sftp-client");
 const { Client: SshClient } = require("ssh2");
 const { parseOpenSshConfigForImport } = require("./parse-openssh-config.cjs");
+const { verifySshHostKey } = require("./tlsTrust.cjs");
 const { performance: perfHooksNow } = require("perf_hooks");
 
 function dmtermPerfEnvOn() {
@@ -305,10 +306,51 @@ function getSessionLogsDir() {
   return p;
 }
 
+let cachedFallbackLogKey = null;
+
 function getLogEncryptionKey() {
   if (vaultState.key) return vaultState.key;
-  const seed = path.join(app.getPath("userData"), "dmterm_log_secret_v1");
-  return crypto.createHash("sha256").update(seed).digest();
+  if (cachedFallbackLogKey) return cachedFallbackLogKey;
+
+  const userDataDir = app.getPath("userData");
+  const keyFile = path.join(userDataDir, "dmterm_log_key.bin");
+  try {
+    if (fsSync.existsSync(keyFile)) {
+      const rawBuf = fsSync.readFileSync(keyFile);
+      let hex = "";
+      if (safeStorage?.isEncryptionAvailable?.()) {
+        try {
+          hex = safeStorage.decryptString(rawBuf).trim();
+        } catch {
+          hex = rawBuf.toString("utf8").trim();
+        }
+      } else {
+        hex = rawBuf.toString("utf8").trim();
+      }
+      if (/^[0-9a-f]{64}$/i.test(hex)) {
+        cachedFallbackLogKey = Buffer.from(hex, "hex");
+        return cachedFallbackLogKey;
+      }
+    }
+  } catch {
+    /* regenerate on unreadable key file */
+  }
+
+  const key = crypto.randomBytes(32);
+  const hex = key.toString("hex");
+  try {
+    fsSync.mkdirSync(userDataDir, { recursive: true });
+    if (safeStorage?.isEncryptionAvailable?.()) {
+      const encryptedBuf = safeStorage.encryptString(hex);
+      fsSync.writeFileSync(keyFile, encryptedBuf, { mode: 0o600 });
+    } else {
+      fsSync.writeFileSync(keyFile, hex, { encoding: "utf8", mode: 0o600 });
+    }
+  } catch {
+    /* keep key cached in memory even if disk write fails */
+  }
+  cachedFallbackLogKey = key;
+  return cachedFallbackLogKey;
 }
 
 async function saveEncryptedSessionLog(logData) {
@@ -1168,7 +1210,8 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true
     }
   });
 
@@ -2674,7 +2717,8 @@ async function connectJumpHops(rawHops, targetHost, targetPort, defaultUser = ""
         host: hop.host,
         port: hop.port,
         username: hop.user || String(defaultUser || "").trim(),
-        readyTimeout: 45000
+        readyTimeout: 45000,
+        hostVerifier: (keyBuf) => verifySshHostKey(hop.host, hop.port, keyBuf).ok
       };
 
       if (hop.identityFile) {
@@ -2747,6 +2791,7 @@ async function buildSftpConnectBundle(session) {
       connectCfg: {
         host: targetHost,
         port: targetPort,
+        hostVerifier: (keyBuf) => verifySshHostKey(targetHost, targetPort, keyBuf).ok,
         ...targetAuth
       },
       jumpClient: null
@@ -2754,7 +2799,14 @@ async function buildSftpConnectBundle(session) {
   }
 
   const { stream, jumpClient } = await connectJumpHops(rawHops, targetHost, targetPort, session.user, "SFTP");
-  return { connectCfg: { sock: stream, ...targetAuth }, jumpClient };
+  return {
+    connectCfg: {
+      sock: stream,
+      hostVerifier: (keyBuf) => verifySshHostKey(targetHost, targetPort, keyBuf).ok,
+      ...targetAuth
+    },
+    jumpClient
+  };
 }
 
 ipcMain.handle("sftp:list", async (_evt, { session, remotePath }) => {
@@ -3314,8 +3366,15 @@ ipcMain.handle("logs:list", async (_evt, req) => {
 ipcMain.handle("logs:read", async (_evt, { logId }) => {
   try {
     if (!logId) return { ok: false, error: "Missing logId" };
-    const logsDir = getSessionLogsDir();
-    const filePath = path.join(logsDir, `${logId}.dmterm_log`);
+    const logsDir = path.resolve(getSessionLogsDir());
+    const cleanId = path.basename(String(logId || ""));
+    if (!cleanId || cleanId !== String(logId) || cleanId.includes("..")) {
+      return { ok: false, error: "Invalid logId" };
+    }
+    const filePath = path.resolve(logsDir, `${cleanId}.dmterm_log`);
+    if (!filePath.startsWith(logsDir + path.sep)) {
+      return { ok: false, error: "Invalid logId" };
+    }
     const key = getLogEncryptionKey();
     const raw = await fs.readFile(filePath, "utf8");
     const encrypted = JSON.parse(raw);

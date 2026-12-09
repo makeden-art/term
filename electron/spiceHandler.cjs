@@ -3,7 +3,7 @@ const fs = require("fs").promises;
 const fsSync = require("fs");
 const path = require("path");
 const os = require("os");
-const { spawn, execSync } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 
 function parseVirtViewerConfig(raw) {
   if (!raw || typeof raw !== "string") {
@@ -107,8 +107,13 @@ function findRemoteViewerExecutable() {
       if (path.isAbsolute(cmd)) {
         if (fsSync.existsSync(cmd)) return cmd;
       } else {
-        const checkCmd = isWin ? `where "${cmd}"` : `which "${cmd}"`;
-        const out = execSync(checkCmd, { stdio: ["ignore", "pipe", "ignore"] }).toString().trim().split(/\r?\n/)[0];
+        const out = execFileSync(isWin ? "where" : "which", [cmd], {
+          stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true
+        })
+          .toString()
+          .trim()
+          .split(/\r?\n/)[0];
         if (out && fsSync.existsSync(out)) return out;
       }
     } catch {}
