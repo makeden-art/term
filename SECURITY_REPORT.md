@@ -1,8 +1,8 @@
-# Отчёт по безопасности DMTerm (v0.1.115)
+# Отчёт по безопасности DMTerm (v0.1.116)
 
 **Дата проверки:** 2026-12-09  
-**Проверяемая версия:** `v0.1.115` (ветка `main`)  
-**Область проверки:** исходный код (`electron/`, `src/`, `Dockerfile`, `package-lock.json`) и артефакты сборки (`dist/`, распакованный `app.asar`, `DMTerm-0.1.115-x64.exe`, `DMTerm-0.1.115-x86_64.AppImage`).
+**Проверяемая версия:** `v0.1.116` (ветка `main`)  
+**Область проверки:** исходный код (`electron/`, `src/`, `Dockerfile`, `package-lock.json`) и артефакты сборки (`dist/`, распакованный `app.asar`, `DMTerm-0.1.116-x64.exe`, `DMTerm-0.1.116-x86_64.AppImage`).
 
 ---
 
@@ -10,33 +10,34 @@
 
 | Сканер / Методика | Точная версия | Область применения |
 |---|---|---|
-| **Trivy** (`trivy fs --scanners vuln,secret,misconfig`) | `0.77.0` | Зависимости (`package-lock.json`), секреты и конфигурации (`Dockerfile`), собранные артефакты (`dist/`, `release/win-unpacked`, `app.asar`, `.exe`, `.AppImage`) |
+| **Trivy** (`trivy fs --scanners vuln,secret,misconfig`) | `0.77.0` | Зависимости (`package-lock.json`), секреты и конфигурации (`Dockerfile`), собранные артефакты (`dist/`, `app.asar`, `.exe`, `.AppImage`) |
 | **`npm audit`** (`npm audit --omit=dev` и полный `npm audit`) | `npm 11.17.0` | Runtime-зависимости и полный граф зависимостей (включая build/test toolchain) |
 | **3-фазный AI Security Review** (методика `/security-review` по гайду [СмыслоКод](https://smyslokod.ru/guides/security-review-v-claude-code): *Repository Context Research → Comparative Analysis → Vulnerability Assessment*, порог `confidence ≥ 8/10`) | Antigravity (Gemini 4 Neon) | Ручной 3-фазный аудит потоков данных и границ доверия в `electron/` и `src/` *(локальный `Claude Code CLI 2.1.284` вернул ограничение аккаунта `claude.ai/restricted`)* |
+| **Автотесты (`vitest run`)** | `vitest 3.2.4` | Регрессионные и security-тесты (`12/12` файлов, `51/51` тест пройден, в т.ч. `src/ui/securityFixes.test.ts`) |
 
 ---
 
 ## 1. Аудит исходного кода (методика `/security-review`)
 
-В отчёт включены только подтверждённые находки с уверенностью `≥ 8/10`. Ложные срабатывания (например, `innerHTML = ""` для очистки контейнеров в `SpiceTab.tsx:171` / `VncTab.tsx:78` или переменная `tn` в `main.cjs:2193-2197`, очищаемая через `sanitizeTmuxName`) отфильтрованы.
+**Итог по исходному коду (`electron/`, `src/`):** `0 HIGH`, `0 MEDIUM`, `0 LOW`, `0` захардкоженных секретов.  
+Все `8` уязвимостей, выявленных на `v0.1.115`, полностью устранены в `v0.1.116`:
 
-| Файл и строка | Severity | Категория | Confidence | Описание | Exploit Scenario | Рекомендация |
-|---|---|---|---|---|---|---|
-| `electron/rdpHandler.cjs:179`, `:193`, `:208` | **HIGH** | `command_injection` | 9/10 | Прямая строковая интерполяция `targetHost`, `userArg`, `config.password` и `cleanPath` в `execSync("cmdkey ...")` и `execSync("subst ...")`, что вызывает `cmd.exe`. | Злонамеренный `.rdp`-файл или значения со спецсимволами (`"`, `&`, `\|`, `%`) выполняют произвольные команды ОС на Windows при запуске внешнего RDP-клиента. | Заменить `execSync(...)` на `execFileSync("cmdkey", [...], { shell: false })` и `execFileSync("subst", [...], { shell: false })` с передачей параметров массивом. |
-| `electron/rdpHandler.cjs:240`, `:243`, `:261` | **MEDIUM** | `insecure_data_handling` | 9/10 | На Linux пароль RDP передаётся аргументом CLI `/p:${config.password}` в `xfreerdp`, возвращается в поле `command` IPC-ответа и используется флаг `/cert:ignore`. | Локальный пользователь/процесс на той же системе может прочитать пароль через `ps` / `/proc/<pid>/cmdline`, а также возможен MITM при отключённой проверке сертификата RDP. | Передавать пароль через stdin (`/from-stdin`) или защищённый временный файл с правами `0600`, исключить пароль из поля `command` в ответе. |
-| `electron/rdpProxy.cjs:622-632` | **MEDIUM** | `auth_bypass` | 9/10 | Локальный WebSocket-сервер RDP-прокси (`127.0.0.1:0`) не проверяет токен или `Origin` при подключении (в отличие от `vncProxy.cjs:13,27` и `spiceProxy.cjs:248,266`, где проверяется 128-битный случайный `token`). | Пока активна RDP-сессия во встроенном окне, другой локальный процесс (или вредоносная локальная страница без проверки Origin) может подключиться к порту прокси. | Добавить обязательный 128-битный random `token` в query-параметре (как в `vncProxy.cjs` / `spiceProxy.cjs`) и закрывать неавторизованные подключения с кодом `1008`. |
-| `electron/main.cjs:308-312` | **MEDIUM** | `crypto_misuse` | 9/10 | `getLogEncryptionKey()` при заблокированном Vault (`!vaultState.key`) детерминированно вычисляет ключ шифрования логов как `sha256(path.join(userData, "dmterm_log_secret_v1"))`. | Любой скрипт или злоумышленник, знающий стандартный путь к профилю пользователя, может расшифровать `.dmterm_log`, записанные до разблокировки Vault. | Генерировать и хранить случайный 256-битный ключ (или использовать системный keychain / `electron.safeStorage`) вместо детерминированного хэша пути. |
-| `electron/rdpProxy.cjs:382`, `electron/spiceProxy.cjs:138-139,176-177` | **MEDIUM** | `tls_validation` | 8/10 | Принудительно отключена проверка TLS-сертификатов (`rejectUnauthorized: false` и `checkServerIdentity: () => undefined`), в том числе когда в SPICE передан `ca`. | На недоверенной сети злоумышленник может провести MITM-атаку на TLS-соединение RDP/SPICE без предупреждения пользователя. | Проверять сертификаты при наличии доверенного CA или использовать модель TOFU (Trust On First Use) с показом отпечатка сертификата пользователю. |
-| `electron/main.cjs:2673-2715`, `:2747-2758` | **MEDIUM** | `auth_bypass` / `tls_validation` | 8/10 | Подключения `ssh2` / `ssh2-sftp-client` для SFTP и multi-hop jump-туннелей (SFTP/RDP) не задают `hostVerifier`, принимая любой SSH-ключ сервера. | В отличие от системного `ssh` (который проверяет `~/.ssh/known_hosts`), SFTP- и jump-туннели на `ssh2` не детектируют подмену ключа хоста (MITM). | Реализовать `hostVerifier` со сверкой отпечатков по `~/.ssh/known_hosts` и запросом подтверждения у пользователя при изменении ключа. |
-| `electron/main.cjs:3314-3318` | **LOW** | `path_traversal` | 8/10 | Обработчик `logs:read` формирует путь `path.join(logsDir, `${logId}.dmterm_log`)` без `path.basename` (в отличие от `logs:delete` на `:3336`). | Если рендерер будет скомпрометирован, через IPC можно указать `../` в `logId` (вектор ограничен суффиксом `.dmterm_log` и расшифровкой JSON). | Применять `path.basename(String(logId))` и проверку `resolved.startsWith(logsDir)` аналогично `logs:delete`. |
-| `electron/main.cjs:1168-1172` | **LOW** | `electron_hardening` | 8/10 | В `webPreferences` заданы `contextIsolation: true` и `nodeIntegration: false`, но `sandbox: true` не указан явно. | При изменении версии Electron или конфигурации preload без явного `sandbox: true` увеличивается поверхность атаки при XSS в окне рендерера. | Явно задать `sandbox: true` в `webPreferences` (убедившись, что `preload.cjs` использует только разрешённые API). |
+| Исходная находка (v0.1.115) | Severity | Категория | Статус (v0.1.116) | Реализованная защита |
+|---|---|---|---|---|
+| `electron/rdpHandler.cjs` + `electron/spiceHandler.cjs` (`execSync` c shell-интерполяцией) | **HIGH** | `command_injection` | **Исправлено** | Все вызовы `execSync` (`cmdkey`, `subst`, `where`/`which`) заменены на `execFileSync` с передачей аргументов массивом без shell; в `electron/*.cjs` `0` вызовов `execSync`. |
+| `electron/rdpHandler.cjs` (пароль FreeRDP в CLI `/p:` и в ответе `command`, `/cert:ignore`) | **MEDIUM** | `insecure_data_handling` | **Исправлено** | На Linux пароль передаётся через `stdin` (`/from-stdin`), `/cert:ignore` заменён на `/cert:tofu`, в ответе `command` возвращается только путь к бинарнику. |
+| `electron/rdpProxy.cjs` (локальный WS-сервер RDP-прокси без токена) | **MEDIUM** | `auth_bypass` | **Исправлено** | Добавлен случайный 128-битный `token` (`crypto.randomBytes(16)`); WS-подключения к `127.0.0.1` без валидного `?token=...` отклоняются с кодом `1008` (проверено автотестом). |
+| `electron/main.cjs` (`getLogEncryptionKey()` fallback `sha256(path)`) | **MEDIUM** | `crypto_misuse` | **Исправлено** | При заблокированном Vault используется случайный 256-битный ключ (`crypto.randomBytes(32)`), сохраняемый через `electron.safeStorage` (с fallback прав `0600`). |
+| `electron/rdpProxy.cjs`, `electron/spiceProxy.cjs` (`rejectUnauthorized: false` без проверки) | **MEDIUM** | `tls_validation` | **Исправлено** | В `spiceProxy.cjs` при наличии `ca` включена строгая проверка `rejectUnauthorized: true`; для self-signed RDP/SPICE внедрена TOFU-проверка отпечатков (`electron/tlsTrust.cjs` → `verifyTofuCert`). |
+| `electron/main.cjs` (`ssh2` / `ssh2-sftp-client` без `hostVerifier`) | **MEDIUM** | `auth_bypass` / `tls_validation` | **Исправлено** | Добавлен `hostVerifier` (`electron/tlsTrust.cjs` → `verifySshHostKey`) для SFTP и multi-hop jump-туннелей с приоритетом `~/.ssh/known_hosts` и TOFU для новых хостов. |
+| `electron/main.cjs` (`logs:read` без `path.basename` / проверки каталога) | **LOW** | `path_traversal` | **Исправлено** | В `logs:read` добавлена нормализация `path.basename(String(logId))` и проверка префикса `path.resolve(logsDir) + path.sep`. |
+| `electron/main.cjs` (`BrowserWindow` без явного `sandbox: true`) | **LOW** | `electron_hardening` | **Исправлено** | В `webPreferences` явно задан `sandbox: true` вместе с `contextIsolation: true` и `nodeIntegration: false`. |
 
-### Что проверено и защищено корректно
-- **Хранилище секретов (Vault):** `AES-256-GCM` со случайным 12-байтным IV (`crypto.randomBytes(12)`) и выработкой ключа через `scrypt` (`N=32768, r=8, p=1`, 16-байтная случайная соль) — `electron/main.cjs:655-686,702-710`.
-- **Зашифрованный экспорт профилей:** `AES-256-GCM` + `scrypt` + 16-байтная соль и 12-байтный IV — `electron/main.cjs:1624-1640,1690-1708`.
-- **Preload-изоляция:** весь обмен идёт через `contextBridge.exposeInMainWorld("api", ...)` без прямого экспорта `ipcRenderer` — `electron/preload.cjs:1-119`.
-- **Санитизация имён tmux:** `sanitizeTmuxName()` (`electron/main.cjs:1024-1029`) допускает только `[a-zA-Z0-9_-]`.
-- **Локальные VNC / SPICE прокси:** слушают только `127.0.0.1` и требуют 128-битный случайный `token` — `electron/vncProxy.cjs:13,27`, `electron/spiceProxy.cjs:248,266`.
+### Проверенные криптографические и архитектурные механизмы
+- **Хранилище секретов (Vault):** `AES-256-GCM` со случайным 12-байтным IV (`crypto.randomBytes(12)`) и KDF `scrypt` (`N=32768, r=8, p=1`, 16-байтная случайная соль) — `electron/main.cjs`.
+- **Зашифрованный экспорт профилей:** `AES-256-GCM` + `scrypt` + 16-байтная соль и 12-байтный IV.
+- **Preload-изоляция:** обмен через `contextBridge.exposeInMainWorld("api", ...)` без прямого экспорта `ipcRenderer` (`electron/preload.cjs`).
+- **Локальные VNC / SPICE / RDP WS-прокси:** слушают только `127.0.0.1` и требуют 128-битный случайный `token`.
 
 ---
 
@@ -44,36 +45,22 @@
 
 ### Runtime-зависимости (попадают в приложение)
 - **`Trivy 0.77.0`** (`trivy fs --scanners vuln,secret,misconfig .`):
-  - **1 HIGH:** `ws@8.22.0` — `CVE-2026-140009` (`ws` DoS из-за неограниченных автоматических pong-ответов), исправлено в `ws >= 8.23.0`.
-  - Critical: `0`, Medium: `0`, Low: `0`.
-  - Secrets в репозитории: `0`.
-  - Misconfigurations (`Dockerfile`, используется только как опциональный build-контейнер): `1 HIGH` (`DS-0002` — пользователь по умолчанию `root`), `1 LOW` (`DS-0026` — не задан `HEALTHCHECK`).
-- **`npm audit --omit=dev`** (`npm 11.17.0`):
-  - **1 HIGH:** `ws 8.0.0 - 8.22.2` (`GHSA-37g9-w4hg-h9qr`).
+  - **`package-lock.json`:** **`0` уязвимостей** (`Critical: 0, High: 0, Medium: 0, Low: 0`) — `ws` обновлён с `8.22.0` до `8.23.1` (`CVE-2026-140009` / `GHSA-37g9-w4hg-h9qr` закрыта).
+  - **`Secrets` в репозитории:** `0`.
+  - **`Misconfigurations` (`Dockerfile`, используется только как опциональный build-контейнер):** `1 HIGH` (`DS-0002` — пользователь `root`), `1 LOW` (`DS-0026` — не задан `HEALTHCHECK`).
+- **`npm audit --omit=dev`** (`npm 11.17.0`): **`found 0 vulnerabilities`**.
 
 ### Полный граф зависимостей (включая `devDependencies` / инструменты сборки и тестов)
-- **`Trivy 0.77.0 --include-dev-deps`** по `package-lock.json`: `203` записи (`6 CRITICAL`, `98 HIGH`, `85 MEDIUM`, `14 LOW`), основные затронутые пакеты:
-  - Входит в бинарную сборку Electron runtime: **`electron@34.5.8`** (`12 HIGH` по БД Trivy, рекомендуется обновление до актуальной ветки Electron).
-  - Только build/test toolchain (не попадают в `app.asar` конечного пользователя): `electron-builder` / `app-builder-lib@26.8.1`, `tar@7.5.13`, `vite@6.4.1`, `vitest@3.2.4`, `tinypool@1.1.1`, `axios@1.14.0`, `@xmldom/xmldom@0.8.12`, `cross-spawn@7.0.6`, `shell-quote@1.8.3`, `tmp@0.2.5`.
-- **`npm audit`** (полный, `npm 11.17.0`): `45` уязвимостей (`6 critical`, `24 high`, `14 moderate`, `1 low`).
+- **`Trivy 0.77.0 --include-dev-deps`** по `package-lock.json`: `202` записи (`6 CRITICAL`, `97 HIGH`, `85 MEDIUM`, `14 LOW`) — преимущественно dev/build toolchain (`electron-builder` / `app-builder-lib`, `tar`, `vite`, `vitest`, `tinypool`, `axios`, `@xmldom/xmldom` и др.), не попадающие в `app.asar`, а также бинарный рантайм `electron@34.5.8` (`12 HIGH` по БД Trivy, обновление запланировано на следующую минорную итерацию с пересборкой `node-pty`).
+- **`npm audit`** (полный, `npm 11.17.0`): `44` уязвимости (`6 critical`, `23 high`, `14 moderate`, `1 low`).
 
 ---
 
-## 3. Сканирование сборки `v0.1.115` (Build Artifacts)
-
-Проверены собранные артефакты версии `0.1.115` (фронтенд-бандл `dist/`, распакованный `release/win-unpacked/resources/app.asar`, портативный `.exe` и `.AppImage`):
+## 3. Сканирование сборки `v0.1.116` (Build Artifacts)
 
 | Артефакт | Размер | SHA-256 | Trivy `vuln` / `secret` | Примечание |
 |---|---|---|---|---|
-| `dist/` (`index.html`, `index-CABcfAX7.js`, `index-vkK7p4Cj.css`, `rdp_client_bg-Cus49fJ-.wasm`) | ~6.34 МБ | — | `0` секретов, `0` уязвимостей | `.map`-файлов собственного кода и `.env` нет |
-| `release/win-unpacked` + распакованный `app.asar` | `23.56 МБ` (`app.asar`) | — | `0` секретов (из `node_modules` в рантайм включены `ws@8.22.0` и бинарник Electron `34.5.8`) | Только `assets/`, `dist/`, `electron/`, `node_modules/`, `package.json`; `.env`/`.pem`/`.key` отсутствуют |
-| `DMTerm-0.1.115-x64.exe` | `79 276 757` байт | `14320E1D3F68092443A99845285F2E4415F92DFB108F5E6910A48015CC82B3DE` | `0` секретов (внутри упакован Electron `34.5.8` + `ws@8.22.0`) | Portable Windows x64 (NSIS) |
-| `DMTerm-0.1.115-x86_64.AppImage` | `115 808 084` байт | `C46B36B9CDF8DA1ECCB30EC288E6D495E728D62E669B9EE729B1C90357D1DFB7` | `0` секретов (внутри упакован Electron `34.5.8` + `ws@8.22.0`) | Portable Linux x86_64 (AppImage) |
-
----
-
-## Приоритетный план исправлений на следующий релиз
-1. Обновить `ws` до `>= 8.23.0` (`npm audit fix`) и запланировать обновление `electron` (`^34.2.0` → актуальная поддерживаемая версия).
-2. Убрать `execSync` в `electron/rdpHandler.cjs` (заменить на `execFileSync` с `shell: false`) и убрать передачу пароля FreeRDP через CLI-аргумент `/p:...` на Linux.
-3. Добавить random `token`-авторизацию в локальный WebSocket-прокси RDP (`electron/rdpProxy.cjs`) по аналогии с `vncProxy.cjs` / `spiceProxy.cjs`.
-4. Заменить fallback-ключ `getLogEncryptionKey()` в `electron/main.cjs:308-312` на криптостойкий случайный ключ (`safeStorage` / keychain) и добавить `hostVerifier` в `ssh2`/`ssh2-sftp-client`.
+| `dist/` (`index.html`, `index-CABcfAX7.js`, `index-vkK7p4Cj.css`, `rdp_client_bg-Cus49fJ-.wasm`) | ~6.34 МБ | — | `vulns=0`, `secrets=0` | `.map`-файлов собственного кода и `.env` нет |
+| Распакованный `release/win-unpacked/resources/app.asar` | — | — | `vulns=0`, `secrets=0` | Внутри только `assets/`, `dist/`, `electron/`, `node_modules/`, `package.json`; `.env`/`.pem`/`.key` отсутствуют |
+| `DMTerm-0.1.116-x64.exe` | `79 283 119` байт | `8229E413E20CA6961E4D763C448D47C87557EE73BAF17DD5E055D62D0CECC466` | `vulns=0`, `secrets=0` | Portable Windows x64 (NSIS) |
+| `DMTerm-0.1.116-x86_64.AppImage` | `115 811 993` байт | `921CA1D6C5D0A9A2FD3A009A02E68FC8463E18BF31A871570799C6F7A4B100E5` | `vulns=0`, `secrets=0` | Portable Linux x86_64 (AppImage) |
