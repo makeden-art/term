@@ -206,6 +206,45 @@ select option:checked {
   flex-shrink: 0;
 }
 
+.sidebar:not(.compact) > .card.hostGroupsCard {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebar:not(.compact) > .card.hostGroupsCard.collapsed {
+  flex: 0 0 auto;
+}
+
+.sidebar:not(.compact) > .card.newHostCard.expanded {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 55vh;
+  flex: 0 1 auto;
+}
+
+.newHostScrollBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.app.privacyHidden .wsPrivacyTitle,
+.app.privacyHidden .wsPrivacySubtitle,
+.app.privacyHidden .sessionGroupName,
+.app.privacyHidden .sessionItemTitleText,
+.app.privacyHidden .sessionItem .muted,
+.app.privacyHidden .compactGroupLabel,
+.app.privacyHidden .compactSessionTitle {
+  filter: blur(5px);
+  user-select: none;
+  transition: filter 0.15s ease;
+}
+
 .compactSessions {
   display: flex;
   flex-direction: column;

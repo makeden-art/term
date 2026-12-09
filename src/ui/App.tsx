@@ -682,6 +682,32 @@ export function App() {
     localStorage.setItem("dmterm:ui:screenLockMinutes", String(screenLockMinutes));
   }, [screenLockMinutes]);
 
+  const [hostGroupsCollapsed, setHostGroupsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("dmterm:ui:hostGroupsCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("dmterm:ui:hostGroupsCollapsed", hostGroupsCollapsed ? "1" : "0");
+    } catch {}
+  }, [hostGroupsCollapsed]);
+
+  const [hideSensitiveData, setHideSensitiveData] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("dmterm:ui:hideSensitiveData") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("dmterm:ui:hideSensitiveData", hideSensitiveData ? "1" : "0");
+    } catch {}
+  }, [hideSensitiveData]);
+
   const screenLockLastInvokeRef = useRef(0);
   useEffect(() => {
     if (screenLockMinutes <= 0 || !vaultExists) return;
@@ -3817,7 +3843,7 @@ export function App() {
 
   return (
     <div
-      className={`app ${sidebarCollapsed ? "sidebarCollapsed" : ""}`}
+      className={`app ${sidebarCollapsed ? "sidebarCollapsed" : ""} ${hideSensitiveData ? "privacyHidden" : ""}`}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -4087,6 +4113,20 @@ export function App() {
                 }}
               >
                 {t("Таймаут сессии SSH", "SSH session timeout")} (KeepAlive: ${globalServerAliveInterval}{t("с", "s")})…
+              </button>
+              <div className="topMenuSep" />
+              <button
+                className="topMenuItem"
+                onClick={() => {
+                  setTopMenuOpen(null);
+                  setHideSensitiveData((v) => !v);
+                }}
+                title={t(
+                  "Размыть названия рабочих пространств, групп и серверов для демонстрации экрана",
+                  "Blur workspace, group, and server names for screen sharing"
+                )}
+              >
+                {hideSensitiveData ? "✓ " : ""}{t("Скрыть данные", "Hide data")}
               </button>
               <div className="topMenuSep" />
               <button
@@ -5972,15 +6012,56 @@ server3-dev;192.168.0.3;SSHShell`}
               onReorderWorkspaces={handleReorderWorkspaces}
             />
 
-            <FullSessionSidebarTree {...sidebarTreeProps} />
+            <div
+              className={`card row hostGroupsCard ${hostGroupsCollapsed && !searchQuery.trim() ? "collapsed" : ""}`}
+              style={{
+                margin: "0 8px 8px 8px",
+                padding: "8px 10px",
+                minWidth: 0,
+                maxWidth: "calc(100% - 16px)",
+                width: "calc(100% - 16px)",
+                boxSizing: "border-box"
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  cursor: "pointer",
+                  userSelect: "none",
+                  gap: 8,
+                  minWidth: 0,
+                  width: "100%"
+                }}
+                onClick={() => setHostGroupsCollapsed((v) => !v)}
+              >
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0, flex: "1 1 auto", overflow: "hidden" }}>
+                  <span className="icon" style={{ fontSize: 11, flexShrink: 0 }}>
+                    {hostGroupsCollapsed && !searchQuery.trim() ? "▸" : "▾"}
+                  </span>
+                  <span style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    🖥️ {t("Группы Хостов", "Host Groups")}
+                  </span>
+                  <span className="miniBadge" style={{ fontSize: 10, padding: "1px 6px", flexShrink: 0 }}>
+                    {groupForest.length}
+                  </span>
+                </div>
+              </div>
+              {(!hostGroupsCollapsed || searchQuery.trim()) && (
+                <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", marginTop: 6 }}>
+                  <FullSessionSidebarTree {...sidebarTreeProps} />
+                </div>
+              )}
+            </div>
 
-            <div className="card row">
+            <div className={`card row newHostCard ${showNewSession ? "expanded" : ""}`}>
               <button
                 className="iconBtn"
                 onClick={() => setShowNewSession((v) => !v)}
                 title={showNewSession ? t("Свернуть «Новый хост»", "Collapse 'New Host'") : t("Развернуть «Новый хост»", "Expand 'New Host'")}
                 aria-label={showNewSession ? t("Свернуть «Новый хост»", "Collapse 'New Host'") : t("Развернуть «Новый хост»", "Expand 'New Host'")}
-                style={{ justifyContent: "space-between", width: "100%" }}
+                style={{ justifyContent: "space-between", width: "100%", flexShrink: 0 }}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                   <span className="icon">{showNewSession ? "▾" : "▴"}</span>
@@ -5991,7 +6072,7 @@ server3-dev;192.168.0.3;SSHShell`}
               </button>
 
               {showNewSession ? (
-                <div className="row">
+                <div className="row newHostScrollBody">
                   {sessions.some((s) => s.isTemplate) && (
                     <div className="field">
                       <label>{t("По шаблону (опционально)", "From template (optional)")}</label>

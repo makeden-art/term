@@ -282,12 +282,12 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                         }}
                       >
                         <span>🗂️</span>
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <span className="wsPrivacyTitle" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {ws.name}
                         </span>
                       </div>
                       <div
-                        className="muted"
+                        className="muted wsPrivacySubtitle"
                         style={{
                           fontSize: 10,
                           overflow: "hidden",
