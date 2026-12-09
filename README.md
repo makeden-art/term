@@ -139,28 +139,29 @@ npm run pack:win
 
 ---
 
-## Отчёт по безопасности (v0.1.116)
+## Отчёт по безопасности (v0.1.117)
 
 **Дата проверки:** `2026-12-09`  
-**Проверяемая версия:** `v0.1.116`
+**Проверяемая версия:** `v0.1.117`
 
 ### Использованные сканеры и версии
-- **Trivy `0.77.0`** (`trivy fs --scanners vuln,secret,misconfig`) — проверка исходного кода, `package-lock.json`, `Dockerfile`, а также артефактов сборки (`dist/`, распакованный `app.asar`, `DMTerm-0.1.116-x64.exe`, `DMTerm-0.1.116-x86_64.AppImage`).
+- **Trivy `0.77.0`** (`trivy fs --scanners vuln,secret,misconfig`) — проверка исходного кода, `package-lock.json`, `Dockerfile`, а также артефактов сборки (`dist/`, распакованный `app.asar`, `DMTerm-0.1.117-x64.exe`, `DMTerm-0.1.117-x86_64.AppImage`).
 - **`npm audit` (`npm 11.17.0`)** — аудит runtime-зависимостей (`--omit=dev`) и полного дерева зависимостей.
-- **3-фазный AI Security Review по методике `/security-review`** ([СмыслоКод](https://smyslokod.ru/guides/security-review-v-claude-code), порог `confidence ≥ 8/10`) + **Vitest `3.2.4`** (`51/51` тест пройден) — выполнен **Antigravity (Gemini 4 Neon)** *(локальный `Claude Code CLI 2.1.284` был недоступен из-за ограничения аккаунта `claude.ai/restricted`)*.
+- **3-фазный AI Security Review по методике `/security-review`** ([СмыслоКод](https://smyslokod.ru/guides/security-review-v-claude-code), порог `confidence ≥ 8/10`) + **Vitest `5.1.2`** (`51/51` тест) + `smoke:electron` (`Electron 45.6.2`) — выполнен **Antigravity (Gemini 4 Neon)** *(локальный `Claude Code CLI 2.1.284` был недоступен из-за ограничения аккаунта `claude.ai/restricted`)*.
 
 ### Сводка результатов (код + билд)
 
 | Область проверки | Сканер | Результат |
 |---|---|---|
-| **Исходный код (`electron/`, `src/`)** | Методика `/security-review` (3 фазы) + `vitest run` (`51/51`) | **`0 HIGH`, `0 MEDIUM`, `0 LOW`, `0` захардкоженных секретов** *(все 8 находок из `v0.1.115` исправлены: `execFileSync` вместо `execSync`, пароль `xfreerdp` через `stdin`, WS-токен в `rdpProxy`, `safeStorage`-ключ логов, TLS TOFU / CA-проверка, `ssh2` `hostVerifier`, защита `logs:read`, явный `sandbox: true`)* |
-| **Runtime-зависимости** | `Trivy 0.77.0` + `npm audit --omit=dev` (`npm 11.17.0`) | **`0` уязвимостей** (`ws` обновлён до `8.23.1`) |
-| **Полный граф зависимостей (с `devDependencies`)** | `Trivy 0.77.0 --include-dev-deps` / `npm audit` | `Trivy`: `202` записи (`6 Critical`, `97 High`, `85 Medium`, `14 Low`, в т.ч. `electron@34.5.8` `12 High`); `npm audit`: `44` записи (`6 critical`, `23 high`, `14 moderate`, `1 low`) |
-| **Сборка (`dist/`, `app.asar`, `.exe`, `.AppImage`)** | `Trivy 0.77.0` + инспекция `app.asar` | **`0` уязвимостей уровня lockfile/пакетов, `0` утечек секретов и `.map` собственного кода** |
+| **Исходный код (`electron/`, `src/`)** | Методика `/security-review` (3 фазы) + `vitest 5.1.2` (`51/51`) | **`0 HIGH`, `0 MEDIUM`, `0 LOW`, `0` захардкоженных секретов** *(все 8 находок из `v0.1.115` исправлены и покрыты тестами)* |
+| **`Dockerfile`** | `Trivy 0.77.0` (`misconfig`) | **`0` проблем** *(добавлены non-root `USER dmterm` и `HEALTHCHECK`)* |
+| **Runtime-зависимости и Electron** | `Trivy 0.77.0` + `npm audit --omit=dev` (`npm 11.17.0`) | **`0` уязвимостей** (`ws@8.23.1`, `electron@45.6.2` — `0` CVE по Trivy) |
+| **Полный граф с `devDependencies`** | `Trivy 0.77.0 --include-dev-deps` / `npm audit` | `Trivy`: `27` записей (`0 Critical`, `21 High` — только сборочный `tar@7.5.24` в `electron-builder`, `6 Medium`, `0 Low`); `npm audit`: `12` (`0 critical`, `1 high`, `11 moderate` — только цепочка `electron-builder`, в билд не попадает) |
+| **Сборка (`dist/`, `app.asar`, `.exe`, `.AppImage`)** | `Trivy 0.77.0` + инспекция `app.asar` | **`0` уязвимостей, `0` утечек секретов и `.map` собственного кода** |
 
-### Контрольные суммы (SHA-256) релиза `v0.1.116`
-- `DMTerm-0.1.116-x64.exe` (`79 283 119` байт): `8229E413E20CA6961E4D763C448D47C87557EE73BAF17DD5E055D62D0CECC466`
-- `DMTerm-0.1.116-x86_64.AppImage` (`115 811 993` байт): `921CA1D6C5D0A9A2FD3A009A02E68FC8463E18BF31A871570799C6F7A4B100E5`
+### Контрольные суммы (SHA-256) релиза `v0.1.117`
+- `DMTerm-0.1.117-x64.exe` (`114 741 517` байт): `384C047468D3EAABE443B9C273832C670360267C1B94669772D1CF691BC1A159`
+- `DMTerm-0.1.117-x86_64.AppImage` (`133 755 682` байт): `7D1FF8EEA02A717FA4AE2023FA92023676F9B9CE5F31B67AE9B7C5D96507EEAF`
 
 Подробный отчёт с деталями исправлений и проверок см. в [SECURITY_REPORT.md](./SECURITY_REPORT.md).
 

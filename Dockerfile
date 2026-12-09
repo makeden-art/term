@@ -71,4 +71,10 @@ ENV DISPLAY=:99
 ENV ELECTRON_DISABLE_SANDBOX=1
 ENV NODE_ENV=production
 
+# Run as non-root user and expose container healthcheck
+RUN useradd -m -s /bin/bash dmterm && chown -R dmterm:dmterm /app
+USER dmterm
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD curl -fsS http://127.0.0.1:8080/ >/dev/null || exit 1
+
 ENTRYPOINT ["/app/entrypoint.sh"]
