@@ -136,3 +136,31 @@ npm run pack:win
 
 - Передать **`AppImage`** и при необходимости скопировать **`~/.config/DMTerm/`** (там и сессии, и vault).
 - Либо только AppImage и перенести **список хостов** через **«Выгрузить…» / «Загрузить…»** — в файл **не попадают** пароли и ключи; их нужно заново сохранить в vault на новой машине или перенести вместе с каталогом конфигурации.
+
+---
+
+## Отчёт по безопасности (v0.1.115)
+
+**Дата проверки:** `2026-12-09`  
+**Проверяемая версия:** `v0.1.115`
+
+### Использованные сканеры и версии
+- **Trivy `0.77.0`** (`trivy fs --scanners vuln,secret,misconfig`) — проверка исходного кода, `package-lock.json`, `Dockerfile`, а также артефактов сборки (`dist/`, распакованный `app.asar`, `DMTerm-0.1.115-x64.exe`, `DMTerm-0.1.115-x86_64.AppImage`).
+- **`npm audit` (`npm 11.17.0`)** — аудит runtime-зависимостей (`--omit=dev`) и полного дерева зависимостей.
+- **3-фазный AI Security Review по методике `/security-review`** ([СмыслоКод](https://smyslokod.ru/guides/security-review-v-claude-code), порог `confidence ≥ 8/10`) — выполнен **Antigravity (Gemini 4 Neon)** *(локальный `Claude Code CLI 2.1.284` был недоступен из-за ограничения аккаунта `claude.ai/restricted`)*.
+
+### Сводка результатов (код + билд)
+
+| Область проверки | Сканер | Результат |
+|---|---|---|
+| **Исходный код (`electron/`, `src/`)** | Методика `/security-review` (3 фазы) | `1 HIGH` (`rdpHandler.cjs` `execSync`), `5 MEDIUM` (передача `/p:` в `xfreerdp`, WS RDP-прокси без токена, fallback-ключ логов, `rejectUnauthorized: false` в RDP/SPICE-прокси, отсутствие `hostVerifier` в `ssh2`/SFTP), `2 LOW`, `0` захардкоженных секретов |
+| **Runtime-зависимости** | `Trivy 0.77.0` + `npm audit --omit=dev` (`npm 11.17.0`) | `1 HIGH` (`ws@8.22.0` / `CVE-2026-140009` / `GHSA-37g9-w4hg-h9qr`, фикс в `8.23.0`), `0` Critical |
+| **Полный граф зависимостей (с `devDependencies`)** | `Trivy 0.77.0 --include-dev-deps` / `npm audit` | `Trivy`: `203` записи (`6 Critical`, `98 High`, `85 Medium`, `14 Low`), включая runtime-бинарник `electron@34.5.8` (`12 High`); `npm audit`: `45` записей (`6 critical`, `24 high`, `14 moderate`, `1 low`) |
+| **Сборка (`dist/`, `app.asar`, `.exe`, `.AppImage`)** | `Trivy 0.77.0` + инспекция `app.asar` | `0` утечек секретов/ключей/sourcemaps собственного кода |
+
+### Контрольные суммы (SHA-256) релиза `v0.1.115`
+- `DMTerm-0.1.115-x64.exe` (`79 276 757` байт): `14320E1D3F68092443A99845285F2E4415F92DFB108F5E6910A48015CC82B3DE`
+- `DMTerm-0.1.115-x86_64.AppImage` (`115 808 084` байт): `C46B36B9CDF8DA1ECCB30EC288E6D495E728D62E669B9EE729B1C90357D1DFB7`
+
+Подробный отчёт с указанием файлов, строк кода, сценариев эксплуатации и рекомендаций см. в [SECURITY_REPORT.md](./SECURITY_REPORT.md).
+
