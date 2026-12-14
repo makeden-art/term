@@ -109,5 +109,6 @@ export type Workspace = {
   name: string;
   description?: string;
   sessionIds: string[];
-  layout?: "split" | "mux";
+  layout?: "split" | "mux" | "grid" | "vertical";
+  gridCols?: number;
 };

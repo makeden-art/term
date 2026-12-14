@@ -1269,7 +1269,14 @@ select option:checked {
   padding: 8px;
   border-bottom: 1px solid var(--border);
   background: rgba(0, 0, 0, 0.15);
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .tabs.dragging .tab {
@@ -1279,6 +1286,7 @@ select option:checked {
 .tab {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 8px;
   padding: 8px 10px;
   border-radius: 999px;
@@ -1373,6 +1381,36 @@ select option:checked {
   background: transparent;
   flex: 1;
   min-width: 0;
+}
+
+.tabsScrollBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 28px;
+  margin: 0 3px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted, #9aa4b2);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.tabsScrollBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.tabsScrollBtn:disabled {
+  opacity: 0.28;
+  pointer-events: none;
 }
 
 .tabBarActions {
@@ -2384,6 +2422,18 @@ select option:checked {
 
 [data-theme="light"] .tabsContainer .tabs {
   background: transparent;
+}
+
+[data-theme="light"] .tabsScrollBtn {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(0, 0, 0, 0.16);
+  color: #334155;
+}
+
+[data-theme="light"] .tabsScrollBtn:hover:not(:disabled) {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: rgba(0, 0, 0, 0.28);
 }
 
 [data-theme="light"] .tabActionBtn {

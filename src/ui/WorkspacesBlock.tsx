@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Session, Tab, Workspace } from "./models";
+import { computeGridDimensions } from "./layoutTree";
 import { useI18n } from "./i18n";
 
 export interface WorkspacesBlockProps {
@@ -49,7 +50,8 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
   const [name, setName] = useState<string>("");
   const [description, setDescription] = useState<string>("");
   const [selectedSessionIds, setSelectedSessionIds] = useState<Record<string, boolean>>({});
-  const [layout, setLayout] = useState<"split" | "mux">("split");
+  const [layout, setLayout] = useState<"grid" | "split" | "vertical" | "mux">("grid");
+  const [gridCols, setGridCols] = useState<number | "">("");
   const [searchFilter, setSearchFilter] = useState<string>("");
   const [collapsedPickerGroups, setCollapsedPickerGroups] = useState<Record<string, boolean>>({});
   const backdropMouseDownRef = useRef(false);
@@ -62,7 +64,8 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
     setEditingWs(null);
     setName("");
     setDescription("");
-    setLayout("split");
+    setLayout("grid");
+    setGridCols("");
     setSearchFilter("");
 
     // If active tab has panes with sessions, pre-select them!
@@ -83,6 +86,7 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
     setName(ws.name);
     setDescription(ws.description || "");
     setLayout(ws.layout || "split");
+    setGridCols(ws.gridCols && ws.gridCols > 0 ? ws.gridCols : "");
     setSearchFilter("");
     const sel: Record<string, boolean> = {};
     for (const sid of ws.sessionIds) {
@@ -103,7 +107,8 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
       name: trimmedName,
       description: description.trim(),
       sessionIds,
-      layout
+      layout,
+      gridCols: layout === "grid" && typeof gridCols === "number" && gridCols > 0 ? gridCols : undefined
     };
     onSaveWorkspace(ws);
     setModalOpen(false);
@@ -207,9 +212,16 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                   .slice(0, 3)
                   .join(", ");
                 const previewText = count > 3 ? `${names}… (+${count - 3})` : names;
-                const serversCountText = lang === "ru" 
+                const serversCountText = lang === "ru"
                   ? `${count} ${count === 1 ? "сервер" : count < 5 ? "сервера" : "серверов"}`
                   : `${count} ${count === 1 ? "server" : "servers"}`;
+                const gridBadge =
+                  ws.layout === "grid" && count >= 2
+                    ? (() => {
+                        const d = computeGridDimensions(count, ws.gridCols);
+                        return `⊞ ${d.cols}×${d.rows}`;
+                      })()
+                    : "";
 
                 return (
                   <div
@@ -285,6 +297,11 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
                         <span className="wsPrivacyTitle" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {ws.name}
                         </span>
+                        {gridBadge ? (
+                          <span className="miniBadge" style={{ fontSize: 9, padding: "0 5px", flexShrink: 0, opacity: 0.85 }}>
+                            {gridBadge}
+                          </span>
+                        ) : null}
                       </div>
                       <div
                         className="muted wsPrivacySubtitle"
@@ -449,11 +466,42 @@ export const WorkspacesBlock = memo(function WorkspacesBlock({
 
             <div className="field">
               <label>{t("Расположение терминалов", "Terminal layout")}</label>
-              <select value={layout} onChange={(e) => setLayout(e.target.value as "split" | "mux")}>
-                <option value="split">{t("Сплит (разделение по сетке / горизонтали)", "Split (grid / tiled layout)")}</option>
+              <select value={layout} onChange={(e) => setLayout(e.target.value as "grid" | "split" | "vertical" | "mux")}>
+                <option value="grid">{t("Сетка (авто, напр. 2×2, 4×2, 4×4)", "Grid (auto, e.g. 2×2, 4×2, 4×4)")}</option>
+                <option value="split">{t("Горизонтально (в ряд)", "Horizontal (side by side)")}</option>
+                <option value="vertical">{t("Вертикально (стопкой)", "Vertical (stacked)")}</option>
                 <option value="mux">{t("Мультиплекс (вкладки / стек)", "Multiplex (tabs / stacked)")}</option>
               </select>
             </div>
+
+            {layout === "grid" && (
+              <div className="field" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <label style={{ margin: 0, whiteSpace: "nowrap" }}>{t("Колонок в сетке", "Grid columns")}</label>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                  <select
+                    value={gridCols === "" ? "" : String(gridCols)}
+                    onChange={(e) => setGridCols(e.target.value ? Number(e.target.value) : "")}
+                  >
+                    <option value="">{t("Авто", "Auto")}</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="4">4</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                  </select>
+                  {(() => {
+                    const selCount = Object.values(selectedSessionIds).filter(Boolean).length;
+                    if (selCount < 2) return null;
+                    const dims = computeGridDimensions(selCount, typeof gridCols === "number" ? gridCols : undefined);
+                    return (
+                      <span className="miniBadge" style={{ fontSize: 11, padding: "2px 8px", flexShrink: 0 }}>
+                        ⊞ {dims.cols}×{dims.rows}
+                      </span>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
 
             <div className="field" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>

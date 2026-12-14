@@ -23,7 +23,13 @@ import { SftpPanel } from "./SftpPanel";
 import { CommandsPanel } from "./CommandsPanel";
 import { useSessionContext } from "./SessionContext";
 import { SessionSettings } from "./SessionSettings";
-import { getFlatTree, updateSplitRatioByPath } from "./layoutTree";
+import {
+  computeGridDimensions,
+  detectLayoutMode,
+  getFlatTree,
+  getGridTree,
+  updateSplitRatioByPath
+} from "./layoutTree";
 import { WorkspacesBlock } from "./WorkspacesBlock";
 import { SessionLogsModal } from "./SessionLogsModal";
 import { KeychainKeysModal } from "./KeychainKeysModal";
@@ -48,9 +54,19 @@ function dmtermRendererPerf(enabled: boolean, label: string, t0: number, detail?
 function TabTitleLabel({ tab }: { tab: Tab }) {
   const panes = tab.panes || [];
   if (panes.length < 2) return <span>{tab.title}</span>;
+  const fullTitle = panes.map((p) => p.title).join(MUX_TAB_TITLE_SEP);
+  if (tab.workspaceId) {
+    return (
+      <span className="tabTitleCompound" title={fullTitle}>
+        {"🗂️ "}
+        {tab.title} ({panes.length})
+      </span>
+    );
+  }
+  const visiblePanes = panes.length > 4 ? panes.slice(0, 3) : panes;
   return (
-    <span className="tabTitleCompound">
-      {panes.map((p, idx) => (
+    <span className="tabTitleCompound" title={fullTitle}>
+      {visiblePanes.map((p, idx) => (
         <Fragment key={p.ptyId}>
           {idx > 0 ? (
             <span className="tabTitleSep" aria-hidden="true">
@@ -60,6 +76,11 @@ function TabTitleLabel({ tab }: { tab: Tab }) {
           {p.title}
         </Fragment>
       ))}
+      {panes.length > 4 ? (
+        <span className="tabTitleSep" aria-hidden="true">
+          {`… (+${panes.length - 3})`}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -118,6 +139,58 @@ export function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("");
   const activeTab = useMemo(() => tabs.find((t) => t.id === activeTabId) || null, [tabs, activeTabId]);
+  const tabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [tabScrollState, setTabScrollState] = useState<{ canLeft: boolean; canRight: boolean }>({
+    canLeft: false,
+    canRight: false
+  });
+  const updateTabScrollButtons = useCallback(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    const canLeft = el.scrollLeft > 2;
+    const canRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setTabScrollState((prev) => (prev.canLeft === canLeft && prev.canRight === canRight ? prev : { canLeft, canRight }));
+  }, []);
+  const scrollTabsBy = useCallback((delta: number) => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    try {
+      el.scrollBy({ left: delta, behavior: "smooth" });
+    } catch {
+      el.scrollLeft += delta;
+    }
+  }, []);
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => updateTabScrollButtons());
+    const el = tabsScrollRef.current;
+    let ro: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => updateTabScrollButtons());
+      ro.observe(el);
+    }
+    window.addEventListener("resize", updateTabScrollButtons);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener("resize", updateTabScrollButtons);
+    };
+  }, [tabs, activeTabId, updateTabScrollButtons]);
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el || !activeTabId) return;
+    const raf = window.requestAnimationFrame(() => {
+      try {
+        const activeEl = el.querySelector(".tab.active");
+        if (activeEl && typeof (activeEl as HTMLElement).scrollIntoView === "function") {
+          (activeEl as HTMLElement).scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+        }
+      } catch {
+        /* ignore */
+      }
+      updateTabScrollButtons();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeTabId, tabs.length, updateTabScrollButtons]);
   /** Во вкладке layout split — панель для ввода и вставки команд из панели «Команды». */
   const [splitFocusedPtyId, setSplitFocusedPtyId] = useState<string | null>(null);
   /** Синхронно с кликом/focusin — иначе вставка из «Команды» может уйти в первый PTY до commit state. */
@@ -1860,11 +1933,20 @@ export function App() {
       return;
     }
 
+    const wsLayout = ws.layout || "split";
+    const initialTree =
+      wsLayout === "grid"
+        ? getGridTree(panes, ws.gridCols)
+        : wsLayout === "vertical"
+          ? getFlatTree(panes, "vertical")
+          : getFlatTree(panes, "horizontal");
+
     const newTab: Tab = {
       id: newId(),
       title: ws.name,
       workspaceId: ws.id,
-      layout: ws.layout || "split",
+      layout: wsLayout === "mux" ? "mux" : "split",
+      layoutTree: initialTree,
       panes
     };
     setTabs((t) => [newTab, ...t]);
@@ -2079,23 +2161,21 @@ export function App() {
   const getTabLayoutInfo = (tab: Tab): { mode: "horizontal" | "vertical" | "grid"; label: string; icon: string } => {
     const panes = tab.panes || [];
     if (panes.length < 2) return { mode: "horizontal", label: "Горизонтальное", icon: "◫" };
-    const tree = tab.layoutTree;
-    const isGrid = tree?.type === "split" &&
-      tree.direction === "vertical" &&
-      tree.a?.type === "split" &&
-      tree.a.direction === "horizontal" &&
-      tree.b?.type === "split" &&
-      tree.b.direction === "horizontal";
-    if (isGrid) {
-      return { mode: "grid", label: "Сетка 2х2 (клик: переключить на горизонтальное)", icon: "⊞" };
+    const mode = detectLayoutMode(tab.layoutTree, panes.length);
+    const dims = computeGridDimensions(panes.length);
+    const gridLabel = `${dims.cols}×${dims.rows}`;
+    if (mode === "grid") {
+      return { mode: "grid", label: `Сетка ${gridLabel} (клик: переключить на горизонтальное)`, icon: "⊞" };
     }
-    const dir = tree?.type === "split" ? tree.direction : "horizontal";
-    if (dir === "horizontal") {
+    if (mode === "horizontal") {
       return { mode: "horizontal", label: "Горизонтальное (клик: переключить на вертикальное)", icon: "◫" };
     }
     return {
       mode: "vertical",
-      label: panes.length === 4 ? "Вертикальное (клик: переключить на сетку 2х2)" : "Вертикальное (клик: переключить на горизонтальное)",
+      label:
+        panes.length >= 3
+          ? `Вертикальное (клик: переключить на сетку ${gridLabel})`
+          : "Вертикальное (клик: переключить на горизонтальное)",
       icon: "⊟"
     };
   };
@@ -2112,65 +2192,22 @@ export function App() {
         const panes = t.panes || [];
         if (panes.length < 2) return t;
 
-        const makeFlat = (dir: "horizontal" | "vertical"): Tab["layoutTree"] => {
-          let root: Tab["layoutTree"] = { type: "pane", ptyId: panes[0].ptyId };
-          for (let i = 1; i < panes.length; i++) {
-            root = {
-              type: "split",
-              direction: dir,
-              ratio: i / (i + 1),
-              a: root,
-              b: { type: "pane", ptyId: panes[i].ptyId }
-            };
+        const mode = detectLayoutMode(t.layoutTree, panes.length);
+        if (panes.length >= 3) {
+          if (mode === "grid") {
+            return { ...t, layout: "split", layoutTree: getFlatTree(panes, "horizontal") };
           }
-          return root;
-        };
-
-        const tree = t.layoutTree;
-        const isGrid = tree?.type === "split" &&
-          tree.direction === "vertical" &&
-          tree.a?.type === "split" &&
-          tree.a.direction === "horizontal" &&
-          tree.b?.type === "split" &&
-          tree.b.direction === "horizontal";
-
-        if (panes.length === 4) {
-          if (isGrid) {
-            return { ...t, layoutTree: makeFlat("horizontal") };
+          if (mode === "horizontal") {
+            return { ...t, layout: "split", layoutTree: getFlatTree(panes, "vertical") };
           }
-          const dir = tree?.type === "split" ? tree.direction : "horizontal";
-          if (dir === "horizontal") {
-            return { ...t, layoutTree: makeFlat("vertical") };
-          }
-          // 4 panes: switch from vertical to 2x2 grid
-          const topRow: Tab["layoutTree"] = {
-            type: "split",
-            direction: "horizontal",
-            ratio: 0.5,
-            a: { type: "pane", ptyId: panes[0].ptyId },
-            b: { type: "pane", ptyId: panes[1].ptyId }
-          };
-          const botRow: Tab["layoutTree"] = {
-            type: "split",
-            direction: "horizontal",
-            ratio: 0.5,
-            a: { type: "pane", ptyId: panes[2].ptyId },
-            b: { type: "pane", ptyId: panes[3].ptyId }
-          };
-          return {
-            ...t,
-            layoutTree: {
-              type: "split",
-              direction: "vertical",
-              ratio: 0.5,
-              a: topRow,
-              b: botRow
-            }
-          };
+          return { ...t, layout: "split", layoutTree: getGridTree(panes) };
         }
 
-        const dir = tree?.type === "split" ? tree.direction : "horizontal";
-        return { ...t, layoutTree: makeFlat(dir === "horizontal" ? "vertical" : "horizontal") };
+        return {
+          ...t,
+          layout: "split",
+          layoutTree: getFlatTree(panes, mode === "horizontal" ? "vertical" : "horizontal")
+        };
       })
     );
   };
@@ -6360,8 +6397,30 @@ server3-dev;192.168.0.3;SSHShell`}
 
       <main className="main">
         <div className="tabsContainer">
+          {(tabScrollState.canLeft || tabScrollState.canRight) && (
+            <button
+              type="button"
+              className="tabsScrollBtn"
+              disabled={!tabScrollState.canLeft}
+              onClick={() => scrollTabsBy(-260)}
+              title={t("Прокрутить вкладки влево", "Scroll tabs left")}
+              aria-label={t("Прокрутить вкладки влево", "Scroll tabs left")}
+            >
+              ◂
+            </button>
+          )}
           <div
+            ref={tabsScrollRef}
             className={`tabs ${dragTabId ? "dragging" : ""}`}
+            onScroll={updateTabScrollButtons}
+            onWheel={(e) => {
+              const el = tabsScrollRef.current;
+              if (!el || el.scrollWidth <= el.clientWidth) return;
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.preventDefault();
+                el.scrollLeft += e.deltaY;
+              }
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               e.dataTransfer.dropEffect = "move";
@@ -6490,6 +6549,18 @@ server3-dev;192.168.0.3;SSHShell`}
               </div>
             ))}
           </div>
+          {(tabScrollState.canLeft || tabScrollState.canRight) && (
+            <button
+              type="button"
+              className="tabsScrollBtn"
+              disabled={!tabScrollState.canRight}
+              onClick={() => scrollTabsBy(260)}
+              title={t("Прокрутить вкладки вправо", "Scroll tabs right")}
+              aria-label={t("Прокрутить вкладки вправо", "Scroll tabs right")}
+            >
+              ▸
+            </button>
+          )}
           {activeTabId && (
             <div className="tabBarActions">
               {(activeTab?.panes?.length || 0) > 1 && (
