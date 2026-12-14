@@ -60,12 +60,12 @@ select option:checked {
   display: grid;
   /* max-content: колонка реально расширяется под широкое дерево (меньше гориз. скролла внутри сайдбара) */
   grid-template-columns: max-content minmax(0, 1fr) max-content;
-  overflow: hidden;
+  overflow: clip;
   padding-top: 32px;
 }
 
 .app.sidebarCollapsed {
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
 }
 
 .topMenuBar {
@@ -1257,26 +1257,37 @@ select option:checked {
 .main {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
   grid-column: 2;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .tabs {
   display: flex;
   gap: 6px;
-  padding: 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   background: rgba(0, 0, 0, 0.15);
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
-  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
 .tabs::-webkit-scrollbar {
-  display: none;
+  height: 4px;
+}
+
+.tabs::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.tabs::-webkit-scrollbar-thumb:hover {
+  background: rgba(78, 161, 255, 0.65);
 }
 
 .tabs.dragging .tab {
@@ -1371,6 +1382,10 @@ select option:checked {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  overflow: hidden;
   border-bottom: 1px solid var(--border);
   background: rgba(0, 0, 0, 0.15);
   padding-right: 8px;
@@ -1379,8 +1394,9 @@ select option:checked {
 .tabsContainer .tabs {
   border-bottom: none;
   background: transparent;
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  width: 0;
 }
 
 .tabsScrollBtn {
@@ -2127,6 +2143,7 @@ select option:checked {
 
 .sidebarToggleStrip {
   width: 28px;
+  flex-shrink: 0;
   background: transparent;
   border: none;
   outline: none;
@@ -2422,6 +2439,14 @@ select option:checked {
 
 [data-theme="light"] .tabsContainer .tabs {
   background: transparent;
+}
+
+[data-theme="light"] .tabs {
+  scrollbar-color: rgba(15, 23, 42, 0.25) transparent;
+}
+
+[data-theme="light"] .tabs::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.25);
 }
 
 [data-theme="light"] .tabsScrollBtn {

@@ -174,15 +174,21 @@ export function App() {
       ro?.disconnect();
       window.removeEventListener("resize", updateTabScrollButtons);
     };
-  }, [tabs, activeTabId, updateTabScrollButtons]);
+  }, [tabs, activeTabId, sidebarHidden, sidebarCollapsed, updateTabScrollButtons]);
   useEffect(() => {
     const el = tabsScrollRef.current;
     if (!el || !activeTabId) return;
     const raf = window.requestAnimationFrame(() => {
       try {
-        const activeEl = el.querySelector(".tab.active");
-        if (activeEl && typeof (activeEl as HTMLElement).scrollIntoView === "function") {
-          (activeEl as HTMLElement).scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+        const activeEl = el.querySelector(".tab.active") as HTMLElement | null;
+        if (activeEl) {
+          const elRect = el.getBoundingClientRect();
+          const tabRect = activeEl.getBoundingClientRect();
+          if (tabRect.left < elRect.left) {
+            el.scrollLeft = Math.max(0, el.scrollLeft - (elRect.left - tabRect.left + 8));
+          } else if (tabRect.right > elRect.right) {
+            el.scrollLeft += tabRect.right - elRect.right + 8;
+          }
         }
       } catch {
         /* ignore */
@@ -191,6 +197,20 @@ export function App() {
     });
     return () => window.cancelAnimationFrame(raf);
   }, [activeTabId, tabs.length, updateTabScrollButtons]);
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+        updateTabScrollButtons();
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [updateTabScrollButtons]);
   /** Во вкладке layout split — панель для ввода и вставки команд из панели «Команды». */
   const [splitFocusedPtyId, setSplitFocusedPtyId] = useState<string | null>(null);
   /** Синхронно с кликом/focusin — иначе вставка из «Команды» может уйти в первый PTY до commit state. */
@@ -6413,14 +6433,6 @@ server3-dev;192.168.0.3;SSHShell`}
             ref={tabsScrollRef}
             className={`tabs ${dragTabId ? "dragging" : ""}`}
             onScroll={updateTabScrollButtons}
-            onWheel={(e) => {
-              const el = tabsScrollRef.current;
-              if (!el || el.scrollWidth <= el.clientWidth) return;
-              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                e.preventDefault();
-                el.scrollLeft += e.deltaY;
-              }
-            }}
             onDragOver={(e) => {
               e.preventDefault();
               e.dataTransfer.dropEffect = "move";
