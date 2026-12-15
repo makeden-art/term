@@ -139,13 +139,13 @@ npm run pack:win
 
 ---
 
-## Отчёт по безопасности (v0.1.117)
+## Отчёт по безопасности (v0.1.119)
 
-**Дата проверки:** `2026-12-09`  
-**Проверяемая версия:** `v0.1.117`
+**Дата проверки:** `2026-12-15`  
+**Проверяемая версия:** `v0.1.119`
 
 ### Использованные сканеры и версии
-- **Trivy `0.77.0`** (`trivy fs --scanners vuln,secret,misconfig`) — проверка исходного кода, `package-lock.json`, `Dockerfile`, а также артефактов сборки (`dist/`, распакованный `app.asar`, `DMTerm-0.1.117-x64.exe`, `DMTerm-0.1.117-x86_64.AppImage`).
+- **Trivy `0.77.0`** (`trivy fs --scanners vuln,secret,misconfig`) — проверка исходного кода, `package-lock.json`, `Dockerfile`, а также артефактов сборки (`dist/`, распакованный `app.asar`, `DMTerm-0.1.119-x64.exe`, `DMTerm-0.1.119-x86_64.AppImage`).
 - **`npm audit` (`npm 11.17.0`)** — аудит runtime-зависимостей (`--omit=dev`) и полного дерева зависимостей.
 - **3-фазный AI Security Review по методике `/security-review`** ([СмыслоКод](https://smyslokod.ru/guides/security-review-v-claude-code), порог `confidence ≥ 8/10`) + **Vitest `5.1.2`** (`51/51` тест) + `smoke:electron` (`Electron 45.6.2`) — выполнен **Antigravity (Gemini 4 Neon)** *(локальный `Claude Code CLI 2.1.284` был недоступен из-за ограничения аккаунта `claude.ai/restricted`)*.
 
@@ -159,9 +159,9 @@ npm run pack:win
 | **Полный граф с `devDependencies`** | `Trivy 0.77.0 --include-dev-deps` / `npm audit` | `Trivy`: `27` записей (`0 Critical`, `21 High` — только сборочный `tar@7.5.24` в `electron-builder`, `6 Medium`, `0 Low`); `npm audit`: `12` (`0 critical`, `1 high`, `11 moderate` — только цепочка `electron-builder`, в билд не попадает) |
 | **Сборка (`dist/`, `app.asar`, `.exe`, `.AppImage`)** | `Trivy 0.77.0` + инспекция `app.asar` | **`0` уязвимостей, `0` утечек секретов и `.map` собственного кода** |
 
-### Контрольные суммы (SHA-256) релиза `v0.1.117`
-- `DMTerm-0.1.117-x64.exe` (`114 741 517` байт): `384C047468D3EAABE443B9C273832C670360267C1B94669772D1CF691BC1A159`
-- `DMTerm-0.1.117-x86_64.AppImage` (`133 755 682` байт): `7D1FF8EEA02A717FA4AE2023FA92023676F9B9CE5F31B67AE9B7C5D96507EEAF`
+### Контрольные суммы (SHA-256) релиза `v0.1.119`
+- `DMTerm-0.1.119-x64.exe` (`114 746 523` байт): `14844365A9FC66D92D574AD838B15C3CBA36DBFD0AC8CE20E05568ED66D88432`
+- `DMTerm-0.1.119-x86_64.AppImage` (`133 755 746` байт): `5509D11AEE4C67B4C9C0BCF303160901BA93B70BFAFF0E2A09BAFE8F28153748`
 
 Подробный отчёт с деталями исправлений и проверок см. в [SECURITY_REPORT.md](./SECURITY_REPORT.md).
 
