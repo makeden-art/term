@@ -25,4 +25,11 @@ Thumbs.db
 # Docker / Environment variables
 .env
 .env.local
-.env.*.local
+.env.*.local
+
+# Local exports, runtime pids & temporary files
+dmterm-export-*.json
+dmterm-commands-*.json
+*.pid
+*.log
+*.mp4
