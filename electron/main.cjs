@@ -26,7 +26,7 @@ try {
 const SftpClient = require("ssh2-sftp-client");
 const { Client: SshClient } = require("ssh2");
 const { parseOpenSshConfigForImport } = require("./parse-openssh-config.cjs");
-const { verifySshHostKey } = require("./tlsTrust.cjs");
+const { verifySshHostKey, trustTofuCert } = require("./tlsTrust.cjs");
 const { performance: perfHooksNow } = require("perf_hooks");
 
 function dmtermPerfEnvOn() {
@@ -1074,7 +1074,13 @@ function allowedUserHosts() {
   const out = new Set();
   for (const s of currentSessions || []) {
     const target = normalizeUserHost(s?.user, s?.host);
-    if (target) out.add(target);
+    if (target) {
+      out.add(target);
+      if (s?.kind && s.kind !== "ssh") out.add(`${s.kind}:${target}`);
+    }
+    if (s?.identityFile) {
+      out.add(`key:${path.normalize(s.identityFile)}`);
+    }
     const jp = String(s?.jumpProxy || "").trim();
     if (jp) {
       const noPort = (jp.split(":")[0] || "").trim();
@@ -1109,14 +1115,23 @@ function allowedUserHosts() {
 
 function parseUserHostFromPasswordPrompt(buf) {
   const text = stripAnsi(String(buf || "")).trimEnd();
-  const lines = text.split(/\r?\n/);
-  const ln = String(lines[lines.length - 1] || "").trim();
+  const lines = text.split(/\r?\n/).map((l) => String(l || "").trim()).filter(Boolean);
+  const ln = lines[lines.length - 1] || "";
   if (!ln.endsWith(":")) return "";
   // Strict OpenSSH password prompt matching (supports domain usernames containing '@' and banners glued with '.' before username):
   // e.g. "root@192.168.1.1's password:", "(admin@domain@host) Password:", "логируются.t1-alesnikov@crocs-t-ias's password:"
-  const m = ln.match(/(?:^|[\s(\[\],;!?:]|[^\x00-\x7F]+\.?)([a-zA-Z0-9_\-]+(?:[.\-][a-zA-Z0-9_\-]+)*(?:@[a-zA-Z0-9_\-\.]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
+  const re = /(?:^|[\s(\[\],;!?:]|[^\x00-\x7F]+\.?)([a-zA-Z0-9_\-]+(?:[.\-][a-zA-Z0-9_\-]+)*(?:@[a-zA-Z0-9_\-\.]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i;
+  const m = ln.match(re);
   if (m) {
     return normalizeUserHost(m[1], m[2]);
+  }
+  // Handle ConPTY wrapping a password prompt across two lines (e.g. "user@host's\npassword:")
+  if (lines.length >= 2 && /(?:password|passphrase|пароль)\s*:\s*$/i.test(ln)) {
+    const joined = `${lines[lines.length - 2]} ${ln}`;
+    const m2 = joined.match(re);
+    if (m2) {
+      return normalizeUserHost(m2[1], m2[2]);
+    }
   }
   return "";
 }
@@ -2083,7 +2098,10 @@ ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, ju
     if (Array.isArray(jumpPasswords)) {
       for (const jp of jumpPasswords) {
         if (jp.userHost && jp.password !== undefined) {
-          setCredPassword(jp.userHost, String(jp.password));
+          const jpw = String(jp.password);
+          if (jpw || jp.explicitClear === true) {
+            setCredPassword(jp.userHost, jpw);
+          }
         }
       }
     }
@@ -2420,10 +2438,32 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 ptyAuto.set(id, st);
               }
             } else if (/(password|пароль)\s*:\s*$/i.test(promptLine)) {
-              // Check 2: Password prompt: act on explicit "user@host's password:" or fallback to target session credentials
-              let userHost = parseUserHostFromPasswordPrompt(promptLine);
-              if (!userHost && session?.user && session?.host) {
-                userHost = normalizeUserHost(session.user, session.host);
+              // Check 2: Password prompt: parse wrapped/single-line "user@host's password:" and NEVER send target creds to a jump host
+              const hasJump = Boolean(session?.jumpProxy || (Array.isArray(session?.jumpProxies) && session.jumpProxies.length > 0));
+              const configuredJumpUserHosts = [];
+              if (Array.isArray(session?.jumpProxies)) {
+                for (const j of session.jumpProxies) {
+                  const jUh = normalizeUserHost(j?.user, j?.host);
+                  if (jUh) configuredJumpUserHosts.push(jUh);
+                }
+              }
+              if (configuredJumpUserHosts.length === 0 && session?.jumpProxy) {
+                const parts = String(session.jumpProxy).split(",").map((x) => x.trim()).filter(Boolean);
+                for (const part of parts) {
+                  const noPort = (part.split(":")[0] || "").trim();
+                  if (noPort.includes("@")) configuredJumpUserHosts.push(noPort);
+                }
+              }
+
+              let userHost = parseUserHostFromPasswordPrompt(nextBuf);
+              if (!userHost) {
+                if (!hasJump || st.jumpAuthed) {
+                  if (session?.user && session?.host) {
+                    userHost = normalizeUserHost(session.user, session.host);
+                  }
+                } else {
+                  userHost = configuredJumpUserHosts[0] || "";
+                }
               }
               if (!userHost) {
                 st.currentUserHost = "";
@@ -2436,39 +2476,55 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.pwBuf = "";
 
                 const targetUserHost = normalizeUserHost(session?.user, session?.host);
-                const isTargetPrompt = !targetUserHost || userHost.toLowerCase() === targetUserHost.toLowerCase();
+                const matchesJumpHop = configuredJumpUserHosts.some((jUh) => jUh.toLowerCase() === userHost.toLowerCase());
+                const isTargetPrompt =
+                  (!targetUserHost || userHost.toLowerCase() === targetUserHost.toLowerCase()) &&
+                  !(matchesJumpHop && userHost.toLowerCase() !== targetUserHost.toLowerCase());
+                if (isTargetPrompt) st.jumpAuthed = true;
 
                 let pw = "";
+                let pwSource = "none";
                 if (isTargetPrompt) {
-                  if (session?.password) pw = session.password;
+                  if (session?.password) {
+                    pw = session.password;
+                    pwSource = "session.password";
+                  }
                   if (!pw && session?.id && vaultState.sessions?.[session.id]?.password) {
                     pw = vaultState.sessions[session.id].password;
+                    pwSource = "vault.session";
                   }
                 }
                 if (!pw) {
                   pw = getCredPassword(userHost);
+                  if (pw) pwSource = "vault.cred";
                 }
                 if (!pw) {
                   const lowerUh = userHost.toLowerCase();
                   for (const val of Object.values(vaultState.creds || {})) {
                     if (val && typeof val === "object" && val.userHost && val.userHost.toLowerCase() === lowerUh && val.password) {
                       pw = val.password;
+                      pwSource = "vault.cred.ci";
                       break;
                     }
                   }
                 }
                 if (!pw && !isTargetPrompt) {
-                  // Jump host prompt: look up password from matching saved session or jumpPassword, NEVER target session.password!
+                  // Jump host prompt: look up password from matching saved SSH session or jumpPassword, NEVER non-SSH/RDP or target session.password!
                   const lowerUh = userHost.toLowerCase();
                   for (const s of (currentSessions || [])) {
+                    if (s?.kind && s.kind !== "ssh") continue;
                     const sUh = normalizeUserHost(s?.user, s?.host).toLowerCase();
                     if (sUh === lowerUh) {
                       pw = s?.password || (s?.id ? vaultState.sessions?.[s.id]?.password : "") || "";
-                      if (pw) break;
+                      if (pw) {
+                        pwSource = "ssh.session";
+                        break;
+                      }
                     }
                   }
                   if (!pw && session?.id && vaultState.sessions?.[session.id]?.jumpPassword) {
                     pw = vaultState.sessions[session.id].jumpPassword;
+                    pwSource = "vault.jumpPassword";
                   }
                 }
 
@@ -2477,6 +2533,8 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 const lastSig = st.lastPromptSigByKind?.[sigKey] || "";
                 st.attemptCounts = st.attemptCounts || {};
                 const attempts = st.attemptCounts[sigKey] || 0;
+
+                console.log("[ssh-auto]", { userHost, isTargetPrompt, hasPw: Boolean(pw), source: pwSource, attempts });
 
                 if (pw && attempts < 1 && lastSig !== sig) {
                   st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
@@ -2497,14 +2555,9 @@ ipcMain.handle("pty:start", async (_evt, req) => {
               }
             }
 
-            // If auth failed, clear stale auto-typed cred so user can enter the right password and save it.
+            // On auth failure, reset prompt state (keep attemptCounts so we don't loop) without deleting saved Vault credentials.
             if (/permission denied/i.test(text)) {
-              if (st.lastAutoCredUserHost) {
-                try {
-                  setCredPassword(st.lastAutoCredUserHost, "");
-                } catch {}
-                st.lastAutoCredUserHost = "";
-              }
+              st.lastAutoCredUserHost = "";
               st.lastPromptSigByKind = {};
               st.currentUserHost = "";
               st.awaitingPw = false;
@@ -3502,14 +3555,20 @@ ipcMain.handle("rdp:startProxy", async (evt, req) => {
         evt?.sender?.send("rdp:negotiated", { proxyId, usedCredSsp });
       } catch (_) {}
     };
+    const onError = (payload) => {
+      try {
+        evt?.sender?.send("rdp:proxyError", payload);
+      } catch (_) {}
+    };
     const rdpSession = req?.session;
     const rawHops = rdpSession ? await collectJumpHops(rdpSession) : [];
     if (rawHops.length === 0) {
-      return await startRdpProxy({ onNegotiated });
+      return await startRdpProxy({ onNegotiated, onError });
     }
     const jumpClosers = new Set();
     return await startRdpProxy({
       onNegotiated,
+      onError,
       connectTcp: async (host, port) => {
         const { stream, jumpClient } = await connectJumpHops(
           rawHops,
@@ -3554,6 +3613,18 @@ ipcMain.handle("rdp:selectDirectory", async () => {
 ipcMain.handle("rdp:stopProxy", async (_evt, req) => {
   try {
     return stopRdpProxy(req?.proxyId);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("rdp:trustCert", async (_evt, req) => {
+  try {
+    const key = typeof req?.key === "string" ? req.key.trim() : "";
+    const fingerprint = typeof req?.fingerprint === "string" ? req.fingerprint.trim() : "";
+    if (!key.startsWith("rdp:") || !/^[a-f0-9]{64}$/i.test(fingerprint)) {
+      return { ok: false, error: "Invalid certificate trust key or SHA-256 fingerprint" };
+    }
+    return trustTofuCert(key, fingerprint);
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }

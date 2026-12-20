@@ -1554,7 +1554,13 @@ export function App() {
         ...(patch.jumpPassword !== undefined ? { jumpPassword: patch.jumpPassword || "" } : {}),
         ...(patch.privateKey !== undefined ? { privateKey: patch.privateKey || "" } : {}),
         ...(patch.keyPassphrase !== undefined ? { keyPassphrase: patch.keyPassphrase || "" } : {}),
-        ...(patch.jumpProxies !== undefined ? { jumpPasswords: patch.jumpProxies.map(j => ({ userHost: j.user ? `${j.user}@${j.host}` : j.host, password: j.password || "" })) } : {})
+        ...(patch.jumpProxies !== undefined
+          ? {
+              jumpPasswords: patch.jumpProxies
+                .filter((j) => !j.linkedSessionId && j.host && j.password)
+                .map((j) => ({ userHost: j.user ? `${j.user}@${j.host}` : j.host, password: j.password || "" }))
+            }
+          : {})
       });
     }
   };

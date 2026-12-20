@@ -12,12 +12,20 @@ function normalizeUserHost(user?: string, host?: string) {
 
 function parseUserHostFromPasswordPrompt(buf: string) {
   const text = String(buf || "").trimEnd();
-  const lines = text.split(/\r?\n/);
-  const ln = String(lines[lines.length - 1] || "").trim();
+  const lines = text.split(/\r?\n/).map((l) => String(l || "").trim()).filter(Boolean);
+  const ln = lines[lines.length - 1] || "";
   if (!ln.endsWith(":")) return "";
-  const m = ln.match(/(?:^|[\s(\[\],;!?:]|[^\x00-\x7F]+\.?)([a-zA-Z0-9_\-]+(?:[.\-][a-zA-Z0-9_\-]+)*(?:@[a-zA-Z0-9_\-\.]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i);
+  const re = /(?:^|[\s(\[\],;!?:]|[^\x00-\x7F]+\.?)([a-zA-Z0-9_\-]+(?:[.\-][a-zA-Z0-9_\-]+)*(?:@[a-zA-Z0-9_\-\.]+)*)@([a-zA-Z0-9_\-\.]+)(?:'s|\))?\s+(?:password|passphrase|пароль)\s*:\s*$/i;
+  const m = ln.match(re);
   if (m) {
     return normalizeUserHost(m[1], m[2]);
+  }
+  if (lines.length >= 2 && /(?:password|passphrase|пароль)\s*:\s*$/i.test(ln)) {
+    const joined = `${lines[lines.length - 2]} ${ln}`;
+    const m2 = joined.match(re);
+    if (m2) {
+      return normalizeUserHost(m2[1], m2[2]);
+    }
   }
   return "";
 }
@@ -32,6 +40,12 @@ describe("SSH Auto Password Security and Prompt Parsing", () => {
   it("matches standard OpenSSH password prompt", () => {
     expect(parseUserHostFromPasswordPrompt("root@192.168.1.5's password:")).toBe("root@192.168.1.5");
     expect(parseUserHostFromPasswordPrompt("admin@server.local's password: ")).toBe("admin@server.local");
+    expect(parseUserHostFromPasswordPrompt("jumpuser@198.51.100.10's password:")).toBe("jumpuser@198.51.100.10");
+  });
+
+  it("matches ConPTY-wrapped 2-line SSH password prompt", () => {
+    expect(parseUserHostFromPasswordPrompt("jumpuser@198.51.100.10's\npassword:")).toBe("jumpuser@198.51.100.10");
+    expect(parseUserHostFromPasswordPrompt("jumpuser@198.51.100.10's\r\nPassword: ")).toBe("jumpuser@198.51.100.10");
   });
 
   it("matches OpenSSH prompt with parentheses", () => {

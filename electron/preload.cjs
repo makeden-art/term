@@ -114,6 +114,12 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.on("rdp:negotiated", listener);
     return () => ipcRenderer.removeListener("rdp:negotiated", listener);
   },
+  onRdpProxyError: (cb) => {
+    const listener = (_evt, payload) => cb(payload);
+    ipcRenderer.on("rdp:proxyError", listener);
+    return () => ipcRenderer.removeListener("rdp:proxyError", listener);
+  },
+  rdpTrustCert: (req) => ipcRenderer.invoke("rdp:trustCert", req),
   clipboardReadText: () => ipcRenderer.invoke("clipboard:readText"),
   clipboardWriteText: (text) => ipcRenderer.invoke("clipboard:writeText", text)
 });

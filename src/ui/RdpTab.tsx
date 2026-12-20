@@ -218,6 +218,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
   const isReconnectingRef = useRef(false);
   const lastAutoReconnectAtRef = useRef(0);
+  const connectedAtRef = useRef<number>(0);
   const pendingResizeRef = useRef<{ width: number; height: number } | null>(null);
   const pendingResizeTimerRef = useRef<any>(null);
 
@@ -232,6 +233,18 @@ export const RdpTab: React.FC<RdpTabProps> = ({
   visibleRef.current = visible;
   const pressedScancodesRef = useRef<Set<number>>(new Set());
   const usedCredSspRef = useRef<boolean | null>(null);
+  const proxyErrorRef = useRef<{
+    message: string;
+    code?: string;
+    certInfo?: { key: string; host: string; port: number; expected: string; actual: string } | null;
+  } | null>(null);
+  const [certMismatchInfo, setCertMismatchInfo] = useState<{
+    key: string;
+    host: string;
+    port: number;
+    expected: string;
+    actual: string;
+  } | null>(null);
 
   const releaseAllPressedKeys = useCallback(() => {
     if (!sessionRef.current || pressedScancodesRef.current.size === 0) {
@@ -422,6 +435,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
 
     const ro = new ResizeObserver(() => {
       if (sessionRef.current && status === "connected" && !isReconnectingRef.current) {
+        if (Date.now() - connectedAtRef.current < 2500) return;
         if (resizeTimer) clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
           if (!viewportRef.current || !sessionRef.current || isReconnectingRef.current) return;
@@ -478,6 +492,8 @@ export const RdpTab: React.FC<RdpTabProps> = ({
     isReconnectingRef.current = true;
 
     try {
+      proxyErrorRef.current = null;
+      setCertMismatchInfo(null);
       if (isSeamless) {
         setIsAdapting(true);
       } else {
@@ -662,6 +678,7 @@ export const RdpTab: React.FC<RdpTabProps> = ({
       canvasRef.current.height = ds.height;
       canvasRef.current.focus();
 
+      connectedAtRef.current = Date.now();
       setStatus("connected");
 
       // If this was a seamless reconnect (status was already "connected") on non-CredSSP Linux xrdp with opt-in auto-type
@@ -698,9 +715,29 @@ export const RdpTab: React.FC<RdpTabProps> = ({
         });
     } catch (err: any) {
       console.error("RDP connection failure:", err);
+      if (!proxyErrorRef.current) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const proxyErr = proxyErrorRef.current;
       cleanupSession();
       setStatus("error");
-      setErrorMessage(formatRdpError(err));
+      const baseMsg = formatRdpError(err);
+      if (proxyErr?.code === "TLS_CERT_MISMATCH" && proxyErr?.certInfo) {
+        setCertMismatchInfo(proxyErr.certInfo);
+        const expShort = String(proxyErr.certInfo.expected || "").slice(0, 16);
+        const actShort = String(proxyErr.certInfo.actual || "").slice(0, 16);
+        setErrorMessage(
+          `TLS-сертификат сервера ${proxyErr.certInfo.host}:${proxyErr.certInfo.port} изменился (ожидался ${expShort}…, получен ${actShort}…). Возможно, сервер обновил самоподписанный сертификат RDP.`
+        );
+      } else if (proxyErr?.message) {
+        setErrorMessage(
+          !baseMsg || /RDCleanPath|502/i.test(baseMsg)
+            ? proxyErr.message
+            : `${proxyErr.message}\n(${baseMsg})`
+        );
+      } else {
+        setErrorMessage(baseMsg);
+      }
     } finally {
       setIsAdapting(false);
       isReconnectingRef.current = false;
@@ -957,6 +994,26 @@ function getRdpScancodeForChar(ch: string): { code: number; shift: boolean } | n
       if (data?.proxyId && proxyIdRef.current && data.proxyId !== proxyIdRef.current) return;
       usedCredSspRef.current = Boolean(data?.usedCredSsp);
     });
+    return () => unsub?.();
+  }, []);
+
+  useEffect(() => {
+    const api = (window as any).api;
+    if (!api?.onRdpProxyError) return;
+    const unsub = api.onRdpProxyError(
+      (data: {
+        proxyId?: string;
+        message: string;
+        code?: string;
+        certInfo?: { key: string; host: string; port: number; expected: string; actual: string } | null;
+      }) => {
+        if (data?.proxyId && proxyIdRef.current && data.proxyId !== proxyIdRef.current) return;
+        proxyErrorRef.current = data;
+        if (data?.code === "TLS_CERT_MISMATCH" && data?.certInfo) {
+          setCertMismatchInfo(data.certInfo);
+        }
+      }
+    );
     return () => unsub?.();
   }, []);
 
@@ -1484,7 +1541,32 @@ function getRdpScancodeForChar(ch: string): { code: number; shift: boolean } | n
                 ? errorMessage
                 : "Ошибка согласования протокола безопасности или авторизации NLA/CredSSP"}
             </div>
-            <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
+            <div style={{ display: "flex", gap: 10, marginTop: 4, flexWrap: "wrap", justifyContent: "center" }}>
+              {certMismatchInfo && (
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    const info = certMismatchInfo;
+                    const res = await (window as any).api?.rdpTrustCert?.({
+                      key: info.key,
+                      fingerprint: info.actual,
+                    });
+                    if (res?.ok) {
+                      setCertMismatchInfo(null);
+                      void connectRdp();
+                    }
+                  }}
+                  style={{
+                    padding: "6px 16px",
+                    color: "#ffffff",
+                    backgroundColor: "#238636",
+                    border: "1px solid rgba(46, 160, 67, 0.7)",
+                    fontWeight: 600,
+                  }}
+                >
+                  ✅ Доверять новому сертификату и подключиться
+                </button>
+              )}
               <button
                 className="btn"
                 onClick={() => void connectRdp()}

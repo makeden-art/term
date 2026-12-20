@@ -71,6 +71,26 @@ function verifyTofuCert(key, peerCert, opts = {}) {
   return { ok: false, status: "mismatch", expected, actual: fingerprint };
 }
 
+/**
+ * Trust (or update) a TOFU TLS certificate fingerprint for a host key (e.g. "rdp:host:3389").
+ * @param {string} key
+ * @param {string} fingerprint
+ * @param {{ storePath?: string }} [opts]
+ * @returns {{ ok: boolean; key?: string; fingerprint?: string; error?: string }}
+ */
+function trustTofuCert(key, fingerprint, opts = {}) {
+  const entryKey = String(key || "").trim();
+  const fp = String(fingerprint || "").trim().toLowerCase();
+  if (!entryKey || !fp) {
+    return { ok: false, error: "Invalid key or fingerprint" };
+  }
+  const storePath = opts.storePath || path.join(defaultTrustDir(), "trusted_certs.json");
+  const store = readJsonMap(storePath);
+  store[entryKey] = fp;
+  writeJsonMap(storePath, store);
+  return { ok: true, key: entryKey, fingerprint: fp };
+}
+
 function extractSshKeyType(keyBuf) {
   try {
     const buf = Buffer.isBuffer(keyBuf) ? keyBuf : Buffer.from(keyBuf);
@@ -188,5 +208,6 @@ function verifySshHostKey(host, port, keyBuf, opts = {}) {
 module.exports = {
   defaultTrustDir,
   verifyTofuCert,
+  trustTofuCert,
   verifySshHostKey
 };
