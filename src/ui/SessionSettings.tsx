@@ -285,15 +285,14 @@ export function SessionSettings({
                     identityFile: idObj.identityFile || undefined,
                     authType: (idObj.identityFile ? "privateKey" : (idObj.password ? "password" : activeSession.authType)) as "password" | "privateKey" | "agent"
                   });
-                  if (idObj.password && window.api?.vaultSetSessionSecrets) {
-                    const uh = `${idObj.username}@${activeSession.host || ""}`;
-                    void window.api.vaultSetSessionSecrets({
-                      sessionId: activeSession.id,
-                      userHost: uh,
-                      password: idObj.password
-                    });
+                  if (idObj.password && !vaultUnlocked) {
+                    setToast(t(
+                      `Профиль «${idObj.name}» применён. Разблокируйте Keychain/Vault, чтобы сохранить пароль.`,
+                      `Applied identity "${idObj.name}". Unlock Keychain/Vault to save the password.`
+                    ));
+                  } else {
+                    setToast(t(`Применен профиль «${idObj.name}»`, `Applied identity "${idObj.name}"`));
                   }
-                  setToast(t(`Применен профиль «${idObj.name}»`, `Applied identity "${idObj.name}"`));
                 }
               }}
             >

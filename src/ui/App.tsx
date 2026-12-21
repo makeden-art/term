@@ -1510,18 +1510,20 @@ export function App() {
     const next = [s, ...sessions];
     const gNorm = normalizeGroupPath(s.group || "");
     const nextGroups = gNorm && !groups.includes(gNorm) ? [gNorm, ...groups] : groups;
-    void persist(next, nextGroups);
     setActiveSessionId(s.id);
 
-    // If user entered a target password in "New session", persist it to vault creds.
-    if (vaultUnlocked && draftTargetUH && draftTargetPw) {
-      void window.api.vaultSetSessionSecrets({
-        sessionId: newSessionId,
-        targetUserHost: draftTargetUH,
-        jumpUserHost: draftJumpUH || undefined,
-        password: draftTargetPw
-      });
-    }
+    // Persist session first so allowedUserHosts/currentSessions include it before writing vault secrets.
+    void (async () => {
+      await persist(next, nextGroups);
+      if (vaultUnlocked && draftTargetUH && draftTargetPw) {
+        await window.api.vaultSetSessionSecrets({
+          sessionId: newSessionId,
+          targetUserHost: draftTargetUH,
+          jumpUserHost: draftJumpUH || undefined,
+          password: draftTargetPw
+        });
+      }
+    })();
 
     // Clear secrets in draft input after adding.
     setDraft((d) => ({ ...d, password: "" }));
@@ -1542,26 +1544,37 @@ export function App() {
     if (nextGroups !== groups) setGroups(nextGroups);
     const touchesSecrets =
       patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.keyPassphrase !== undefined || patch.jumpProxies !== undefined;
-    void persist(next, nextGroups, touchesSecrets ? undefined : { debounceMs: 450 });
 
-    // Secrets are stored only in vault (main-process). Update them explicitly.
-    if (vaultUnlocked && (patch.password !== undefined || patch.jumpPassword !== undefined || patch.privateKey !== undefined || patch.keyPassphrase !== undefined || patch.jumpProxies !== undefined)) {
-      void window.api.vaultSetSessionSecrets({
-        sessionId: activeSession.id,
-        targetUserHost: targetUserHost || undefined,
-        jumpUserHost: jumpUserHost || undefined,
-        ...(patch.password !== undefined ? { password: patch.password || "" } : {}),
-        ...(patch.jumpPassword !== undefined ? { jumpPassword: patch.jumpPassword || "" } : {}),
-        ...(patch.privateKey !== undefined ? { privateKey: patch.privateKey || "" } : {}),
-        ...(patch.keyPassphrase !== undefined ? { keyPassphrase: patch.keyPassphrase || "" } : {}),
-        ...(patch.jumpProxies !== undefined
-          ? {
-              jumpPasswords: patch.jumpProxies
-                .filter((j) => !j.linkedSessionId && j.host && j.password)
-                .map((j) => ({ userHost: j.user ? `${j.user}@${j.host}` : j.host, password: j.password || "" }))
-            }
-          : {})
-      });
+    if (touchesSecrets) {
+      const nextUser = patch.user !== undefined ? patch.user : activeSession.user;
+      const nextHost = patch.host !== undefined ? patch.host : activeSession.host;
+      const nextJumpProxy = patch.jumpProxy !== undefined ? patch.jumpProxy : activeSession.jumpProxy;
+      const nextTargetUH = nextUser && nextHost ? `${nextUser}@${nextHost}`.trim() : "";
+      const nextJumpUH = nextJumpProxy ? String(nextJumpProxy).trim().split(":")[0] || "" : "";
+      const sessionId = activeSession.id;
+      void (async () => {
+        await persist(next, nextGroups);
+        if (vaultUnlocked) {
+          await window.api.vaultSetSessionSecrets({
+            sessionId,
+            targetUserHost: nextTargetUH || undefined,
+            jumpUserHost: nextJumpUH || undefined,
+            ...(patch.password !== undefined ? { password: patch.password || "" } : {}),
+            ...(patch.jumpPassword !== undefined ? { jumpPassword: patch.jumpPassword || "" } : {}),
+            ...(patch.privateKey !== undefined ? { privateKey: patch.privateKey || "" } : {}),
+            ...(patch.keyPassphrase !== undefined ? { keyPassphrase: patch.keyPassphrase || "" } : {}),
+            ...(patch.jumpProxies !== undefined
+              ? {
+                  jumpPasswords: patch.jumpProxies
+                    .filter((j) => !j.linkedSessionId && j.host && j.password)
+                    .map((j) => ({ userHost: j.user ? `${j.user}@${j.host}` : j.host, password: j.password || "" }))
+                }
+              : {})
+          });
+        }
+      })();
+    } else {
+      void persist(next, nextGroups, { debounceMs: 450 });
     }
   };
 
@@ -1811,6 +1824,7 @@ export function App() {
           user: session.user,
           identityFile: session.identityFile,
           keyPassphrase: session.keyPassphrase || session.password,
+          password: session.password,
           forwardX11: session.forwardX11,
           forwardX11Trusted: session.forwardX11Trusted,
           jumpProxy: session.jumpProxy,
@@ -1931,6 +1945,7 @@ export function App() {
             user: s.user,
             identityFile: s.identityFile,
             keyPassphrase: s.keyPassphrase || s.password,
+            password: s.password,
             forwardX11: s.forwardX11,
             forwardX11Trusted: s.forwardX11Trusted,
             jumpProxy: s.jumpProxy,
@@ -2421,6 +2436,7 @@ export function App() {
           user: s.user,
           identityFile: s.identityFile,
           keyPassphrase: s.keyPassphrase || s.password,
+          password: s.password,
           forwardX11: s.forwardX11,
           forwardX11Trusted: s.forwardX11Trusted,
           jumpProxy: s.jumpProxy,
@@ -3050,6 +3066,7 @@ export function App() {
           port: session.port,
           user: session.user,
           identityFile: session.identityFile,
+          password: session.password,
           forwardX11: session.forwardX11,
           forwardX11Trusted: session.forwardX11Trusted,
           jumpProxy: session.jumpProxy,
@@ -5202,17 +5219,18 @@ server3-dev;192.168.0.3;SSHShell`}
                   const targetIds = new Set(targetList.map((s) => s.id));
                   const nextSessions = sessions.map((s) => {
                     if (targetIds.has(s.id)) {
-                      return { ...s, authType: "password" as const };
+                      return { ...s, authType: "password" as const, password: batchPasswordVal };
                     }
                     return s;
                   });
                   await persist(nextSessions, groups);
-                  for (const s of targetList) {
-                    const uh = s.user ? `${s.user}@${s.host}` : s.host;
-                    if (vaultUnlocked) {
-                      void window.api.vaultSetSessionSecrets({
+                  if (vaultUnlocked) {
+                    for (const s of targetList) {
+                      const uh = s.user ? `${s.user}@${s.host}` : s.host;
+                      // eslint-disable-next-line no-await-in-loop
+                      await window.api.vaultSetSessionSecrets({
                         sessionId: s.id,
-                        userHost: uh,
+                        targetUserHost: uh,
                         password: batchPasswordVal
                       });
                     }
@@ -5385,9 +5403,10 @@ server3-dev;192.168.0.3;SSHShell`}
                       for (const s of targetList) {
                         const user = idObj.username || s.user || "";
                         const uh = user ? `${user}@${s.host}` : s.host;
-                        void window.api.vaultSetSessionSecrets({
+                        // eslint-disable-next-line no-await-in-loop
+                        await window.api.vaultSetSessionSecrets({
                           sessionId: s.id,
-                          userHost: uh,
+                          targetUserHost: uh,
                           password: idObj.password
                         });
                       }

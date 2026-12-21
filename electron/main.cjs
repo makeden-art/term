@@ -1147,11 +1147,11 @@ function getCredPassword(userHost) {
   return String(rec.password || "");
 }
 
-function setCredPassword(userHost, password) {
+function setCredPassword(userHost, password, opts = {}) {
   if (!vaultState.key) return;
   const uh = String(userHost || "");
   if (!uh) return;
-  if (!allowedUserHosts().has(uh)) return;
+  if (!opts?.allowExplicit && !allowedUserHosts().has(uh)) return;
   const pw = String(password || "");
   const key = sha256Hex(uh);
   if (!pw) {
@@ -1207,12 +1207,37 @@ function promptSig(kind, buf) {
   return `${kind}::${line}`.slice(0, 220);
 }
 
+function logSshAutoDebug(entry) {
+  try {
+    const logPath = path.join(app.getPath("userData"), "ssh-auto-debug.log");
+    let size = 0;
+    try {
+      size = fsSync.statSync(logPath).size;
+    } catch {}
+    if (size > 65536) {
+      fsSync.writeFileSync(logPath, "", "utf8");
+    }
+    const line = JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n";
+    fsSync.appendFileSync(logPath, line, "utf8");
+  } catch {}
+}
+
+let configWriteQueue = Promise.resolve();
+
+function enqueueConfigWrite(fn) {
+  const next = configWriteQueue.then(fn, fn);
+  configWriteQueue = next.catch(() => {});
+  return next;
+}
+
 async function persistVaultToConfig() {
-  const cfg = (await readConfigFile()) || { version: 2, groups: [], sessions: [], vault: null };
-  cfg.version = 2;
-  cfg.vault = vaultBlob || null;
-  if (cfg.secrets) delete cfg.secrets;
-  await writeConfigFile(cfg);
+  return enqueueConfigWrite(async () => {
+    const cfg = (await readConfigFile()) || { version: 2, groups: [], sessions: [], vault: null };
+    cfg.version = 2;
+    cfg.vault = vaultBlob || null;
+    if (cfg.secrets) delete cfg.secrets;
+    await writeConfigFile(cfg);
+  });
 }
 
 function createWindow() {
@@ -1896,22 +1921,24 @@ ipcMain.handle("config:save", async (_evt, payload) => {
     }
     dmtermPerfLog("config:save vault prune", dmtermPerfNow() - t);
 
-    const existingCfg = (await readConfigFile()) || {};
-    const cfg = {
-      ...existingCfg,
-      version: 2,
-      groups: nextGroups,
-      sessions: cleanSessions,
-      vault: vaultBlob || null
-    };
-    if (workspaces !== undefined) {
-      cfg.workspaces = Array.isArray(workspaces) ? workspaces : [];
-    }
-    if (uiState !== undefined && typeof uiState === "object") {
-      cfg.uiState = { ...(existingCfg.uiState || {}), ...uiState };
-    }
     t = dmtermPerfNow();
-    await writeConfigFile(cfg);
+    await enqueueConfigWrite(async () => {
+      const existingCfg = (await readConfigFile()) || {};
+      const cfg = {
+        ...existingCfg,
+        version: 2,
+        groups: nextGroups,
+        sessions: cleanSessions,
+        vault: vaultBlob || null
+      };
+      if (workspaces !== undefined) {
+        cfg.workspaces = Array.isArray(workspaces) ? workspaces : [];
+      }
+      if (uiState !== undefined && typeof uiState === "object") {
+        cfg.uiState = { ...(existingCfg.uiState || {}), ...uiState };
+      }
+      await writeConfigFile(cfg);
+    });
     dmtermPerfLog("config:save writeConfigFile", dmtermPerfNow() - t);
     dmtermPerfLog("config:save IPC total", dmtermPerfNow() - tIpc);
     return { ok: true, vault: { exists: vaultExists(), unlocked: vaultUnlocked() } };
@@ -2070,12 +2097,13 @@ ipcMain.handle("vault:getSessionSecrets", async (_evt, { sessionId, targetUserHo
   };
 });
 
-ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, jumpPassword, jumpPasswords, privateKey, keyPassphrase, targetUserHost, jumpUserHost }) => {
+ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, jumpPassword, jumpPasswords, privateKey, keyPassphrase, targetUserHost, userHost, jumpUserHost }) => {
   try {
     if (!vaultUnlocked()) return { ok: false, error: "locked" };
     if (!sessionId) return { ok: false, error: "missing sessionId" };
     const s = (currentSessions || []).find((x) => String(x?.id || "") === String(sessionId || ""));
-    const targetUH = resolveVaultCredKey(s, targetUserHost);
+    const effectiveTargetUserHost = targetUserHost || userHost;
+    const targetUH = resolveVaultCredKey(s, effectiveTargetUserHost);
     const jumpUH =
       String(jumpUserHost || "") ||
       (s?.jumpProxy
@@ -2089,7 +2117,7 @@ ipcMain.handle("vault:setSessionSecrets", async (_evt, { sessionId, password, ju
       const p = String(password || "");
       if (p) next.password = p;
       else delete next.password;
-      if (targetUH) setCredPassword(targetUH, p);
+      if (targetUH) setCredPassword(targetUH, p, { allowExplicit: Boolean(effectiveTargetUserHost) });
     }
     if (jumpPassword !== undefined) {
       const p = String(jumpPassword || "");
@@ -2376,19 +2404,29 @@ ipcMain.handle("pty:start", async (_evt, req) => {
     // Auto-auth for SSH using vault secrets (after master password unlock).
     // Note: NEVER use `return` here as it would bypass forwarding data to the UI terminal!
     try {
-      if (session?.kind === "ssh" && session.id && vaultUnlocked()) {
+      if (session?.kind === "ssh" && session.id && (vaultUnlocked() || Boolean(session?.password))) {
         const st = ptyAuto.get(id) || {};
         if (!st.authComplete) {
           const text = String(data || "");
+          const cleanText = stripAnsi(text);
+          const hasJump = Boolean(session?.jumpProxy || (Array.isArray(session?.jumpProxies) && session.jumpProxies.length > 0));
+          const looksLikePwPrompt = /(password|passphrase|пароль)\s*:\s*$/i.test(cleanText.trimEnd());
+          const looksLikeShellReady =
+            /last login:|\b(welcome to|ubuntu|debian|centos|rocky|alma|fedora|alpine|freebsd|arch)\b/i.test(cleanText) ||
+            /(?:^|\r?\n)[^\r\n]*[@:][^\r\n]*[$#%>]\s*$/.test(cleanText);
 
           // If shell session is active (sshd banner, prompt), complete auth and disable auto-auth permanently.
-          if (
-            /last login:|\b(welcome to|ubuntu|debian|centos|rocky|alma|fedora|alpine|freebsd|arch)\b/i.test(text) ||
-            /(?:^|\r?\n)[^\r\n]*[@:][^\r\n]*[$#%>]\s*$/.test(text)
-          ) {
+          if (looksLikeShellReady && !looksLikePwPrompt && !(hasJump && !st.jumpAuthed)) {
             st.authComplete = true;
             st.buf = "";
             ptyAuto.set(id, st);
+            logSshAutoDebug({
+              event: "authComplete",
+              sessionId: session.id,
+              hasJump,
+              jumpAuthed: Boolean(st.jumpAuthed),
+              tail: cleanText.slice(-140)
+            });
           } else {
             const nextBuf = `${st.buf || ""}${text}`.slice(-4096);
             st.buf = nextBuf;
@@ -2439,7 +2477,6 @@ ipcMain.handle("pty:start", async (_evt, req) => {
               }
             } else if (/(password|пароль)\s*:\s*$/i.test(promptLine)) {
               // Check 2: Password prompt: parse wrapped/single-line "user@host's password:" and NEVER send target creds to a jump host
-              const hasJump = Boolean(session?.jumpProxy || (Array.isArray(session?.jumpProxies) && session.jumpProxies.length > 0));
               const configuredJumpUserHosts = [];
               if (Array.isArray(session?.jumpProxies)) {
                 for (const j of session.jumpProxies) {
@@ -2534,9 +2571,23 @@ ipcMain.handle("pty:start", async (_evt, req) => {
                 st.attemptCounts = st.attemptCounts || {};
                 const attempts = st.attemptCounts[sigKey] || 0;
 
+                const sent = Boolean(pw && attempts < 1 && lastSig !== sig);
                 console.log("[ssh-auto]", { userHost, isTargetPrompt, hasPw: Boolean(pw), source: pwSource, attempts });
+                logSshAutoDebug({
+                  event: "prompt",
+                  sessionId: session.id,
+                  promptLine: promptLine.slice(0, 140),
+                  userHost,
+                  isTargetPrompt,
+                  hasPw: Boolean(pw),
+                  source: pwSource,
+                  attempts,
+                  hasJump,
+                  jumpAuthed: Boolean(st.jumpAuthed),
+                  sent
+                });
 
-                if (pw && attempts < 1 && lastSig !== sig) {
+                if (sent) {
                   st.lastPromptSigByKind = { ...(st.lastPromptSigByKind || {}), [sigKey]: sig };
                   st.attemptCounts[sigKey] = attempts + 1;
                   st.lastAutoCredUserHost = userHost;
