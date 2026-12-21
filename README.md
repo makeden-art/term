@@ -1,5 +1,9 @@
 # DMTerm
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Open Source](https://img.shields.io/badge/Open%20Source-100%25-brightgreen.svg)](./THIRD_PARTY_LICENSES.md)
+[![Release](https://img.shields.io/github/v/release/makeden-art/term)](https://github.com/makeden-art/term/releases)
+
 Десктопный клиент: **SSH‑вкладки, локальный shell и SFTP**. На Linux/macOS для SSH вызывается **системный `ssh`**; на Windows — **OpenSSH** (`ssh.exe` из компонентов системы).
 
 ## Что умеет
@@ -164,4 +168,24 @@ npm run pack:win
 - `DMTerm-0.1.123-x86_64.AppImage` (`133 760 159` байт): `6E8EA2A4E64B6E0D020FFCB1F50B9C007653D4AFDC4A397C3A731D35F5530C67`
 
 Подробный отчёт с деталями исправлений и проверок см. в [SECURITY_REPORT.md](./SECURITY_REPORT.md).
+
+---
+
+## Лицензия и открытый исходный код
+
+**DMTerm — полностью открытый (Open Source) продукт** без закрытых проприетарных модулей, распространяемый по свободной лицензии **MIT** (полный текст: [LICENSE](./LICENSE)).
+
+Любой желающий — как частные лица, так и компании/организации — может **бесплатно использовать, изучать, изменять и распространять** программу, включая коммерческое и корпоративное использование, при сохранении уведомления об авторских правах.
+
+Проект построен на базе открытых библиотек:
+- **Electron** (`MIT`, включает Chromium `BSD-3-Clause` и Node.js `MIT`)
+- **React / React DOM** (`MIT`)
+- **xterm.js** (`@xterm/xterm`, `@xterm/addon-fit` — `MIT`)
+- **node-pty** (`MIT`), **ssh2** (`MIT`), **ws** (`MIT`)
+- **ssh2-sftp-client** (`Apache-2.0`)
+- **ironrdp-wasm** (`MIT`, upstream IronRDP: `MIT` / `Apache-2.0`)
+- **noVNC** (`@novnc/novnc` — `MPL-2.0`)
+- **spice-client** (`LGPL-3.0-or-later`)
+
+Полный список зависимостей, версий, лицензий и внешних системных утилит см. в [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md).
 
