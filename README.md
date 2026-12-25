@@ -143,29 +143,29 @@ npm run pack:win
 
 ---
 
-## Отчёт по безопасности (v0.1.123)
+## Отчёт по безопасности (v0.1.124)
 
-**Дата проверки:** `2026-12-21`  
-**Проверяемая версия:** `v0.1.123`
+**Дата проверки:** `2026-12-25`  
+**Проверяемая версия:** `v0.1.124`
 
 ### Использованные сканеры и версии
-- **Trivy `0.77.0`** (`trivy fs --scanners vuln,secret,misconfig`, обновлённая база от `2026-12-21`) — проверка исходного кода, `package-lock.json`, `Dockerfile`, а также артефактов сборки (`dist/`, `release2/win-unpacked/resources/app.asar`, `DMTerm-0.1.123-x64.exe`).
+- **Trivy `0.77.0`** (`trivy fs --scanners vuln,secret,misconfig`, обновлённая база от `2026-12-25`) — проверка исходного кода, `package-lock.json`, `Dockerfile`, а также артефактов сборки (`dist/`, `release2/win-unpacked/resources/app.asar`, `DMTerm-0.1.124-x64.exe`).
 - **`npm audit` (`npm 11.17.0`)** — аудит runtime-зависимостей (`--omit=dev`) и полного дерева зависимостей.
-- **3-фазный AI Security Review по методике `/security-review`** ([СмыслоКод](https://smyslokod.ru/guides/security-review-v-claude-code), порог `confidence ≥ 8/10`) + **Vitest `5.1.2`** (`12/12` файлов, `57/57` тестов) + `smoke:electron` (`Electron 45.6.2`, `exit 0`).
+- **3-фазный AI Security Review по методике `/security-review`** ([СмыслоКод](https://smyslokod.ru/guides/security-review-v-claude-code), порог `confidence ≥ 8/10`) + **Vitest `5.1.2`** (`13/13` файлов, `62/62` теста) + `smoke:electron` (`Electron 45.6.2`, `exit 0`).
 
 ### Сводка результатов (код + билд)
 
 | Область проверки | Сканер | Результат |
 |---|---|---|
-| **Исходный код (`electron/`, `src/`)** | Методика `/security-review` (3 фазы) + `vitest 5.1.2` (`57/57`) | **`0 HIGH`, `0 MEDIUM`, `0 LOW`, `0` захардкоженных секретов, `0` вызовов `execSync`** |
+| **Исходный код (`electron/`, `src/`)** | Методика `/security-review` (3 фазы) + `vitest 5.1.2` (`62/62`) | **`0 HIGH`, `0 MEDIUM`, `0 LOW`, `0` захардкоженных секретов, `0` вызовов `execSync`** |
 | **`Dockerfile`** | `Trivy 0.77.0` (`misconfig`) | **`0` проблем** *(non-root `USER dmterm` и `HEALTHCHECK`)* |
 | **Runtime-зависимости и Electron** | `Trivy 0.77.0` + `npm audit --omit=dev` (`npm 11.17.0`) | **`0` уязвимостей** (`ws@8.23.1`, `electron@45.6.2`) |
-| **Полный граф с `devDependencies`** | `Trivy 0.77.0 --include-dev-deps` / `npm audit` | `Trivy`: `28` записей (`0 Critical`, `21 High` — `tar@7.5.24`, `7 Medium`, `0 Low`); `npm audit`: `13` (`0 critical`, `1 high` — `tar`, `12 moderate`, `0 low` — только цепочка `electron-builder`, в билд не попадает) |
+| **Полный граф с `devDependencies`** | `Trivy 0.77.0 --include-dev-deps` / `npm audit` | `Trivy`: `27` записей (`0 Critical`, `21 High` — `tar@7.5.24`, `6 Medium`, `0 Low`); `npm audit`: `8` (`0 critical`, `1 high` — `tar`, `7 moderate`, `0 low` — только цепочка `electron-builder`, в билд не попадает) |
 | **Сборка (`dist/`, `app.asar`, `.exe`)** | `Trivy 0.77.0` + инспекция `app.asar` | **`0` утечек секретов, `0` подозрительных файлов и `.map` собственного кода** |
 
-### Контрольные суммы (SHA-256) релиза `v0.1.123`
-- `DMTerm-0.1.123-x64.exe` (`114 750 805` байт): `F35C03D1C282221428F7F0418352788D295C33B44EC33F6795AF503F1134FE4C`
-- `DMTerm-0.1.123-x86_64.AppImage` (`133 760 159` байт): `6E8EA2A4E64B6E0D020FFCB1F50B9C007653D4AFDC4A397C3A731D35F5530C67`
+### Контрольные суммы (SHA-256) релиза `v0.1.124`
+- `DMTerm-0.1.124-x64.exe` (`114 747 139` байт): `077DD2A50BB09A68B391F51960E421FD15BC61B3C32F3456706FD1C2B751DAB6`
+- `DMTerm-0.1.124-x86_64.AppImage` (`133 759 773` байт): `C0464585DE984E427039F15625750ECC9CB8EB6AFDCD9FF00AB9A2536251307B`
 
 Подробный отчёт с деталями исправлений и проверок см. в [SECURITY_REPORT.md](./SECURITY_REPORT.md).
 

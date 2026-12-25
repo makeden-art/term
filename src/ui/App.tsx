@@ -36,6 +36,12 @@ import { KeychainKeysModal } from "./KeychainKeysModal";
 import { KeychainIdentitiesModal } from "./KeychainIdentitiesModal";
 import { useI18n } from "./i18n";
 import { parseSessionsFromCsv } from "./csvParser";
+import {
+  isEffectiveBroadcast,
+  isTabInFocusMode,
+  resolveCommandWriteTargets,
+  resolvePaneWriteTargets
+} from "./broadcastTargets";
 
 function newId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -405,22 +411,25 @@ export function App() {
     });
   }, [workspaces, filteredSessions, normalizedSearch]);
 
-  const isTabBroadcast = activeTab?.broadcast ?? (activeTab?.layout === "mux");
+  const isTabFocusMode = isTabInFocusMode(activeTab, focusedPaneId);
+  const isTabBroadcast = isEffectiveBroadcast(activeTab, focusedPaneId);
   const toggleBroadcast = useCallback(() => {
     if (!activeTabId) return;
+    const current = isEffectiveBroadcast(activeTab, focusedPaneId);
+    const nextEnabled = !current;
+    if (nextEnabled && isTabFocusMode) {
+      setFocusedPaneId(null);
+      setToast("Broadcast включён: режим фокуса снят, видны все целевые серверы");
+      window.setTimeout(() => setToast(""), 2800);
+    }
     setTabs((prevTabs) =>
       prevTabs.map((t) => {
         if (t.id !== activeTabId) return t;
-        const current = t.broadcast ?? (t.layout === "mux");
-        return { ...t, broadcast: !current };
+        return { ...t, broadcast: nextEnabled };
       })
     );
-  }, [activeTabId]);
+  }, [activeTabId, activeTab, focusedPaneId, isTabFocusMode]);
 
-  const isTabFocusMode = !!(
-    focusedPaneId &&
-    activeTab?.panes?.some((p) => p.ptyId === focusedPaneId)
-  );
   const toggleFocusMode = useCallback(() => {
     if (isTabFocusMode) {
       setFocusedPaneId(null);
@@ -431,8 +440,15 @@ export function App() {
         activeTab?.panes?.[0]?.ptyId ||
         null;
       setFocusedPaneId(focusTarget);
+      if (activeTabId && isTabBroadcast) {
+        setTabs((prevTabs) =>
+          prevTabs.map((t) => (t.id === activeTabId ? { ...t, broadcast: false } : t))
+        );
+        setToast("Фокус-режим: Broadcast отключён (ввод только в этот терминал)");
+        window.setTimeout(() => setToast(""), 2800);
+      }
     }
-  }, [isTabFocusMode, splitFocusedPtyId, activeTab]);
+  }, [isTabFocusMode, splitFocusedPtyId, activeTab, activeTabId, isTabBroadcast]);
 
   useEffect(() => {
     const handleGlobalShortcuts = (e: KeyboardEvent) => {
@@ -1064,16 +1080,8 @@ export function App() {
       window.setTimeout(() => setToast(""), 2200);
       return;
     }
-    const ids = tab.panes.map((p) => p.ptyId).filter(Boolean);
-    if (!ids.length) return;
-    const splitPick =
-      tab.layout === "split"
-        ? (() => {
-            const r = splitFocusedPtyIdRef.current;
-            return r && ids.includes(r) ? r : ids[0];
-          })()
-        : null;
-    const targets = tab.layout === "split" ? [splitPick!] : ids;
+    const targets = resolveCommandWriteTargets(tab, splitFocusedPtyIdRef.current, focusedPaneId);
+    if (!targets.length) return;
     const normalized = String(body ?? "")
       .replace(/\r\n/g, "\n")
       .replace(/\r/g, "\n")
@@ -6743,8 +6751,6 @@ server3-dev;192.168.0.3;SSHShell`}
                 return activeIds[0];
               })();
 
-              const defaultWriteTargets = activePanes.filter(p => !p.ignoreBroadcast).map(p => p.ptyId);
-
               const handles: Array<{
                 path: string;
                 direction: "horizontal" | "vertical";
@@ -6768,11 +6774,7 @@ server3-dev;192.168.0.3;SSHShell`}
               ) => {
                 if (!node) return;
                 if (node.type === "pane") {
-                  const ptyPane = activePanes.find(p => p.ptyId === node.ptyId);
-                  const writeTargets =
-                    isTabBroadcast && !ptyPane?.ignoreBroadcast
-                      ? defaultWriteTargets
-                      : [node.ptyId];
+                  const writeTargets = resolvePaneWriteTargets(active, node.ptyId, focusedPaneId);
                   setSlot(node.ptyId, left, width, top, height, writeTargets, node.ptyId === focusId);
                 } else if (node.type === "split") {
                   const ratio = typeof node.ratio === "number" && !isNaN(node.ratio) ? node.ratio : 0.5;
@@ -6817,12 +6819,15 @@ server3-dev;192.168.0.3;SSHShell`}
               };
 
               if (isTabFocusMode && focusedPaneId) {
-                const ptyPane = activePanes.find(p => p.ptyId === focusedPaneId);
-                const writeTargets =
-                  isTabBroadcast && !ptyPane?.ignoreBroadcast
-                    ? defaultWriteTargets
-                    : [focusedPaneId];
-                setSlot(focusedPaneId, 0, 100, 0, 100, writeTargets, true);
+                setSlot(
+                  focusedPaneId,
+                  0,
+                  100,
+                  0,
+                  100,
+                  resolvePaneWriteTargets(active, focusedPaneId, focusedPaneId),
+                  true
+                );
               } else if (active?.layoutTree && activeIds.length > 0) {
                 renderTree(active.layoutTree, 0, 100, 0, 100);
               } else if (activeIds.length > 1) {
